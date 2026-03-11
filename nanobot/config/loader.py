@@ -66,4 +66,17 @@ def _migrate_config(data: dict) -> dict:
     exec_cfg = tools.get("exec", {})
     if "restrictToWorkspace" in exec_cfg and "restrictToWorkspace" not in tools:
         tools["restrictToWorkspace"] = exec_cfg.pop("restrictToWorkspace")
+
+    # Remove deprecated channel runtime configs (repo is backend-only now).
+    channels = data.get("channels")
+    if isinstance(channels, dict):
+        allowed = {"sendProgress", "sendToolHints", "send_progress", "send_tool_hints"}
+        removed = [k for k in list(channels.keys()) if k not in allowed]
+        for k in removed:
+            channels.pop(k, None)
+        if removed:
+            print(
+                "Info: Ignored deprecated channels config keys: "
+                + ", ".join(sorted(removed))
+            )
     return data
