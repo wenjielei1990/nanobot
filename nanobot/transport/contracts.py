@@ -1,0 +1,138 @@
+"""WebSocket transport contracts for external adapter integration."""
+
+from __future__ import annotations
+
+from datetime import datetime, timezone
+from typing import Any, Literal
+from uuid import uuid4
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from nanobot.bus.events import InboundMessage, OutboundMessage
+
+PROTOCOL_VERSION = "1.0"
+
+InboundEventType = Literal["session.start", "user.message", "ping"]
+OutboundEventType = Literal[
+    "session.ack",
+    "message.accepted",
+    "assistant.delta",
+    "assistant.final",
+    "progress",
+    "error",
+    "pong",
+]
+
+
+class TransportInboundEvent(BaseModel):
+    """Inbound event envelope received over WebSocket."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    protocol_version: str = PROTOCOL_VERSION
+    event_type: InboundEventType
+    session_id: str | None = None
+    turn_id: str | None = None
+    trace_id: str | None = None
+    seq: int | None = None
+    modality: str = "text"
+    content_type: str = "text/plain"
+    payload: dict[str, Any] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    def to_bus_message(self) -> InboundMessage:
+        """Convert a user.message event into an internal bus message."""
+        if self.event_type != "user.message":
+            raise ValueError("Only user.message can be converted to InboundMessage")
+        if not self.session_id:
+            raise ValueError("session_id is required for user.message")
+
+        text = self.payload.get("text", "")
+        if not isinstance(text, str):
+            raise ValueError("payload.text must be a string")
+
+        sender_id = self.payload.get("sender_id", "user")
+        if not isinstance(sender_id, str):
+            raise ValueError("payload.sender_id must be a string")
+
+        channel = self.payload.get("channel", "ws")
+        if not isinstance(channel, str):
+            raise ValueError("payload.channel must be a string")
+
+        chat_id = self.payload.get("chat_id", self.session_id)
+        if not isinstance(chat_id, str):
+            raise ValueError("payload.chat_id must be a string")
+
+        media = self.payload.get("media", [])
+        if not isinstance(media, list):
+            raise ValueError("payload.media must be a list")
+        media_paths = [m for m in media if isinstance(m, str)]
+
+        metadata = dict(self.metadata)
+        if self.turn_id:
+            metadata["turn_id"] = self.turn_id
+        if self.trace_id:
+            metadata["trace_id"] = self.trace_id
+        if self.seq is not None:
+            metadata["seq"] = self.seq
+        if self.payload.get("message_id"):
+            metadata["message_id"] = self.payload["message_id"]
+
+        return InboundMessage(
+            channel=channel,
+            sender_id=sender_id,
+            chat_id=chat_id,
+            content=text,
+            media=media_paths,
+            metadata=metadata,
+            session_key_override=self.session_id,
+        )
+
+
+class TransportOutboundEvent(BaseModel):
+    """Outbound event envelope sent over WebSocket."""
+
+    model_config = ConfigDict(extra="ignore")
+
+    protocol_version: str = PROTOCOL_VERSION
+    event_id: str = Field(default_factory=lambda: str(uuid4()))
+    event_type: OutboundEventType
+    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    session_id: str | None = None
+    turn_id: str | None = None
+    trace_id: str | None = None
+    seq: int | None = None
+    payload: dict[str, Any] = Field(default_factory=dict)
+    metadata: dict[str, Any] = Field(default_factory=dict)
+
+    @classmethod
+    def from_bus_message(cls, msg: OutboundMessage) -> "TransportOutboundEvent":
+        """Map internal outbound message into transport event."""
+        metadata = dict(msg.metadata or {})
+        event_type: OutboundEventType
+        if metadata.get("_progress"):
+            event_type = "progress"
+        else:
+            event_type = "assistant.final"
+
+        session_id = metadata.get("session_id")
+        if not isinstance(session_id, str) and msg.channel == "ws":
+            session_id = msg.chat_id
+
+        payload = {
+            "text": msg.content,
+            "channel": msg.channel,
+            "chat_id": msg.chat_id,
+            "reply_to": msg.reply_to,
+            "media": list(msg.media or []),
+        }
+
+        return cls(
+            event_type=event_type,
+            session_id=session_id if isinstance(session_id, str) else None,
+            turn_id=metadata.get("turn_id") if isinstance(metadata.get("turn_id"), str) else None,
+            trace_id=metadata.get("trace_id") if isinstance(metadata.get("trace_id"), str) else None,
+            seq=metadata.get("seq") if isinstance(metadata.get("seq"), int) else None,
+            payload=payload,
+            metadata=metadata,
+        )

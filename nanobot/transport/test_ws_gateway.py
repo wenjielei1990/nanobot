@@ -1,0 +1,129 @@
+"""Unit tests for WebSocket gateway behavior."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from nanobot.bus.events import OutboundMessage
+from nanobot.bus.queue import MessageBus
+from nanobot.transport.ws_gateway import WebSocketGateway
+
+
+class _FakeWebSocket:
+    def __init__(self):
+        self.sent: list[dict[str, Any]] = []
+        self.closed = False
+
+    async def send(self, payload: str) -> None:
+        self.sent.append(json.loads(payload))
+
+    async def close(self) -> None:
+        self.closed = True
+
+
+async def test_handle_frame_ping_returns_pong() -> None:
+    gateway = WebSocketGateway(bus=MessageBus())
+    ws = _FakeWebSocket()
+
+    await gateway._handle_frame(
+        ws,
+        json.dumps({"event_type": "ping", "session_id": "ws:chat-1"}),
+    )
+
+    assert ws.sent[-1]["event_type"] == "pong"
+    assert ws.sent[-1]["session_id"] == "ws:chat-1"
+
+
+async def test_handle_frame_invalid_json_returns_error() -> None:
+    gateway = WebSocketGateway(bus=MessageBus())
+    ws = _FakeWebSocket()
+
+    await gateway._handle_frame(ws, "invalid-json")
+
+    assert ws.sent[-1]["event_type"] == "error"
+    assert ws.sent[-1]["payload"]["code"] == "invalid_json"
+
+
+async def test_handle_frame_session_start_binds_client() -> None:
+    gateway = WebSocketGateway(bus=MessageBus())
+    ws = _FakeWebSocket()
+    gateway._clients.add(ws)
+
+    await gateway._handle_frame(
+        ws,
+        json.dumps({"event_type": "session.start", "session_id": "ws:chat-9"}),
+    )
+
+    assert ws in gateway._session_clients["ws:chat-9"]
+    assert ws.sent[-1]["event_type"] == "session.ack"
+    assert ws.sent[-1]["payload"]["message"] == "session_bound"
+
+
+async def test_handle_frame_user_message_publishes_to_bus_and_acks() -> None:
+    bus = MessageBus()
+    gateway = WebSocketGateway(bus=bus)
+    ws = _FakeWebSocket()
+    gateway._clients.add(ws)
+
+    await gateway._handle_frame(
+        ws,
+        json.dumps(
+            {
+                "event_type": "user.message",
+                "session_id": "ws:chat-1",
+                "turn_id": "turn-1",
+                "payload": {
+                    "text": "hello",
+                    "sender_id": "alice",
+                    "channel": "ws",
+                    "chat_id": "chat-1",
+                },
+            }
+        ),
+    )
+
+    inbound = await bus.consume_inbound()
+    assert inbound.content == "hello"
+    assert inbound.sender_id == "alice"
+    assert inbound.session_key == "ws:chat-1"
+    assert ws.sent[-1]["event_type"] == "message.accepted"
+
+
+async def test_dispatch_outbound_routes_by_session() -> None:
+    bus = MessageBus()
+    gateway = WebSocketGateway(bus=bus)
+    ws_a = _FakeWebSocket()
+    ws_b = _FakeWebSocket()
+    gateway._clients = {ws_a, ws_b}
+    gateway._bind_session(ws_a, "ws:chat-a")
+    gateway._bind_session(ws_b, "ws:chat-b")
+    gateway._running = True
+
+    task = asyncio.create_task(gateway._dispatch_outbound())
+    try:
+        await bus.publish_outbound(
+            OutboundMessage(
+                channel="ws",
+                chat_id="chat-a",
+                content="hi-a",
+                metadata={"session_id": "ws:chat-a"},
+            )
+        )
+
+        for _ in range(30):
+            if ws_a.sent:
+                break
+            await asyncio.sleep(0.01)
+
+        assert len(ws_a.sent) == 1
+        assert ws_a.sent[0]["payload"]["text"] == "hi-a"
+        assert ws_b.sent == []
+    finally:
+        gateway._running = False
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass

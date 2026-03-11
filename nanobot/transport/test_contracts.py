@@ -1,0 +1,74 @@
+"""Unit tests for WebSocket transport contracts."""
+
+from nanobot.bus.events import OutboundMessage
+from nanobot.transport.contracts import TransportInboundEvent, TransportOutboundEvent
+
+
+def test_inbound_user_message_converts_to_bus_message() -> None:
+    event = TransportInboundEvent.model_validate(
+        {
+            "event_type": "user.message",
+            "session_id": "ws:chat-1",
+            "turn_id": "turn-1",
+            "trace_id": "trace-1",
+            "seq": 3,
+            "payload": {
+                "text": "hello",
+                "sender_id": "u-1",
+                "channel": "ws",
+                "chat_id": "chat-1",
+                "media": ["/tmp/a.png", 1, None],
+                "message_id": "m-1",
+            },
+            "metadata": {"source": "ui"},
+        }
+    )
+
+    msg = event.to_bus_message()
+    assert msg.session_key == "ws:chat-1"
+    assert msg.channel == "ws"
+    assert msg.chat_id == "chat-1"
+    assert msg.sender_id == "u-1"
+    assert msg.content == "hello"
+    assert msg.media == ["/tmp/a.png"]
+    assert msg.metadata["source"] == "ui"
+    assert msg.metadata["turn_id"] == "turn-1"
+    assert msg.metadata["trace_id"] == "trace-1"
+    assert msg.metadata["seq"] == 3
+    assert msg.metadata["message_id"] == "m-1"
+
+
+def test_inbound_to_bus_message_requires_user_message_event() -> None:
+    event = TransportInboundEvent.model_validate(
+        {"event_type": "ping", "session_id": "ws:chat-1", "payload": {}}
+    )
+
+    try:
+        event.to_bus_message()
+    except ValueError as e:
+        assert "Only user.message" in str(e)
+    else:
+        raise AssertionError("Expected ValueError")
+
+
+def test_outbound_progress_maps_to_progress_event() -> None:
+    msg = OutboundMessage(
+        channel="ws",
+        chat_id="chat-1",
+        content="thinking",
+        metadata={"_progress": True, "session_id": "ws:chat-1", "turn_id": "turn-1"},
+    )
+
+    event = TransportOutboundEvent.from_bus_message(msg)
+    assert event.event_type == "progress"
+    assert event.session_id == "ws:chat-1"
+    assert event.turn_id == "turn-1"
+    assert event.payload["text"] == "thinking"
+
+
+def test_outbound_final_maps_to_assistant_final_event() -> None:
+    msg = OutboundMessage(channel="ws", chat_id="chat-1", content="done")
+    event = TransportOutboundEvent.from_bus_message(msg)
+    assert event.event_type == "assistant.final"
+    assert event.session_id == "chat-1"
+    assert event.payload["text"] == "done"

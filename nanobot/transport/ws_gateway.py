@@ -1,0 +1,206 @@
+"""WebSocket gateway that bridges transport events and MessageBus."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any
+
+from loguru import logger
+from pydantic import ValidationError
+from websockets.asyncio.server import Server, serve
+from websockets.exceptions import ConnectionClosed
+
+from nanobot.bus.queue import MessageBus
+from nanobot.transport.contracts import (
+    PROTOCOL_VERSION,
+    TransportInboundEvent,
+    TransportOutboundEvent,
+)
+
+
+class WebSocketGateway:
+    """Bidirectional WebSocket gateway for external clients."""
+
+    def __init__(self, bus: MessageBus, host: str = "127.0.0.1", port: int = 18791):
+        self.bus = bus
+        self.host = host
+        self.port = port
+
+        self._server: Server | None = None
+        self._dispatch_task: asyncio.Task | None = None
+        self._running = False
+
+        self._clients: set[Any] = set()
+        self._session_clients: dict[str, set[Any]] = {}
+
+    async def start(self) -> None:
+        """Start accepting client connections and dispatching outbound events."""
+        if self._running:
+            return
+
+        self._running = True
+        self._server = await serve(self._handle_client, self.host, self.port)
+        self._dispatch_task = asyncio.create_task(self._dispatch_outbound())
+        logger.info("WebSocket gateway listening on ws://{}:{}", self.host, self.port)
+
+    async def stop(self) -> None:
+        """Stop dispatcher, disconnect clients, and close server socket."""
+        self._running = False
+
+        if self._dispatch_task:
+            self._dispatch_task.cancel()
+            try:
+                await self._dispatch_task
+            except asyncio.CancelledError:
+                pass
+            self._dispatch_task = None
+
+        for ws in list(self._clients):
+            try:
+                await ws.close()
+            except Exception:
+                pass
+
+        self._clients.clear()
+        self._session_clients.clear()
+
+        if self._server:
+            self._server.close()
+            await self._server.wait_closed()
+            self._server = None
+
+    async def _handle_client(self, websocket) -> None:
+        self._clients.add(websocket)
+        await self._send_event(
+            websocket,
+            TransportOutboundEvent(
+                event_type="session.ack",
+                payload={"message": "connected", "protocol_version": PROTOCOL_VERSION},
+            ),
+        )
+
+        try:
+            async for raw in websocket:
+                await self._handle_frame(websocket, raw)
+        except ConnectionClosed:
+            pass
+        finally:
+            self._remove_client(websocket)
+
+    async def _handle_frame(self, websocket, raw: str) -> None:
+        try:
+            payload = json.loads(raw)
+        except json.JSONDecodeError:
+            await self._send_error(websocket, code="invalid_json", message="Invalid JSON payload")
+            return
+
+        try:
+            event = TransportInboundEvent.model_validate(payload)
+        except ValidationError as e:
+            await self._send_error(
+                websocket,
+                code="invalid_request",
+                message="Invalid inbound event schema",
+                details={"errors": e.errors()},
+            )
+            return
+
+        if event.event_type == "ping":
+            await self._send_event(
+                websocket,
+                TransportOutboundEvent(event_type="pong", session_id=event.session_id),
+            )
+            return
+
+        if event.event_type == "session.start":
+            if not event.session_id:
+                await self._send_error(
+                    websocket, code="missing_session", message="session_id is required for session.start"
+                )
+                return
+            self._bind_session(websocket, event.session_id)
+            await self._send_event(
+                websocket,
+                TransportOutboundEvent(
+                    event_type="session.ack",
+                    session_id=event.session_id,
+                    payload={"message": "session_bound"},
+                ),
+            )
+            return
+
+        try:
+            inbound = event.to_bus_message()
+        except ValueError as e:
+            await self._send_error(websocket, code="invalid_request", message=str(e))
+            return
+
+        if event.session_id:
+            self._bind_session(websocket, event.session_id)
+        await self.bus.publish_inbound(inbound)
+        await self._send_event(
+            websocket,
+            TransportOutboundEvent(
+                event_type="message.accepted",
+                session_id=event.session_id,
+                turn_id=event.turn_id,
+                trace_id=event.trace_id,
+                seq=event.seq,
+                payload={"status": "accepted"},
+            ),
+        )
+
+    def _bind_session(self, websocket, session_id: str) -> None:
+        self._session_clients.setdefault(session_id, set()).add(websocket)
+
+    def _remove_client(self, websocket) -> None:
+        self._clients.discard(websocket)
+        for clients in self._session_clients.values():
+            clients.discard(websocket)
+        stale_keys = [sid for sid, clients in self._session_clients.items() if not clients]
+        for sid in stale_keys:
+            self._session_clients.pop(sid, None)
+
+    async def _dispatch_outbound(self) -> None:
+        while self._running:
+            try:
+                msg = await asyncio.wait_for(self.bus.consume_outbound(), timeout=1.0)
+            except asyncio.TimeoutError:
+                continue
+            except asyncio.CancelledError:
+                break
+
+            event = TransportOutboundEvent.from_bus_message(msg)
+            recipients = self._get_recipients(event.session_id)
+            if not recipients:
+                continue
+
+            for ws in list(recipients):
+                try:
+                    await self._send_event(ws, event)
+                except ConnectionClosed:
+                    self._remove_client(ws)
+                except Exception as e:
+                    logger.warning("Failed to send WebSocket frame: {}", e)
+                    self._remove_client(ws)
+
+    def _get_recipients(self, session_id: str | None) -> set[Any]:
+        if session_id and session_id in self._session_clients:
+            return set(self._session_clients[session_id])
+        return set(self._clients)
+
+    async def _send_error(
+        self, websocket, *, code: str, message: str, details: dict[str, Any] | None = None
+    ) -> None:
+        await self._send_event(
+            websocket,
+            TransportOutboundEvent(
+                event_type="error",
+                payload={"code": code, "message": message, "details": details or {}},
+            ),
+        )
+
+    @staticmethod
+    async def _send_event(websocket, event: TransportOutboundEvent) -> None:
+        await websocket.send(event.model_dump_json(exclude_none=True))
