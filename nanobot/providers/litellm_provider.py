@@ -214,6 +214,7 @@ class LiteLLMProvider(LLMProvider):
         max_tokens: int = 4096,
         temperature: float = 0.7,
         reasoning_effort: str | None = None,
+        **kwargs: Any,
     ) -> LLMResponse:
         """
         Send a chat completion request via LiteLLM.
@@ -239,7 +240,7 @@ class LiteLLMProvider(LLMProvider):
         # LiteLLM to reject the request with "max_tokens must be at least 1".
         max_tokens = max(1, max_tokens)
 
-        kwargs: dict[str, Any] = {
+        request_kwargs: dict[str, Any] = {
             "model": model,
             "messages": self._sanitize_messages(self._sanitize_empty_content(messages), extra_keys=extra_msg_keys),
             "max_tokens": max_tokens,
@@ -247,30 +248,32 @@ class LiteLLMProvider(LLMProvider):
         }
 
         # Apply model-specific overrides (e.g. kimi-k2.5 temperature)
-        self._apply_model_overrides(model, kwargs)
+        self._apply_model_overrides(model, request_kwargs)
 
         # Pass api_key directly — more reliable than env vars alone
         if self.api_key:
-            kwargs["api_key"] = self.api_key
+            request_kwargs["api_key"] = self.api_key
 
         # Pass api_base for custom endpoints
         if self.api_base:
-            kwargs["api_base"] = self.api_base
+            request_kwargs["api_base"] = self.api_base
 
         # Pass extra headers (e.g. APP-Code for AiHubMix)
         if self.extra_headers:
-            kwargs["extra_headers"] = self.extra_headers
+            request_kwargs["extra_headers"] = self.extra_headers
         
         if reasoning_effort:
-            kwargs["reasoning_effort"] = reasoning_effort
-            kwargs["drop_params"] = True
+            request_kwargs["reasoning_effort"] = reasoning_effort
+            request_kwargs["drop_params"] = True
         
         if tools:
-            kwargs["tools"] = tools
-            kwargs["tool_choice"] = "auto"
+            request_kwargs["tools"] = tools
+            request_kwargs["tool_choice"] = kwargs.pop("tool_choice", "auto")
+
+        request_kwargs.update(kwargs)
 
         try:
-            response = await acompletion(**kwargs)
+            response = await acompletion(**request_kwargs)
             return self._parse_response(response)
         except Exception as e:
             # Return error as content for graceful handling
