@@ -6,7 +6,7 @@ from datetime import datetime as real_datetime
 from pathlib import Path
 import datetime as datetime_module
 
-from nanobot.agent.context import ContextBuilder, DefaultContextAssembler
+from nanobot.agent.context import DefaultContextAssembler
 
 
 class _FakeDatetime(real_datetime):
@@ -28,7 +28,7 @@ def test_system_prompt_stays_stable_when_clock_changes(tmp_path, monkeypatch) ->
     monkeypatch.setattr(datetime_module, "datetime", _FakeDatetime)
 
     workspace = _make_workspace(tmp_path)
-    builder = ContextBuilder(workspace)
+    builder = DefaultContextAssembler(workspace)
 
     _FakeDatetime.current = real_datetime(2026, 2, 24, 13, 59)
     prompt1 = builder.build_system_prompt()
@@ -42,7 +42,7 @@ def test_system_prompt_stays_stable_when_clock_changes(tmp_path, monkeypatch) ->
 def test_runtime_context_is_separate_untrusted_user_message(tmp_path) -> None:
     """Runtime metadata should be merged with the user message."""
     workspace = _make_workspace(tmp_path)
-    builder = ContextBuilder(workspace)
+    builder = DefaultContextAssembler(workspace)
 
     messages = builder.build_messages(
         history=[],
@@ -58,18 +58,20 @@ def test_runtime_context_is_separate_untrusted_user_message(tmp_path) -> None:
     assert messages[-1]["role"] == "user"
     user_content = messages[-1]["content"]
     assert isinstance(user_content, str)
-    assert ContextBuilder._RUNTIME_CONTEXT_TAG in user_content
+    assert DefaultContextAssembler._RUNTIME_CONTEXT_TAG in user_content
     assert "Current Time:" in user_content
     assert "Channel: cli" in user_content
     assert "Chat ID: direct" in user_content
     assert "Return exactly: OK" in user_content
 
 
-def test_context_builder_alias_matches_default_context_assembler(tmp_path) -> None:
+def test_default_context_assembler_runtime_context_format_is_stable(tmp_path) -> None:
     workspace = _make_workspace(tmp_path)
 
-    legacy = ContextBuilder(workspace)
     current = DefaultContextAssembler(workspace)
 
-    assert legacy.build_system_prompt() == current.build_system_prompt()
-    assert legacy._build_runtime_context("cli", "direct") == current._build_runtime_context("cli", "direct")
+    runtime_context = current._build_runtime_context("cli", "direct")
+
+    assert DefaultContextAssembler._RUNTIME_CONTEXT_TAG in runtime_context
+    assert "Channel: cli" in runtime_context
+    assert "Chat ID: direct" in runtime_context

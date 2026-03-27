@@ -303,7 +303,7 @@ def serve(
     from nanobot.config.loader import load_config
     from nanobot.cron.service import CronService
     from nanobot.cron.types import CronJob
-    from nanobot.session.manager import SessionManager
+    from nanobot.session.manager import JsonlSessionStore
     from nanobot.transport.ws_gateway import WebSocketGateway
 
     if verbose:
@@ -320,7 +320,7 @@ def serve(
 
     bus = MessageBus()
     provider = _make_provider(cfg)
-    session_manager = SessionManager(cfg.workspace_path)
+    session_store = JsonlSessionStore(cfg.workspace_path)
     cron_store_path = cfg.workspace_path / "cron" / "jobs.json"
     cron = CronService(cron_store_path)
 
@@ -339,7 +339,7 @@ def serve(
         exec_config=cfg.tools.exec,
         cron_service=cron,
         restrict_to_workspace=cfg.tools.restrict_to_workspace,
-        session_manager=session_manager,
+        session_store=session_store,
         mcp_servers=cfg.tools.mcp_servers,
         channels_config=cfg.channels,
     )

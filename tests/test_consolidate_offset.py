@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from pathlib import Path
-from nanobot.session.manager import Session, SessionManager
+from nanobot.session.manager import JsonlSessionStore, Session
 
 # Test constants
 MEMORY_WINDOW = 50
@@ -66,7 +66,7 @@ class TestSessionLastConsolidated:
 
     def test_last_consolidated_persistence(self, tmp_path) -> None:
         """Test that last_consolidated persists across save/load."""
-        manager = SessionManager(Path(tmp_path))
+        manager = JsonlSessionStore(Path(tmp_path))
         session1 = create_session_with_messages("test:persist", 20)
         session1.last_consolidated = 15
         manager.save(session1)
@@ -146,7 +146,7 @@ class TestSessionPersistence:
 
     @pytest.fixture
     def temp_manager(self, tmp_path):
-        return SessionManager(Path(tmp_path))
+        return JsonlSessionStore(Path(tmp_path))
 
     def test_persistence_roundtrip(self, temp_manager):
         """Test that messages persist across save/load."""
@@ -501,11 +501,11 @@ class TestConsolidationDeduplicationGuard:
         loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
         loop.tools.get_definitions = MagicMock(return_value=[])
 
-        session = loop.sessions.get_or_create("cli:test")
+        session = loop.session_store.get_or_create("cli:test")
         for i in range(15):
             session.add_message("user", f"msg{i}")
             session.add_message("assistant", f"resp{i}")
-        loop.sessions.save(session)
+        loop.session_store.save(session)
 
         consolidation_calls = 0
 
@@ -545,11 +545,11 @@ class TestConsolidationDeduplicationGuard:
         loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
         loop.tools.get_definitions = MagicMock(return_value=[])
 
-        session = loop.sessions.get_or_create("cli:test")
+        session = loop.session_store.get_or_create("cli:test")
         for i in range(15):
             session.add_message("user", f"msg{i}")
             session.add_message("assistant", f"resp{i}")
-        loop.sessions.save(session)
+        loop.session_store.save(session)
 
         consolidation_calls = 0
         active = 0
@@ -597,11 +597,11 @@ class TestConsolidationDeduplicationGuard:
         loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
         loop.tools.get_definitions = MagicMock(return_value=[])
 
-        session = loop.sessions.get_or_create("cli:test")
+        session = loop.session_store.get_or_create("cli:test")
         for i in range(15):
             session.add_message("user", f"msg{i}")
             session.add_message("assistant", f"resp{i}")
-        loop.sessions.save(session)
+        loop.session_store.save(session)
 
         started = asyncio.Event()
 
@@ -642,11 +642,11 @@ class TestConsolidationDeduplicationGuard:
         loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
         loop.tools.get_definitions = MagicMock(return_value=[])
 
-        session = loop.sessions.get_or_create("cli:test")
+        session = loop.session_store.get_or_create("cli:test")
         for i in range(15):
             session.add_message("user", f"msg{i}")
             session.add_message("assistant", f"resp{i}")
-        loop.sessions.save(session)
+        loop.session_store.save(session)
 
         started = asyncio.Event()
         release = asyncio.Event()
@@ -679,7 +679,7 @@ class TestConsolidationDeduplicationGuard:
         assert "new session started" in response.content.lower()
         assert archived_count > 0, "Expected /new archival to process a non-empty snapshot"
 
-        session_after = loop.sessions.get_or_create("cli:test")
+        session_after = loop.session_store.get_or_create("cli:test")
         assert session_after.messages == [], "Session should be cleared after successful archival"
 
     @pytest.mark.asyncio
@@ -700,11 +700,11 @@ class TestConsolidationDeduplicationGuard:
         loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
         loop.tools.get_definitions = MagicMock(return_value=[])
 
-        session = loop.sessions.get_or_create("cli:test")
+        session = loop.session_store.get_or_create("cli:test")
         for i in range(5):
             session.add_message("user", f"msg{i}")
             session.add_message("assistant", f"resp{i}")
-        loop.sessions.save(session)
+        loop.session_store.save(session)
         before_count = len(session.messages)
 
         async def _failing_consolidate(sess, archive_all: bool = False) -> bool:
@@ -719,7 +719,7 @@ class TestConsolidationDeduplicationGuard:
 
         assert response is not None
         assert "failed" in response.content.lower()
-        session_after = loop.sessions.get_or_create("cli:test")
+        session_after = loop.session_store.get_or_create("cli:test")
         assert len(session_after.messages) == before_count, (
             "Session must remain intact when /new archival fails"
         )
@@ -744,11 +744,11 @@ class TestConsolidationDeduplicationGuard:
         loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
         loop.tools.get_definitions = MagicMock(return_value=[])
 
-        session = loop.sessions.get_or_create("cli:test")
+        session = loop.session_store.get_or_create("cli:test")
         for i in range(15):
             session.add_message("user", f"msg{i}")
             session.add_message("assistant", f"resp{i}")
-        loop.sessions.save(session)
+        loop.session_store.save(session)
 
         started = asyncio.Event()
         release = asyncio.Event()
@@ -802,11 +802,11 @@ class TestConsolidationDeduplicationGuard:
         loop.provider.chat = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
         loop.tools.get_definitions = MagicMock(return_value=[])
 
-        session = loop.sessions.get_or_create("cli:test")
+        session = loop.session_store.get_or_create("cli:test")
         for i in range(3):
             session.add_message("user", f"msg{i}")
             session.add_message("assistant", f"resp{i}")
-        loop.sessions.save(session)
+        loop.session_store.save(session)
 
         async def _ok_consolidate(sess, archive_all: bool = False) -> bool:
             return True
@@ -818,4 +818,4 @@ class TestConsolidationDeduplicationGuard:
 
         assert response is not None
         assert "new session started" in response.content.lower()
-        assert loop.sessions.get_or_create("cli:test").messages == []
+        assert loop.session_store.get_or_create("cli:test").messages == []

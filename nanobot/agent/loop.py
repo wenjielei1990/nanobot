@@ -27,7 +27,7 @@ from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import ContextAssembler, MemoryBackend, MemoryQuery, MemoryQueryPlanner, SessionStore
 from nanobot.providers.base import LLMProvider
-from nanobot.session.manager import JsonlSessionStore, SessionManager
+from nanobot.session.manager import JsonlSessionStore
 
 if TYPE_CHECKING:
     from nanobot.config.schema import ChannelsConfig, ExecToolConfig
@@ -64,7 +64,6 @@ class AgentLoop:
         exec_config: ExecToolConfig | None = None,
         cron_service: CronService | None = None,
         restrict_to_workspace: bool = False,
-        session_manager: SessionManager | None = None,
         session_store: SessionStore | None = None,
         memory_backend: MemoryBackend | None = None,
         memory_query: MemoryQuery | None = None,
@@ -93,12 +92,8 @@ class AgentLoop:
         self.memory_backend = memory_backend or FileMemoryBackend(workspace)
         self.memory_query_planner = memory_query_planner or DefaultMemoryQueryPlanner(memory_query)
         self.context_assembler = context_assembler or DefaultContextAssembler(workspace)
-        self.session_store = session_store or session_manager or JsonlSessionStore(workspace)
-        # Compatibility aliases during migration.
+        self.session_store = session_store or JsonlSessionStore(workspace)
         self.memory_query = memory_query or getattr(self.memory_query_planner, "default_query", MemoryQuery())
-        self.memory = self.memory_backend
-        self.context = self.context_assembler
-        self.sessions = self.session_store
         self.tools = ToolRegistry()
         self.subagents = SubagentManager(
             provider=provider,

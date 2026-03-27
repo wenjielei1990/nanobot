@@ -5,13 +5,13 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from nanobot.agent import FileMemoryBackend, MemoryStore
-from nanobot.agent.context import ContextBuilder
+from nanobot.agent import FileMemoryBackend
+from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import ConsolidationState, MemoryCapabilities, MemoryItem, MemoryQuery
 from nanobot.providers.base import LLMResponse
-from nanobot.session.manager import JsonlSessionStore, Session, SessionManager
+from nanobot.session.manager import JsonlSessionStore, Session
 
 
 class FakeSessionStore:
@@ -114,12 +114,12 @@ def _make_workspace(tmp_path: Path) -> Path:
     return workspace
 
 
-def test_context_builder_accepts_external_memory_override(tmp_path: Path) -> None:
+def test_context_assembler_accepts_external_memory_override(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     (workspace / "memory").mkdir(parents=True)
     (workspace / "memory" / "MEMORY.md").write_text("from file", encoding="utf-8")
 
-    builder = ContextBuilder(workspace)
+    builder = DefaultContextAssembler(workspace)
     messages = builder.build_messages(
         history=[],
         current_message="hello",
@@ -131,33 +131,16 @@ def test_context_builder_accepts_external_memory_override(tmp_path: Path) -> Non
     assert "from file" not in system_prompt
 
 
-def test_context_builder_does_not_read_file_memory_without_external_input(tmp_path: Path) -> None:
+def test_context_assembler_does_not_read_file_memory_without_external_input(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     (workspace / "memory").mkdir(parents=True)
     (workspace / "memory" / "MEMORY.md").write_text("from file unique sentinel", encoding="utf-8")
 
-    builder = ContextBuilder(workspace)
+    builder = DefaultContextAssembler(workspace)
     system_prompt = builder.build_system_prompt()
 
     assert "from file unique sentinel" not in system_prompt
     assert "# Memory\n\nfrom file unique sentinel" not in system_prompt
-
-
-def test_memory_store_alias_matches_file_memory_backend(tmp_path: Path) -> None:
-    legacy = MemoryStore(tmp_path)
-    current = FileMemoryBackend(tmp_path)
-
-    assert legacy.memory_file == current.memory_file
-    assert legacy.history_file == current.history_file
-    assert legacy.capabilities().features == current.capabilities().features
-
-
-def test_session_manager_alias_matches_jsonl_session_store(tmp_path: Path) -> None:
-    legacy = SessionManager(tmp_path)
-    current = JsonlSessionStore(tmp_path)
-
-    assert legacy.sessions_dir == current.sessions_dir
-    assert legacy.legacy_sessions_dir == current.legacy_sessions_dir
 
 
 @pytest.mark.asyncio
@@ -180,7 +163,7 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
         session_store=session_store,
         memory_backend=memory_backend,
         memory_query_planner=planner,
-        context_assembler=ContextBuilder(workspace),
+        context_assembler=DefaultContextAssembler(workspace),
     )
 
     response = await loop.process_direct("hello", session_key="cli:direct", channel="cli", chat_id="direct")
@@ -214,7 +197,7 @@ async def test_agent_loop_uses_default_planner_from_memory_query(tmp_path: Path)
         session_store=session_store,
         memory_backend=memory_backend,
         memory_query=memory_query,
-        context_assembler=ContextBuilder(workspace),
+        context_assembler=DefaultContextAssembler(workspace),
     )
 
     response = await loop.process_direct("hello", session_key="cli:direct", channel="cli", chat_id="direct")
@@ -263,6 +246,6 @@ def test_agent_loop_exposes_modular_core_primary_fields(tmp_path: Path) -> None:
 
     loop = AgentLoop(bus=bus, provider=provider, workspace=workspace, model="test-model")
 
-    assert loop.session_store is loop.sessions
-    assert loop.context_assembler is loop.context
-    assert loop.memory_backend is loop.memory
+    assert isinstance(loop.session_store, JsonlSessionStore)
+    assert isinstance(loop.context_assembler, DefaultContextAssembler)
+    assert isinstance(loop.memory_backend, FileMemoryBackend)
