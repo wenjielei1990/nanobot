@@ -1,5 +1,5 @@
 """Session management module."""
 
-from nanobot.session.manager import Session, SessionManager
+from nanobot.session.manager import JsonlSessionStore, Session, SessionManager
 
-__all__ = ["SessionManager", "Session"]
+__all__ = ["JsonlSessionStore", "SessionManager", "Session"]

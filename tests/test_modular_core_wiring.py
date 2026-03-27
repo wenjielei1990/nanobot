@@ -11,7 +11,7 @@ from nanobot.agent.loop import AgentLoop
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import MemoryCapabilities, MemoryItem
 from nanobot.providers.base import LLMResponse
-from nanobot.session.manager import Session
+from nanobot.session.manager import JsonlSessionStore, Session, SessionManager
 
 
 class FakeSessionStore:
@@ -82,6 +82,14 @@ def test_memory_store_alias_matches_file_memory_backend(tmp_path: Path) -> None:
     assert legacy.memory_file == current.memory_file
     assert legacy.history_file == current.history_file
     assert legacy.capabilities().features == current.capabilities().features
+
+
+def test_session_manager_alias_matches_jsonl_session_store(tmp_path: Path) -> None:
+    legacy = SessionManager(tmp_path)
+    current = JsonlSessionStore(tmp_path)
+
+    assert legacy.sessions_dir == current.sessions_dir
+    assert legacy.legacy_sessions_dir == current.legacy_sessions_dir
 
 
 @pytest.mark.asyncio

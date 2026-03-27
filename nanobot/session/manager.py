@@ -69,9 +69,9 @@ class Session:
         self.updated_at = datetime.now()
 
 
-class SessionManager:
+class JsonlSessionStore:
     """
-    Manages conversation sessions.
+    Default JSONL-backed session store.
 
     Sessions are stored as JSONL files in the sessions directory.
     """
@@ -218,3 +218,7 @@ class SessionManager:
                 continue
 
         return sorted(sessions, key=lambda x: x.get("updated_at", ""), reverse=True)
+
+
+class SessionManager(JsonlSessionStore):
+    """Backward-compatible alias for the default JSONL session store."""

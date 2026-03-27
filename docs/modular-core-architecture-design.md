@@ -241,6 +241,7 @@ Default adapters should preserve current behavior:
 
 1. `JsonlSessionStore`
    - wraps current `nanobot/session/manager.py`
+   - implementation may keep `SessionManager` as a temporary compatibility alias during migration
 2. `FileMemoryBackend`
    - wraps current `nanobot/agent/memory.py`
    - provides unified `get_context_memory(...)` with `l2_only` default mode in v1

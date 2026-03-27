@@ -26,7 +26,7 @@ from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import ContextAssembler, MemoryBackend, SessionStore
 from nanobot.providers.base import LLMProvider
-from nanobot.session.manager import Session, SessionManager
+from nanobot.session.manager import JsonlSessionStore, Session, SessionManager
 
 if TYPE_CHECKING:
     from nanobot.config.schema import ChannelsConfig, ExecToolConfig
@@ -89,7 +89,7 @@ class AgentLoop:
 
         self.memory = memory_backend or FileMemoryBackend(workspace)
         self.context = context_assembler or DefaultContextAssembler(workspace, memory_backend=self.memory)
-        self.sessions = session_store or session_manager or SessionManager(workspace)
+        self.sessions = session_store or session_manager or JsonlSessionStore(workspace)
         self.tools = ToolRegistry()
         self.subagents = SubagentManager(
             provider=provider,
