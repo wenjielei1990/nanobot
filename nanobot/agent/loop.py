@@ -518,41 +518,14 @@ class AgentLoop:
         )
 
     def _save_turn(self, session: Any, messages: list[dict], skip: int) -> None:
-        """Save new-turn messages into session, truncating large tool results."""
-        from datetime import datetime
-        new_entries: list[dict[str, Any]] = []
-        for m in messages[skip:]:
-            entry = dict(m)
-            role, content = entry.get("role"), entry.get("content")
-            if role == "assistant" and not content and not entry.get("tool_calls"):
-                continue  # skip empty assistant messages — they poison session context
-            if role == "tool" and isinstance(content, str) and len(content) > self._TOOL_RESULT_MAX_CHARS:
-                entry["content"] = content[:self._TOOL_RESULT_MAX_CHARS] + "\n... (truncated)"
-            elif role == "user":
-                if isinstance(content, str) and content.startswith(DefaultContextAssembler._RUNTIME_CONTEXT_TAG):
-                    # Strip the runtime-context prefix, keep only the user text.
-                    parts = content.split("\n\n", 1)
-                    if len(parts) > 1 and parts[1].strip():
-                        entry["content"] = parts[1]
-                    else:
-                        continue
-                if isinstance(content, list):
-                    filtered = []
-                    for c in content:
-                        if c.get("type") == "text" and isinstance(c.get("text"), str) and c["text"].startswith(DefaultContextAssembler._RUNTIME_CONTEXT_TAG):
-                            continue  # Strip runtime context from multimodal messages
-                        if (c.get("type") == "image_url"
-                                and c.get("image_url", {}).get("url", "").startswith("data:image/")):
-                            filtered.append({"type": "text", "text": "[image]"})
-                        else:
-                            filtered.append(c)
-                    if not filtered:
-                        continue
-                    entry["content"] = filtered
-            entry.setdefault("timestamp", datetime.now().isoformat())
-            new_entries.append(entry)
-        if new_entries:
-            self.session_store.append_entries(session, new_entries)
+        """Delegate turn persistence to the configured session store."""
+        self.session_store.persist_turn_messages(
+            session,
+            messages,
+            skip=skip,
+            runtime_context_tag=DefaultContextAssembler._RUNTIME_CONTEXT_TAG,
+            tool_result_max_chars=self._TOOL_RESULT_MAX_CHARS,
+        )
 
     async def _consolidate_memory(self, session, archive_all: bool = False) -> bool:
         """Delegate to the configured memory backend. Returns True on success."""

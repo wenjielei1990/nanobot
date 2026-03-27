@@ -62,6 +62,34 @@ def test_session_store_contract_supports_append_history_and_reset(tmp_path: Path
     assert store.get_unconsolidated_count(reloaded) == 0
 
 
+def test_session_store_contract_persists_turn_messages_with_runtime_context_stripped(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    store = JsonlSessionStore(workspace)
+    session = store.get_or_create("cli:direct")
+
+    store.persist_turn_messages(
+        session,
+        [
+            {
+                "role": "user",
+                "content": [
+                    {
+                        "type": "text",
+                        "text": DefaultContextAssembler._RUNTIME_CONTEXT_TAG + "\nCurrent Time: now (UTC)",
+                    },
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}},
+                ],
+            }
+        ],
+        skip=0,
+        runtime_context_tag=DefaultContextAssembler._RUNTIME_CONTEXT_TAG,
+        tool_result_max_chars=500,
+    )
+
+    history = store.get_history(session, max_messages=10)
+    assert history == [{"role": "user", "content": [{"type": "text", "text": "[image]"}]}]
+
+
 @pytest.mark.asyncio
 async def test_memory_backend_contract_consolidates_from_consolidation_state(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)

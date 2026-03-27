@@ -77,6 +77,16 @@ class SessionStore(Protocol):
 
     def append_entries(self, session: Any, entries: list[dict[str, Any]]) -> None: ...
 
+    def persist_turn_messages(
+        self,
+        session: Any,
+        messages: list[dict[str, Any]],
+        *,
+        skip: int,
+        runtime_context_tag: str,
+        tool_result_max_chars: int,
+    ) -> None: ...
+
     def clear(self, session: Any) -> None: ...
 
     def save(self, session: Any) -> None: ...

@@ -56,6 +56,18 @@ class FakeSessionStore:
     def append_entries(self, session, entries) -> None:
         session.messages.extend(entries)
 
+    def persist_turn_messages(
+        self,
+        session,
+        messages,
+        *,
+        skip: int,
+        runtime_context_tag: str,
+        tool_result_max_chars: int,
+    ) -> None:
+        del runtime_context_tag, tool_result_max_chars
+        self.append_entries(session, [dict(entry) for entry in messages[skip:]])
+
     def clear(self, session) -> None:
         session.clear()
 
