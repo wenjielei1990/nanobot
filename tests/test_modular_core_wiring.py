@@ -75,6 +75,18 @@ def test_context_builder_accepts_external_memory_override(tmp_path: Path) -> Non
     assert "from file" not in system_prompt
 
 
+def test_context_builder_does_not_read_file_memory_without_external_input(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    (workspace / "memory").mkdir(parents=True)
+    (workspace / "memory" / "MEMORY.md").write_text("from file unique sentinel", encoding="utf-8")
+
+    builder = ContextBuilder(workspace)
+    system_prompt = builder.build_system_prompt()
+
+    assert "from file unique sentinel" not in system_prompt
+    assert "# Memory\n\nfrom file unique sentinel" not in system_prompt
+
+
 def test_memory_store_alias_matches_file_memory_backend(tmp_path: Path) -> None:
     legacy = MemoryStore(tmp_path)
     current = FileMemoryBackend(tmp_path)

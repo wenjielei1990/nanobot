@@ -252,6 +252,7 @@ Default adapters should preserve current behavior:
    - maps `ingest_turns`/`consolidate` to OpenViking commit/extraction workflow
 4. `DefaultContextAssembler`
    - wraps current `nanobot/agent/context.py`
+   - formats provided `external_memory` items only; it does not read backend storage directly
 
 ## 9. Layering Rules
 

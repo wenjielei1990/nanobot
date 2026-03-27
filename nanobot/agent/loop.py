@@ -88,9 +88,7 @@ class AgentLoop:
         self.restrict_to_workspace = restrict_to_workspace
 
         self.memory_backend = memory_backend or FileMemoryBackend(workspace)
-        self.context_assembler = context_assembler or DefaultContextAssembler(
-            workspace, memory_backend=self.memory_backend,
-        )
+        self.context_assembler = context_assembler or DefaultContextAssembler(workspace)
         self.session_store = session_store or session_manager or JsonlSessionStore(workspace)
         # Compatibility aliases during migration.
         self.memory = self.memory_backend
