@@ -554,11 +554,7 @@ class AgentLoop:
             entry.setdefault("timestamp", datetime.now().isoformat())
             new_entries.append(entry)
         if new_entries:
-            if store := getattr(self, "session_store", None):
-                store.append_entries(session, new_entries)
-            else:
-                session.messages.extend(new_entries)
-                session.updated_at = datetime.now()
+            self.session_store.append_entries(session, new_entries)
 
     async def _consolidate_memory(self, session, archive_all: bool = False) -> bool:
         """Delegate to the configured memory backend. Returns True on success."""

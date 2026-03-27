@@ -3,9 +3,15 @@ from nanobot.agent.loop import AgentLoop
 from nanobot.session.manager import Session
 
 
+class _FakeSessionStore:
+    def append_entries(self, session: Session, entries: list[dict]) -> None:
+        session.messages.extend(entries)
+
+
 def _mk_loop() -> AgentLoop:
     loop = AgentLoop.__new__(AgentLoop)
     loop._TOOL_RESULT_MAX_CHARS = 500
+    loop.session_store = _FakeSessionStore()
     return loop
 
 
