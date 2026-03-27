@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from loguru import logger
 
-from nanobot.agent.context import ContextBuilder, DefaultContextAssembler
+from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.subagent import SubagentManager
 from nanobot.agent.tools.cron import CronTool
@@ -87,9 +87,15 @@ class AgentLoop:
         self.cron_service = cron_service
         self.restrict_to_workspace = restrict_to_workspace
 
-        self.memory = memory_backend or FileMemoryBackend(workspace)
-        self.context = context_assembler or DefaultContextAssembler(workspace, memory_backend=self.memory)
-        self.sessions = session_store or session_manager or JsonlSessionStore(workspace)
+        self.memory_backend = memory_backend or FileMemoryBackend(workspace)
+        self.context_assembler = context_assembler or DefaultContextAssembler(
+            workspace, memory_backend=self.memory_backend,
+        )
+        self.session_store = session_store or session_manager or JsonlSessionStore(workspace)
+        # Compatibility aliases during migration.
+        self.memory = self.memory_backend
+        self.context = self.context_assembler
+        self.sessions = self.session_store
         self.tools = ToolRegistry()
         self.subagents = SubagentManager(
             provider=provider,
@@ -232,7 +238,7 @@ class AgentLoop:
                     }
                     for tc in response.tool_calls
                 ]
-                messages = self.context.add_assistant_message(
+                messages = self.context_assembler.add_assistant_message(
                     messages, response.content, tool_call_dicts,
                     reasoning_content=response.reasoning_content,
                     thinking_blocks=response.thinking_blocks,
@@ -243,7 +249,7 @@ class AgentLoop:
                     args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
                     logger.info("Tool call: {}({})", tool_call.name, args_str[:200])
                     result = await self.tools.execute(tool_call.name, tool_call.arguments)
-                    messages = self.context.add_tool_result(
+                    messages = self.context_assembler.add_tool_result(
                         messages, tool_call.id, tool_call.name, result
                     )
             else:
@@ -254,7 +260,7 @@ class AgentLoop:
                     logger.error("LLM returned error: {}", (clean or "")[:200])
                     final_content = clean or "Sorry, I encountered an error calling the AI model."
                     break
-                messages = self.context.add_assistant_message(
+                messages = self.context_assembler.add_assistant_message(
                     messages, clean, reasoning_content=response.reasoning_content,
                     thinking_blocks=response.thinking_blocks,
                 )
@@ -357,15 +363,15 @@ class AgentLoop:
                                 else ("cli", msg.chat_id))
             logger.info("Processing system message from {}", msg.sender_id)
             key = f"{channel}:{chat_id}"
-            session = self.sessions.get_or_create(key)
+            session = self.session_store.get_or_create(key)
             self._set_tool_context(channel, chat_id, msg.metadata.get("message_id"))
-            history = self.sessions.get_history(session, max_messages=self.memory_window)
-            external_memory = self.memory.get_context_memory(
+            history = self.session_store.get_history(session, max_messages=self.memory_window)
+            external_memory = self.memory_backend.get_context_memory(
                 session_key=session.key,
                 user_text=msg.content,
                 l1_history=history,
             )
-            messages = self.context.build_messages(
+            messages = self.context_assembler.build_messages(
                 history=history,
                 current_message=msg.content,
                 channel=channel,
@@ -374,7 +380,7 @@ class AgentLoop:
             )
             final_content, _, all_msgs = await self._run_agent_loop(messages)
             self._save_turn(session, all_msgs, 1 + len(history))
-            self.sessions.save(session)
+            self.session_store.save(session)
             return OutboundMessage(channel=channel, chat_id=chat_id,
                                   content=final_content or "Background task completed.")
 
@@ -382,7 +388,7 @@ class AgentLoop:
         logger.info("Processing message from {}:{}: {}", msg.channel, msg.sender_id, preview)
 
         key = session_key or msg.session_key
-        session = self.sessions.get_or_create(key)
+        session = self.session_store.get_or_create(key)
 
         # Slash commands
         cmd = msg.content.strip().lower()
@@ -409,9 +415,9 @@ class AgentLoop:
             finally:
                 self._consolidating.discard(session.key)
 
-            self.sessions.clear(session)
-            self.sessions.save(session)
-            self.sessions.invalidate(session.key)
+            self.session_store.clear(session)
+            self.session_store.save(session)
+            self.session_store.invalidate(session.key)
             return OutboundMessage(channel=msg.channel, chat_id=msg.chat_id,
                                   content="New session started.")
         if cmd == "/help":
@@ -441,13 +447,13 @@ class AgentLoop:
             if isinstance(message_tool, MessageTool):
                 message_tool.start_turn()
 
-        history = self.sessions.get_history(session, max_messages=self.memory_window)
-        external_memory = self.memory.get_context_memory(
+        history = self.session_store.get_history(session, max_messages=self.memory_window)
+        external_memory = self.memory_backend.get_context_memory(
             session_key=session.key,
             user_text=msg.content,
             l1_history=history,
         )
-        initial_messages = self.context.build_messages(
+        initial_messages = self.context_assembler.build_messages(
             history=history,
             current_message=msg.content,
             media=msg.media if msg.media else None,
@@ -472,7 +478,7 @@ class AgentLoop:
             final_content = "I've completed processing but have no response to give."
 
         self._save_turn(session, all_msgs, 1 + len(history))
-        self.sessions.save(session)
+        self.session_store.save(session)
 
         if (mt := self.tools.get("message")) and isinstance(mt, MessageTool) and mt._sent_in_turn:
             return None
@@ -521,7 +527,7 @@ class AgentLoop:
 
     async def _consolidate_memory(self, session, archive_all: bool = False) -> bool:
         """Delegate to the configured memory backend. Returns True on success."""
-        return await self.memory.consolidate(
+        return await self.memory_backend.consolidate(
             session,
             self.provider,
             self.model,

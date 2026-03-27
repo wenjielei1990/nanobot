@@ -148,3 +148,17 @@ async def test_agent_loop_consolidate_uses_injected_memory_backend(tmp_path: Pat
         archive_all=False,
         memory_window=loop.memory_window,
     )
+
+
+def test_agent_loop_exposes_modular_core_primary_fields(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    bus = MessageBus()
+
+    loop = AgentLoop(bus=bus, provider=provider, workspace=workspace, model="test-model")
+
+    assert loop.session_store is loop.sessions
+    assert loop.context_assembler is loop.context
+    assert loop.memory_backend is loop.memory
