@@ -438,9 +438,7 @@ class AgentLoop:
             finally:
                 self._consolidating.discard(session_key_value)
 
-            self.session_store.clear(session)
-            self.session_store.save(session)
-            self.session_store.invalidate(session_key_value)
+            self.session_store.reset(session)
             return OutboundMessage(channel=msg.channel, chat_id=msg.chat_id,
                                   content="New session started.")
         if cmd == "/help":
@@ -568,8 +566,12 @@ class AgentLoop:
             self.model,
             archive_all=archive_all, memory_window=self.memory_window,
         )
-        if result and not archive_all:
-            self.session_store.set_last_consolidated(session, consolidation_state.last_consolidated)
+        if result:
+            self.session_store.apply_consolidation_result(
+                session,
+                consolidation_state,
+                archive_all=archive_all,
+            )
         return result
 
     async def process_direct(

@@ -49,8 +49,9 @@ class FakeSessionStore:
             last_consolidated=session.last_consolidated,
         )
 
-    def set_last_consolidated(self, session, index: int) -> None:
-        session.last_consolidated = index
+    def apply_consolidation_result(self, session, consolidation_state, *, archive_all: bool = False) -> None:
+        if not archive_all:
+            session.last_consolidated = consolidation_state.last_consolidated
 
     def append_entries(self, session, entries) -> None:
         session.messages.extend(entries)
@@ -63,6 +64,9 @@ class FakeSessionStore:
 
     def invalidate(self, key: str) -> None:
         del key
+
+    def reset(self, session) -> None:
+        session.clear()
 
 
 class FakeMemoryBackend:

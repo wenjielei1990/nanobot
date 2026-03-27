@@ -67,7 +67,13 @@ class SessionStore(Protocol):
         archive_all: bool = False,
     ) -> ConsolidationState: ...
 
-    def set_last_consolidated(self, session: Any, index: int) -> None: ...
+    def apply_consolidation_result(
+        self,
+        session: Any,
+        consolidation_state: ConsolidationState,
+        *,
+        archive_all: bool = False,
+    ) -> None: ...
 
     def append_entries(self, session: Any, entries: list[dict[str, Any]]) -> None: ...
 
@@ -76,6 +82,8 @@ class SessionStore(Protocol):
     def save(self, session: Any) -> None: ...
 
     def invalidate(self, key: str) -> None: ...
+
+    def reset(self, session: Any) -> None: ...
 
 
 class MemoryBackend(Protocol):

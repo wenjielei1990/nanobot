@@ -313,6 +313,8 @@ Default adapters should preserve current behavior:
 3. retrieval strategy is internal to `MemoryBackend` and cannot bypass memory write policy.
 4. context assembler should be side-effect free.
 5. `AgentLoop` should not assume memory write is immediately queryable.
+6. New session, memory, retrieval-policy, and prompt-assembly logic should be added to `SessionStore`, `MemoryBackend`, `MemoryQueryPlanner`, or `ContextAssembler` first; `AgentLoop` should remain an orchestration shell.
+7. Code review rule: if a change adds component-specific history slicing, persistence semantics, retrieval policy, or prompt-shaping logic directly into `AgentLoop`, it should be pushed down behind one of the four contracts unless there is a compelling orchestration-only reason.
 
 ## 10. Migration Plan
 
@@ -347,6 +349,12 @@ Default adapters should preserve current behavior:
 Follow repo policy: unit tests should live near source modules.
 
 1. contract tests for each interface implementation
+   These should verify call semantics and boundaries rather than implementation internals.
+   Example coverage:
+   - `SessionStore`: append/history/reset semantics
+   - `MemoryBackend`: consolidation consumes `ConsolidationState`, not raw session internals
+   - `MemoryQueryPlanner`: key cue handling and scope choice
+   - `ContextAssembler`: prompt assembly depends only on provided external memory, not backend storage side effects
 2. adapter parity tests (old path vs adapter path)
 3. end-to-end smoke tests through `AgentLoop` with default adapters
 4. negative tests for fallback and error behavior

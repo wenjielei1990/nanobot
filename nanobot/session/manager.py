@@ -150,9 +150,16 @@ class JsonlSessionStore:
             last_consolidated=session.last_consolidated,
         )
 
-    def set_last_consolidated(self, session: Session, index: int) -> None:
-        """Persist the latest consolidation cursor on the session handle."""
-        session.last_consolidated = index
+    def apply_consolidation_result(
+        self,
+        session: Session,
+        consolidation_state: ConsolidationState,
+        *,
+        archive_all: bool = False,
+    ) -> None:
+        """Apply consolidation cursor changes back onto the session handle."""
+        if not archive_all:
+            session.last_consolidated = consolidation_state.last_consolidated
 
     def append_entries(self, session: Session, entries: list[dict[str, Any]]) -> None:
         """Append normalized session entries through the session-store interface."""
@@ -232,6 +239,13 @@ class JsonlSessionStore:
     def invalidate(self, key: str) -> None:
         """Remove a session from the in-memory cache."""
         self._cache.pop(key, None)
+
+    def reset(self, session: Session) -> None:
+        """Reset, persist, and invalidate a session through the store interface."""
+        key = session.key
+        session.clear()
+        self.save(session)
+        self.invalidate(key)
 
     def list_sessions(self) -> list[dict[str, Any]]:
         """
