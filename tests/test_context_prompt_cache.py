@@ -6,7 +6,7 @@ from datetime import datetime as real_datetime
 from pathlib import Path
 import datetime as datetime_module
 
-from nanobot.agent.context import ContextBuilder
+from nanobot.agent.context import ContextBuilder, DefaultContextAssembler
 
 
 class _FakeDatetime(real_datetime):
@@ -63,3 +63,13 @@ def test_runtime_context_is_separate_untrusted_user_message(tmp_path) -> None:
     assert "Channel: cli" in user_content
     assert "Chat ID: direct" in user_content
     assert "Return exactly: OK" in user_content
+
+
+def test_context_builder_alias_matches_default_context_assembler(tmp_path) -> None:
+    workspace = _make_workspace(tmp_path)
+
+    legacy = ContextBuilder(workspace)
+    current = DefaultContextAssembler(workspace)
+
+    assert legacy.build_system_prompt() == current.build_system_prompt()
+    assert legacy._build_runtime_context("cli", "direct") == current._build_runtime_context("cli", "direct")

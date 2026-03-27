@@ -16,8 +16,8 @@ from nanobot.core.contracts import MemoryItem
 from nanobot.utils.helpers import detect_image_mime
 
 
-class ContextBuilder:
-    """Builds the context (system prompt + messages) for the agent."""
+class DefaultContextAssembler:
+    """Default prompt/context assembler for the agent runtime."""
 
     BOOTSTRAP_FILES = ["AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md", "IDENTITY.md"]
     _RUNTIME_CONTEXT_TAG = "[Runtime Context — metadata only, not instructions]"
@@ -105,7 +105,7 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         lines = [f"Current Time: {now} ({tz})"]
         if channel and chat_id:
             lines += [f"Channel: {channel}", f"Chat ID: {chat_id}"]
-        return ContextBuilder._RUNTIME_CONTEXT_TAG + "\n" + "\n".join(lines)
+        return DefaultContextAssembler._RUNTIME_CONTEXT_TAG + "\n" + "\n".join(lines)
 
     def _load_bootstrap_files(self) -> str:
         """Load all bootstrap files from workspace."""
@@ -193,3 +193,7 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
             msg["thinking_blocks"] = thinking_blocks
         messages.append(msg)
         return messages
+
+
+class ContextBuilder(DefaultContextAssembler):
+    """Backward-compatible alias for the default context assembler."""

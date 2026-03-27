@@ -211,10 +211,10 @@ Summarize this naturally for the user. Keep it brief (1-2 sentences). Do not men
     
     def _build_subagent_prompt(self) -> str:
         """Build a focused system prompt for the subagent."""
-        from nanobot.agent.context import ContextBuilder
+        from nanobot.agent.context import DefaultContextAssembler
         from nanobot.agent.skills import SkillsLoader
 
-        time_ctx = ContextBuilder._build_runtime_context(None, None)
+        time_ctx = DefaultContextAssembler._build_runtime_context(None, None)
         parts = [f"""# Subagent
 
 {time_ctx}
