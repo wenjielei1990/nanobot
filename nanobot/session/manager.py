@@ -116,6 +116,21 @@ class JsonlSessionStore:
         """Return session history through the session-store interface."""
         return session.get_history(max_messages=max_messages)
 
+    def get_unconsolidated_count(self, session: Session) -> int:
+        """Return the number of messages not yet consolidated into external memory."""
+        return len(session.messages) - session.last_consolidated
+
+    def snapshot_unconsolidated(self, session: Session) -> Session:
+        """Clone the unconsolidated slice of a session for archival/consolidation work."""
+        snapshot = Session(key=session.key)
+        snapshot.messages = list(session.messages[session.last_consolidated:])
+        return snapshot
+
+    def append_entries(self, session: Session, entries: list[dict[str, Any]]) -> None:
+        """Append normalized session entries through the session-store interface."""
+        session.messages.extend(entries)
+        session.updated_at = datetime.now()
+
     def _load(self, key: str) -> Session | None:
         """Load a session from disk."""
         path = self._get_session_path(key)

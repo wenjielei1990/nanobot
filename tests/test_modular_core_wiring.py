@@ -25,6 +25,17 @@ class FakeSessionStore:
     def get_history(self, session, *, max_messages: int):
         return session.get_history(max_messages=max_messages)
 
+    def get_unconsolidated_count(self, session) -> int:
+        return len(session.messages) - session.last_consolidated
+
+    def snapshot_unconsolidated(self, session):
+        snapshot = Session(key=session.key)
+        snapshot.messages = list(session.messages[session.last_consolidated:])
+        return snapshot
+
+    def append_entries(self, session, entries) -> None:
+        session.messages.extend(entries)
+
     def clear(self, session) -> None:
         session.clear()
 
