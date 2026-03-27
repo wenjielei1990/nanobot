@@ -14,6 +14,7 @@ from loguru import logger
 
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.memory import FileMemoryBackend
+from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
 from nanobot.agent.subagent import SubagentManager
 from nanobot.agent.tools.cron import CronTool
 from nanobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
@@ -24,7 +25,7 @@ from nanobot.agent.tools.spawn import SpawnTool
 from nanobot.agent.tools.web import WebFetchTool, WebSearchTool
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import ContextAssembler, MemoryBackend, MemoryQuery, SessionStore
+from nanobot.core.contracts import ContextAssembler, MemoryBackend, MemoryQuery, MemoryQueryPlanner, SessionStore
 from nanobot.providers.base import LLMProvider
 from nanobot.session.manager import JsonlSessionStore, SessionManager
 
@@ -67,6 +68,7 @@ class AgentLoop:
         session_store: SessionStore | None = None,
         memory_backend: MemoryBackend | None = None,
         memory_query: MemoryQuery | None = None,
+        memory_query_planner: MemoryQueryPlanner | None = None,
         context_assembler: ContextAssembler | None = None,
         mcp_servers: dict | None = None,
         channels_config: ChannelsConfig | None = None,
@@ -89,10 +91,11 @@ class AgentLoop:
         self.restrict_to_workspace = restrict_to_workspace
 
         self.memory_backend = memory_backend or FileMemoryBackend(workspace)
-        self.memory_query = memory_query or MemoryQuery()
+        self.memory_query_planner = memory_query_planner or DefaultMemoryQueryPlanner(memory_query)
         self.context_assembler = context_assembler or DefaultContextAssembler(workspace)
         self.session_store = session_store or session_manager or JsonlSessionStore(workspace)
         # Compatibility aliases during migration.
+        self.memory_query = memory_query or getattr(self.memory_query_planner, "default_query", MemoryQuery())
         self.memory = self.memory_backend
         self.context = self.context_assembler
         self.sessions = self.session_store
@@ -187,6 +190,20 @@ class AgentLoop:
                 return tc.name
             return f'{tc.name}("{val[:40]}…")' if len(val) > 40 else f'{tc.name}("{val}")'
         return ", ".join(_fmt(tc) for tc in tool_calls)
+
+    def _plan_memory_query(
+        self,
+        *,
+        session_key: str,
+        user_text: str,
+        l1_history: list[dict[str, Any]],
+    ) -> MemoryQuery:
+        """Plan retrieval policy for the current turn."""
+        return self.memory_query_planner.plan(
+            session_key=session_key,
+            user_text=user_text,
+            l1_history=l1_history,
+        )
 
     async def _run_agent_loop(
         self,
@@ -366,11 +383,16 @@ class AgentLoop:
             session = self.session_store.get_or_create(key)
             self._set_tool_context(channel, chat_id, msg.metadata.get("message_id"))
             history = self.session_store.get_history(session, max_messages=self.memory_window)
+            memory_query = self._plan_memory_query(
+                session_key=session.key,
+                user_text=msg.content,
+                l1_history=history,
+            )
             external_memory = self.memory_backend.get_context_memory(
                 session_key=session.key,
                 user_text=msg.content,
                 l1_history=history,
-                query=self.memory_query,
+                query=memory_query,
             )
             messages = self.context_assembler.build_messages(
                 history=history,
@@ -447,11 +469,16 @@ class AgentLoop:
                 message_tool.start_turn()
 
         history = self.session_store.get_history(session, max_messages=self.memory_window)
+        memory_query = self._plan_memory_query(
+            session_key=session.key,
+            user_text=msg.content,
+            l1_history=history,
+        )
         external_memory = self.memory_backend.get_context_memory(
             session_key=session.key,
             user_text=msg.content,
             l1_history=history,
-            query=self.memory_query,
+            query=memory_query,
         )
         initial_messages = self.context_assembler.build_messages(
             history=history,

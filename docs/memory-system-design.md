@@ -150,23 +150,28 @@ For each incoming user message:
 
 1. Build L1 context:
    - recent turns from current session (immediate memory).
-2. Call `MemoryBackend.get_context_memory(...)` with runtime mode:
-   - `l2_only` or `l2_l3`.
-3. Backend internally performs:
+2. Run a `MemoryQueryPlanner` step:
+   - inspect current message and recent history,
+   - decide whether deeper retrieval is needed,
+   - generate one or more retrieval tasks.
+3. Call `MemoryBackend.get_context_memory(...)` with a retrieval plan:
+   - each task can carry its own scope, query text, and `top_k`.
+4. Backend internally performs:
    - L2 selection from same-session summaries,
-   - optional L3 trigger + retrieval + rerank,
+   - optional L3 retrieval for tasks that request it,
+   - merge/rerank/dedup,
    - source/quality filtering.
-4. Safety filter:
+5. Safety filter:
    - privacy policy and context scope checks.
-5. Inject selected context:
+6. Inject selected context:
    - `L1 + external memory items`.
-6. Enforce context budget policy:
+7. Enforce context budget policy:
    - prioritize higher score density (signal per token),
    - drop low-confidence/low-utility candidates first.
 
 ## 7.1 L3 Trigger Policy (Important)
 
-Do not rely only on "model feels not enough context." Use hybrid trigger policy:
+Do not rely only on "model feels not enough context." Use hybrid trigger policy in the planner:
 
 1. Deterministic rules as baseline (time cues, low lexical overlap, unresolved entities).
 2. Optional model judge as secondary signal.
@@ -177,12 +182,11 @@ Do not rely only on "model feels not enough context." Use hybrid trigger policy:
 
 Expose capabilities for runtime-safe behavior:
 
-1. `supports_l2`
-2. `supports_l3`
-3. `async_ingest`
-4. `eventual_consistency`
+1. generic retrieval/read features
+2. `async_ingest`
+3. `eventual_consistency`
 
-`AgentLoop` should use capabilities to choose mode and avoid invalid assumptions.
+`AgentLoop` should use capabilities to avoid invalid assumptions, but retrieval scope choice should come from planner output rather than fixed backend-native tiers.
 
 ## 8. Write Path (Consolidation)
 
@@ -209,7 +213,7 @@ Expose capabilities for runtime-safe behavior:
 Recommended `MemoryBackend` facade methods:
 
 1. `capabilities()`
-2. `get_context_memory(session_key, user_text, l1_history, mode, top_k)`
+2. `get_context_memory(session_key, user_text, l1_history, retrieval_plan)`
 3. `ingest_turns(session_key, turns)`
 4. `consolidate(session, model, archive_all, memory_window)`
 
@@ -353,7 +357,7 @@ This section compares practical backend options.
 
 ## Phase 4: L3 triggered retrieval
 
-1. Enable L3 retrieval via backend-internal trigger policy (not always-on).
+1. Enable L3 retrieval via planner-driven trigger policy (not always-on).
 2. Compare trigger precision, retrieval quality, and latency.
 3. Pilot one external adapter (for example, OpenViking) in offline replay.
 

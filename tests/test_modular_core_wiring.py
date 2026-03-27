@@ -63,6 +63,16 @@ class FakeMemoryBackend:
         del kwargs
 
 
+class FakeMemoryQueryPlanner:
+    def __init__(self, query: MemoryQuery) -> None:
+        self.query = query
+        self.calls: list[dict] = []
+
+    def plan(self, **kwargs) -> MemoryQuery:
+        self.calls.append(kwargs)
+        return self.query
+
+
 def _make_workspace(tmp_path: Path) -> Path:
     workspace = tmp_path / "workspace"
     workspace.mkdir(parents=True)
@@ -125,6 +135,41 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
     session_store = FakeSessionStore()
     memory_backend = FakeMemoryBackend([MemoryItem(text="## Long-term Memory\nfrom backend")])
     memory_query = MemoryQuery(mode="l2_l3", top_k=3, metadata={"source": "test"})
+    planner = FakeMemoryQueryPlanner(memory_query)
+
+    loop = AgentLoop(
+        bus=bus,
+        provider=provider,
+        workspace=workspace,
+        model="test-model",
+        session_store=session_store,
+        memory_backend=memory_backend,
+        memory_query_planner=planner,
+        context_assembler=ContextBuilder(workspace),
+    )
+
+    response = await loop.process_direct("hello", session_key="cli:direct", channel="cli", chat_id="direct")
+
+    assert response == "done"
+    assert len(planner.calls) == 1
+    assert planner.calls[0]["session_key"] == "cli:direct"
+    assert planner.calls[0]["user_text"] == "hello"
+    assert len(memory_backend.context_calls) == 1
+    assert memory_backend.context_calls[0]["query"] == memory_query
+    sent_messages = provider.chat_with_retry.await_args.kwargs["messages"]
+    assert "from backend" in sent_messages[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_uses_default_planner_from_memory_query(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    bus = MessageBus()
+    session_store = FakeSessionStore()
+    memory_backend = FakeMemoryBackend([MemoryItem(text="## Long-term Memory\nfrom backend")])
+    memory_query = MemoryQuery(mode="l2_l3", top_k=3, metadata={"source": "compat"})
 
     loop = AgentLoop(
         bus=bus,
@@ -142,8 +187,6 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
     assert response == "done"
     assert len(memory_backend.context_calls) == 1
     assert memory_backend.context_calls[0]["query"] == memory_query
-    sent_messages = provider.chat_with_retry.await_args.kwargs["messages"]
-    assert "from backend" in sent_messages[0]["content"]
 
 
 @pytest.mark.asyncio

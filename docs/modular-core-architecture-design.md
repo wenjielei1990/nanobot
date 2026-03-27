@@ -59,18 +59,32 @@ High-level flow:
 
 1. inbound message arrives
 2. `SessionStore` loads state and L1 history
-3. `MemoryBackend` returns context memory items (L2-only or L2+L3, depending on mode)
-4. `ContextAssembler` creates final prompt/messages from `L1 + external memory`
-5. model execution runs
-6. new turns appended through `SessionStore`
-7. turns are ingested into `MemoryBackend` (sync or async)
-8. optional consolidation via `MemoryBackend` (refreshes L2 and archives older context)
+3. `MemoryQueryPlanner` decides retrieval strategy for this turn
+4. `MemoryBackend` executes the retrieval plan and returns context memory items
+5. `ContextAssembler` creates final prompt/messages from `L1 + external memory`
+6. model execution runs
+7. new turns appended through `SessionStore`
+8. turns are ingested into `MemoryBackend` (sync or async)
+9. optional consolidation via `MemoryBackend` (refreshes L2 and archives older context)
 
-## 6.1 MemoryBackend Facade and Modes
+## 6.1 Retrieval Planning vs Backend Execution
 
 `MemoryBackend` is the only out-of-session memory entrypoint exposed to `AgentLoop`.
 
-Recommended runtime modes:
+However, `AgentLoop` should not hardcode a single static retrieval mode or assume that
+the raw user message is always the only search query. Retrieval needs a planning step.
+
+Recommended split:
+
+1. `MemoryQueryPlanner`
+   - inspects current user message, recent L1 history, and runtime constraints
+   - decides whether this turn should stay on `L2` or expand into `L3`
+   - may derive one or more search queries from the turn
+2. `MemoryBackend`
+   - executes the planned retrieval tasks
+   - merges, reranks, filters, and returns `MemoryItem`s
+
+Recommended retrieval scopes:
 
 1. `l2_only`
    - return only the default session-level summary/context path
@@ -85,14 +99,19 @@ How retrieval works is internal to backend and user-configurable:
 2. embedding/vector retrieval strategy
 3. hybrid strategy (rules + vector)
 
-Runtime should pass these settings through a small policy object (for example `MemoryQuery`)
-instead of scattering `mode/top_k` arguments throughout loop code.
+The planner should output a retrieval plan rather than a single top-level mode.
+This is important because different derived queries may need different scopes. For example,
+one task may search only `L2`, while another task for the same turn expands into `L3`.
+
+The current runtime uses a lightweight `MemoryQuery` object as a transitional step.
+Longer term, this should evolve into a richer `MemoryRetrievalPlan`.
 
 Optional `memory-agent` support:
 
-1. A dedicated LLM/agent can be used inside `MemoryBackend` for consolidation, fact extraction, and conflict resolution.
-2. This is an internal implementation detail; `AgentLoop` still depends only on `MemoryBackend` contract.
-3. Keep read path lightweight by default; avoid requiring memory-agent on every turn.
+1. A dedicated small LLM/agent may be used inside `MemoryQueryPlanner` to decide whether to expand retrieval and to derive search queries.
+2. Use deterministic heuristics as the default baseline; add model judgment only when it materially improves trigger quality.
+3. A separate LLM/agent can still be used inside `MemoryBackend` for consolidation, fact extraction, and conflict resolution.
+4. Keep the read path lightweight by default; avoid requiring planner-LLM calls on every turn.
 
 ## 6.2 External Backend Compatibility (OpenViking-Oriented)
 
@@ -136,7 +155,7 @@ This design follows a three-tier runtime memory model:
 
 3. `L3` Long-Term Retrieval Memory (DB/RAG-ready)
    - What: searchable long-term memory store (facts, events, prior decisions).
-   - Source: `MemoryBackend.get_context_memory(...)` in `l2_l3` mode.
+   - Source: `MemoryBackend.get_context_memory(...)` when a retrieval task expands scope into `L3`.
    - Usage: injected on demand by backend-internal retrieval strategy.
    - Goal: recover distant or sparse context (for example, "what happened months ago").
 
@@ -189,9 +208,12 @@ class MemoryCapabilities:
 
 
 @dataclass
-class MemoryQuery:
-    mode: str = "l2_only"
+class MemoryRetrievalTask:
+    query_text: str
+    scope: Literal["l2_only", "l2_l3"] = "l2_only"
     top_k: int = 8
+    source: Literal["user", "rewrite", "expansion", "heuristic"] = "user"
+    weight: float = 1.0
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -207,6 +229,24 @@ class SessionStore(Protocol):
     def save(self, key: str) -> None: ...
 
 
+@dataclass
+class MemoryRetrievalPlan:
+    tasks: list[MemoryRetrievalTask] = field(default_factory=list)
+    merge_strategy: str = "rerank"
+    max_total_results: int = 8
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+class MemoryQueryPlanner(Protocol):
+    def plan(
+        self,
+        *,
+        session_key: str,
+        user_text: str,
+        l1_history: list[dict[str, Any]],
+    ) -> MemoryRetrievalPlan: ...
+
+
 class MemoryBackend(Protocol):
     def capabilities(self) -> MemoryCapabilities: ...
     def get_context_memory(
@@ -215,7 +255,7 @@ class MemoryBackend(Protocol):
         session_key: str,
         user_text: str,
         l1_history: list[dict[str, Any]],
-        query: MemoryQuery | None = None,
+        plan: MemoryRetrievalPlan | None = None,
     ) -> list[MemoryItem]: ...
     async def ingest_turns(
         self,
@@ -256,7 +296,7 @@ Default adapters should preserve current behavior:
    - implementation may keep `SessionManager` as a temporary compatibility alias during migration
 2. `FileMemoryBackend`
    - wraps current `nanobot/agent/memory.py`
-   - provides unified `get_context_memory(...)` with `l2_only` default mode in v1
+   - provides unified `get_context_memory(...)` with `L2`-only behavior in v1
    - maps `ingest_turns` to local append/consolidation behavior
    - implementation may keep `MemoryStore` as a temporary compatibility alias during migration
 3. `OpenVikingMemoryBackend` (future adapter)

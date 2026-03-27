@@ -6,6 +6,7 @@ from nanobot.core.contracts import (
     MemoryCapabilities,
     MemoryItem,
     MemoryQuery,
+    MemoryQueryPlanner,
     SessionStore,
 )
 
@@ -15,5 +16,6 @@ __all__ = [
     "MemoryCapabilities",
     "MemoryItem",
     "MemoryQuery",
+    "MemoryQueryPlanner",
     "SessionStore",
 ]

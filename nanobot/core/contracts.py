@@ -90,6 +90,18 @@ class MemoryBackend(Protocol):
     ) -> bool: ...
 
 
+class MemoryQueryPlanner(Protocol):
+    """Per-turn retrieval decision contract for external memory reads."""
+
+    def plan(
+        self,
+        *,
+        session_key: str,
+        user_text: str,
+        l1_history: list[dict[str, Any]],
+    ) -> MemoryQuery: ...
+
+
 class ContextAssembler(Protocol):
     """Prompt/context assembly contract."""
 
