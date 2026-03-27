@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
+from nanobot.core.contracts import MemoryCapabilities, MemoryItem
 from nanobot.utils.helpers import ensure_dir
 
 if TYPE_CHECKING:
@@ -93,6 +94,39 @@ class MemoryStore:
     def get_memory_context(self) -> str:
         long_term = self.read_long_term()
         return f"## Long-term Memory\n{long_term}" if long_term else ""
+
+    def capabilities(self) -> MemoryCapabilities:
+        """Return current memory backend capabilities."""
+        return MemoryCapabilities(features={"context_fetch", "writeback"})
+
+    def get_context_memory(
+        self,
+        *,
+        session_key: str,
+        user_text: str,
+        l1_history: list[dict[str, object]],
+        mode: str = "l2_only",
+        top_k: int = 8,
+    ) -> list[MemoryItem]:
+        """Return current file-backed memory as external context items."""
+        del session_key, user_text, l1_history, mode, top_k
+        context = self.get_memory_context()
+        if not context:
+            return []
+        return [MemoryItem(text=context, tier="l2", source="file_memory")]
+
+    async def ingest_turns(
+        self,
+        *,
+        session_key: str,
+        turns: list[dict[str, object]],
+    ) -> None:
+        """Ingestion hook for future backends.
+
+        The file-backed backend keeps existing behavior for now and performs
+        consolidation on demand from the agent loop.
+        """
+        del session_key, turns
 
     async def consolidate(
         self,

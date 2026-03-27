@@ -1,0 +1,108 @@
+"""Minimal modular core contracts for agent loop dependency inversion."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Any, Protocol
+
+from nanobot.providers.base import LLMProvider
+
+
+@dataclass
+class MemoryItem:
+    """External memory item returned by a memory backend."""
+
+    text: str
+    tier: str = "l2"
+    id: str | None = None
+    score: float | None = None
+    source: str | None = None
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class MemoryCapabilities:
+    """Backend capability flags with minimal backend-specific assumptions."""
+
+    features: set[str] = field(default_factory=set)
+    async_ingest: bool = False
+    eventual_consistency: bool = False
+
+
+class SessionStore(Protocol):
+    """Session lifecycle and history access contract."""
+
+    def get_or_create(self, key: str) -> Any: ...
+
+    def get_history(self, session: Any, *, max_messages: int) -> list[dict[str, Any]]: ...
+
+    def clear(self, session: Any) -> None: ...
+
+    def save(self, session: Any) -> None: ...
+
+    def invalidate(self, key: str) -> None: ...
+
+
+class MemoryBackend(Protocol):
+    """Out-of-session memory contract."""
+
+    def capabilities(self) -> MemoryCapabilities: ...
+
+    def get_context_memory(
+        self,
+        *,
+        session_key: str,
+        user_text: str,
+        l1_history: list[dict[str, Any]],
+        mode: str = "l2_only",
+        top_k: int = 8,
+    ) -> list[MemoryItem]: ...
+
+    async def ingest_turns(
+        self,
+        *,
+        session_key: str,
+        turns: list[dict[str, Any]],
+    ) -> None: ...
+
+    async def consolidate(
+        self,
+        session: Any,
+        provider: LLMProvider,
+        model: str,
+        *,
+        archive_all: bool = False,
+        memory_window: int = 50,
+    ) -> bool: ...
+
+
+class ContextAssembler(Protocol):
+    """Prompt/context assembly contract."""
+
+    def build_messages(
+        self,
+        history: list[dict[str, Any]],
+        current_message: str,
+        skill_names: list[str] | None = None,
+        media: list[str] | None = None,
+        channel: str | None = None,
+        chat_id: str | None = None,
+        external_memory: list[MemoryItem] | None = None,
+    ) -> list[dict[str, Any]]: ...
+
+    def add_tool_result(
+        self,
+        messages: list[dict[str, Any]],
+        tool_call_id: str,
+        tool_name: str,
+        result: str,
+    ) -> list[dict[str, Any]]: ...
+
+    def add_assistant_message(
+        self,
+        messages: list[dict[str, Any]],
+        content: str | None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        reasoning_content: str | None = None,
+        thinking_blocks: list[dict] | None = None,
+    ) -> list[dict[str, Any]]: ...

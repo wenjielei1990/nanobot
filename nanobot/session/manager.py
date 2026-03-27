@@ -112,6 +112,10 @@ class SessionManager:
         self._cache[key] = session
         return session
 
+    def get_history(self, session: Session, *, max_messages: int = 500) -> list[dict[str, Any]]:
+        """Return session history through the session-store interface."""
+        return session.get_history(max_messages=max_messages)
+
     def _load(self, key: str) -> Session | None:
         """Load a session from disk."""
         path = self._get_session_path(key)
@@ -177,6 +181,10 @@ class SessionManager:
                 f.write(json.dumps(msg, ensure_ascii=False) + "\n")
 
         self._cache[session.key] = session
+
+    def clear(self, session: Session) -> None:
+        """Clear a session through the session-store interface."""
+        session.clear()
 
     def invalidate(self, key: str) -> None:
         """Remove a session from the in-memory cache."""

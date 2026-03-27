@@ -73,10 +73,10 @@ High-level flow:
 Recommended runtime modes:
 
 1. `l2_only`
-   - return only session-level summary memory (L2)
+   - return only the default session-level summary/context path
    - best for low latency and predictable behavior
 2. `l2_l3`
-   - return L2 plus triggered long-term retrieval (L3)
+   - return session summary plus optional long-term retrieval
    - best for long-horizon queries
 
 How retrieval works is internal to backend and user-configurable:
@@ -112,10 +112,11 @@ Design implications for our `MemoryBackend` contract:
 2. write path should support async ingest/eventual consistency.
 3. file operations are implementation details, not required interface.
 4. context items must carry source metadata (`id`, `source`, `tier`, `score`) for auditability.
+5. capability flags should describe generic backend behavior, not force external systems to adopt our internal `L2/L3` naming.
 
 ## 6.3 Memory Tiers (L1/L2/L3)
 
-This design follows a three-tier memory model:
+This design follows a three-tier runtime memory model:
 
 1. `L1` Immediate Conversation Context
    - What: recent raw turns in the current session.
@@ -179,8 +180,7 @@ class MemoryItem:
 
 @dataclass
 class MemoryCapabilities:
-    supports_l2: bool = True
-    supports_l3: bool = False
+    features: set[str] = field(default_factory=set)
     async_ingest: bool = False
     eventual_consistency: bool = False
 
@@ -279,7 +279,7 @@ Default adapters should preserve current behavior:
 2. add optional DB/RAG backend behind `MemoryBackend`
 3. keep file backend as default
 4. expose runtime mode switch: `l2_only` vs `l2_l3`
-5. add capability-aware behavior (`supports_l3`, `async_ingest`)
+5. add capability-aware behavior (`features`, `async_ingest`, `eventual_consistency`)
 
 ## Phase 3: Hardening and observability
 

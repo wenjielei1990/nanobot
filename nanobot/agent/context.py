@@ -1,5 +1,7 @@
 """Context builder for assembling agent prompts."""
 
+from __future__ import annotations
+
 import base64
 import mimetypes
 import platform
@@ -10,6 +12,7 @@ from typing import Any
 
 from nanobot.agent.memory import MemoryStore
 from nanobot.agent.skills import SkillsLoader
+from nanobot.core.contracts import MemoryItem
 from nanobot.utils.helpers import detect_image_mime
 
 
@@ -24,15 +27,28 @@ class ContextBuilder:
         self.memory = MemoryStore(workspace)
         self.skills = SkillsLoader(workspace)
 
-    def build_system_prompt(self, skill_names: list[str] | None = None) -> str:
+    @staticmethod
+    def _format_external_memory(external_memory: list[MemoryItem] | None) -> str:
+        """Render external memory items into the current prompt shape."""
+        if external_memory is None:
+            return ""
+        items = [item.text.strip() for item in external_memory if item.text and item.text.strip()]
+        return "\n\n".join(items)
+
+    def build_system_prompt(
+        self,
+        skill_names: list[str] | None = None,
+        external_memory: list[MemoryItem] | None = None,
+    ) -> str:
         """Build the system prompt from identity, bootstrap files, memory, and skills."""
+        del skill_names
         parts = [self._get_identity()]
 
         bootstrap = self._load_bootstrap_files()
         if bootstrap:
             parts.append(bootstrap)
 
-        memory = self.memory.get_memory_context()
+        memory = self._format_external_memory(external_memory) or self.memory.get_memory_context()
         if memory:
             parts.append(f"# Memory\n\n{memory}")
 
@@ -111,6 +127,7 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         media: list[str] | None = None,
         channel: str | None = None,
         chat_id: str | None = None,
+        external_memory: list[MemoryItem] | None = None,
     ) -> list[dict[str, Any]]:
         """Build the complete message list for an LLM call."""
         runtime_ctx = self._build_runtime_context(channel, chat_id)
@@ -124,7 +141,7 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
             merged = [{"type": "text", "text": runtime_ctx}] + user_content
 
         return [
-            {"role": "system", "content": self.build_system_prompt(skill_names)},
+            {"role": "system", "content": self.build_system_prompt(skill_names, external_memory)},
             *history,
             {"role": "user", "content": merged},
         ]

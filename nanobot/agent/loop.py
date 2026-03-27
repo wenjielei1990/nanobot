@@ -24,6 +24,7 @@ from nanobot.agent.tools.spawn import SpawnTool
 from nanobot.agent.tools.web import WebFetchTool, WebSearchTool
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
+from nanobot.core.contracts import ContextAssembler, MemoryBackend, SessionStore
 from nanobot.providers.base import LLMProvider
 from nanobot.session.manager import Session, SessionManager
 
@@ -63,6 +64,9 @@ class AgentLoop:
         cron_service: CronService | None = None,
         restrict_to_workspace: bool = False,
         session_manager: SessionManager | None = None,
+        session_store: SessionStore | None = None,
+        memory_backend: MemoryBackend | None = None,
+        context_assembler: ContextAssembler | None = None,
         mcp_servers: dict | None = None,
         channels_config: ChannelsConfig | None = None,
     ):
@@ -83,8 +87,9 @@ class AgentLoop:
         self.cron_service = cron_service
         self.restrict_to_workspace = restrict_to_workspace
 
-        self.context = ContextBuilder(workspace)
-        self.sessions = session_manager or SessionManager(workspace)
+        self.context = context_assembler or ContextBuilder(workspace)
+        self.sessions = session_store or session_manager or SessionManager(workspace)
+        self.memory = memory_backend or MemoryStore(workspace)
         self.tools = ToolRegistry()
         self.subagents = SubagentManager(
             provider=provider,
@@ -354,10 +359,18 @@ class AgentLoop:
             key = f"{channel}:{chat_id}"
             session = self.sessions.get_or_create(key)
             self._set_tool_context(channel, chat_id, msg.metadata.get("message_id"))
-            history = session.get_history(max_messages=self.memory_window)
+            history = self.sessions.get_history(session, max_messages=self.memory_window)
+            external_memory = self.memory.get_context_memory(
+                session_key=session.key,
+                user_text=msg.content,
+                l1_history=history,
+            )
             messages = self.context.build_messages(
                 history=history,
-                current_message=msg.content, channel=channel, chat_id=chat_id,
+                current_message=msg.content,
+                channel=channel,
+                chat_id=chat_id,
+                external_memory=external_memory,
             )
             final_content, _, all_msgs = await self._run_agent_loop(messages)
             self._save_turn(session, all_msgs, 1 + len(history))
@@ -396,7 +409,7 @@ class AgentLoop:
             finally:
                 self._consolidating.discard(session.key)
 
-            session.clear()
+            self.sessions.clear(session)
             self.sessions.save(session)
             self.sessions.invalidate(session.key)
             return OutboundMessage(channel=msg.channel, chat_id=msg.chat_id,
@@ -428,12 +441,19 @@ class AgentLoop:
             if isinstance(message_tool, MessageTool):
                 message_tool.start_turn()
 
-        history = session.get_history(max_messages=self.memory_window)
+        history = self.sessions.get_history(session, max_messages=self.memory_window)
+        external_memory = self.memory.get_context_memory(
+            session_key=session.key,
+            user_text=msg.content,
+            l1_history=history,
+        )
         initial_messages = self.context.build_messages(
             history=history,
             current_message=msg.content,
             media=msg.media if msg.media else None,
-            channel=msg.channel, chat_id=msg.chat_id,
+            channel=msg.channel,
+            chat_id=msg.chat_id,
+            external_memory=external_memory,
         )
 
         async def _bus_progress(content: str, *, tool_hint: bool = False) -> None:
@@ -501,8 +521,10 @@ class AgentLoop:
 
     async def _consolidate_memory(self, session, archive_all: bool = False) -> bool:
         """Delegate to MemoryStore.consolidate(). Returns True on success."""
-        return await MemoryStore(self.workspace).consolidate(
-            session, self.provider, self.model,
+        return await self.memory.consolidate(
+            session,
+            self.provider,
+            self.model,
             archive_all=archive_all, memory_window=self.memory_window,
         )
 

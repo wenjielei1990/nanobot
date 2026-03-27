@@ -1,0 +1,132 @@
+from __future__ import annotations
+
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
+
+import pytest
+
+from nanobot.agent.context import ContextBuilder
+from nanobot.agent.loop import AgentLoop
+from nanobot.bus.queue import MessageBus
+from nanobot.core.contracts import MemoryCapabilities, MemoryItem
+from nanobot.providers.base import LLMResponse
+from nanobot.session.manager import Session
+
+
+class FakeSessionStore:
+    def __init__(self) -> None:
+        self.session = Session(key="cli:direct")
+
+    def get_or_create(self, key: str):
+        self.session.key = key
+        return self.session
+
+    def get_history(self, session, *, max_messages: int):
+        return session.get_history(max_messages=max_messages)
+
+    def clear(self, session) -> None:
+        session.clear()
+
+    def save(self, session) -> None:
+        self.session = session
+
+    def invalidate(self, key: str) -> None:
+        del key
+
+
+class FakeMemoryBackend:
+    def __init__(self, items: list[MemoryItem] | None = None) -> None:
+        self.items = items or []
+        self.context_calls: list[dict] = []
+        self.consolidate = AsyncMock(return_value=True)
+
+    def capabilities(self) -> MemoryCapabilities:
+        return MemoryCapabilities()
+
+    def get_context_memory(self, **kwargs):
+        self.context_calls.append(kwargs)
+        return list(self.items)
+
+    async def ingest_turns(self, **kwargs) -> None:
+        del kwargs
+
+
+def _make_workspace(tmp_path: Path) -> Path:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir(parents=True)
+    return workspace
+
+
+def test_context_builder_accepts_external_memory_override(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    (workspace / "memory").mkdir(parents=True)
+    (workspace / "memory" / "MEMORY.md").write_text("from file", encoding="utf-8")
+
+    builder = ContextBuilder(workspace)
+    messages = builder.build_messages(
+        history=[],
+        current_message="hello",
+        external_memory=[MemoryItem(text="## Long-term Memory\nfrom adapter")],
+    )
+
+    system_prompt = messages[0]["content"]
+    assert "from adapter" in system_prompt
+    assert "from file" not in system_prompt
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    bus = MessageBus()
+    session_store = FakeSessionStore()
+    memory_backend = FakeMemoryBackend([MemoryItem(text="## Long-term Memory\nfrom backend")])
+
+    loop = AgentLoop(
+        bus=bus,
+        provider=provider,
+        workspace=workspace,
+        model="test-model",
+        session_store=session_store,
+        memory_backend=memory_backend,
+        context_assembler=ContextBuilder(workspace),
+    )
+
+    response = await loop.process_direct("hello", session_key="cli:direct", channel="cli", chat_id="direct")
+
+    assert response == "done"
+    assert len(memory_backend.context_calls) == 1
+    sent_messages = provider.chat_with_retry.await_args.kwargs["messages"]
+    assert "from backend" in sent_messages[0]["content"]
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_consolidate_uses_injected_memory_backend(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+    bus = MessageBus()
+    session_store = FakeSessionStore()
+    memory_backend = FakeMemoryBackend()
+    loop = AgentLoop(
+        bus=bus,
+        provider=provider,
+        workspace=workspace,
+        model="test-model",
+        session_store=session_store,
+        memory_backend=memory_backend,
+    )
+
+    session = session_store.get_or_create("cli:direct")
+    result = await loop._consolidate_memory(session)
+
+    assert result is True
+    memory_backend.consolidate.assert_awaited_once_with(
+        session,
+        provider,
+        "test-model",
+        archive_all=False,
+        memory_window=loop.memory_window,
+    )
