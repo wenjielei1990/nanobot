@@ -6,7 +6,7 @@ import pytest
 
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.memory import FileMemoryBackend
-from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
+from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner, HeuristicMemoryQueryPlanner
 from nanobot.core.contracts import ConsolidationState, MemoryItem, MemoryQuery
 from nanobot.providers.base import LLMResponse, ToolCallRequest
 from nanobot.session.manager import JsonlSessionStore
@@ -126,7 +126,7 @@ async def test_memory_backend_contract_consolidates_from_consolidation_state(tmp
 
 
 def test_memory_query_planner_contract_uses_l1_history_before_expanding_scope() -> None:
-    planner = DefaultMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=4))
+    planner = HeuristicMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=4))
 
     matching = planner.plan(
         session_key="cli:direct",
@@ -148,6 +148,20 @@ def test_memory_query_planner_contract_uses_l1_history_before_expanding_scope() 
     assert matching.mode == "l2_only"
     assert unresolved.mode == "l2_l3"
     assert unresolved.metadata["planner_trigger"] == "unresolved_reference"
+
+
+def test_default_memory_query_planner_contract_is_plain_passthrough() -> None:
+    planner = DefaultMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=2, metadata={"source": "default"}))
+
+    query = planner.plan(
+        session_key="cli:direct",
+        user_text="Do you remember our earlier conversation?",
+        l1_history=[{"role": "user", "content": "We discussed the insurance claim."}],
+    )
+
+    assert query.mode == "l2_only"
+    assert query.top_k == 2
+    assert query.metadata == {"source": "default"}
 
 
 def test_context_assembler_contract_only_uses_external_memory_inputs(tmp_path: Path) -> None:

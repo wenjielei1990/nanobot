@@ -8,7 +8,28 @@ from nanobot.core.contracts import MemoryQuery
 
 
 class DefaultMemoryQueryPlanner:
-    """Compatibility-first per-turn planner for external memory reads."""
+    """Minimal per-turn planner that returns the configured default query."""
+
+    def __init__(self, default_query: MemoryQuery | None = None):
+        self.default_query = default_query or MemoryQuery()
+
+    def plan(
+        self,
+        *,
+        session_key: str,
+        user_text: str,
+        l1_history: list[dict[str, object]],
+    ) -> MemoryQuery:
+        del session_key, user_text, l1_history
+        return MemoryQuery(
+            mode=self.default_query.mode,
+            top_k=self.default_query.top_k,
+            metadata=dict(self.default_query.metadata),
+        )
+
+
+class HeuristicMemoryQueryPlanner(DefaultMemoryQueryPlanner):
+    """Cue-based planner that selectively expands retrieval scope."""
 
     _HARD_RECALL_CUES = (
         "last week",
@@ -72,9 +93,6 @@ class DefaultMemoryQueryPlanner:
         "那个", "那次", "那件事",
     }
 
-    def __init__(self, default_query: MemoryQuery | None = None):
-        self.default_query = default_query or MemoryQuery()
-
     @classmethod
     def _normalize(cls, text: str) -> str:
         return re.sub(r"\s+", " ", text.strip().lower())
@@ -125,15 +143,16 @@ class DefaultMemoryQueryPlanner:
         temporal lookup.
         """
         del session_key
-        metadata = dict(self.default_query.metadata)
+        base_query = super().plan(session_key="", user_text="", l1_history=[])
+        metadata = dict(base_query.metadata)
         normalized = self._normalize(user_text)
         history_text = self._recent_history_text(l1_history)
         overlap_terms = self._extract_terms(user_text) & self._extract_terms(history_text)
 
-        mode = self.default_query.mode
+        mode = base_query.mode
         if mode != "l2_l3" and self._contains_any(normalized, self._HARD_RECALL_CUES):
             mode = "l2_l3"
-            metadata["planner"] = "default_memory_query_planner"
+            metadata["planner"] = "heuristic_memory_query_planner"
             metadata["planner_trigger"] = "hard_recall_cue"
         elif (
             mode != "l2_l3"
@@ -141,7 +160,7 @@ class DefaultMemoryQueryPlanner:
             and not overlap_terms
         ):
             mode = "l2_l3"
-            metadata["planner"] = "default_memory_query_planner"
+            metadata["planner"] = "heuristic_memory_query_planner"
             metadata["planner_trigger"] = "soft_recall_without_l1_match"
         elif (
             mode != "l2_l3"
@@ -149,11 +168,11 @@ class DefaultMemoryQueryPlanner:
             and not overlap_terms
         ):
             mode = "l2_l3"
-            metadata["planner"] = "default_memory_query_planner"
+            metadata["planner"] = "heuristic_memory_query_planner"
             metadata["planner_trigger"] = "unresolved_reference"
 
         return MemoryQuery(
             mode=mode,
-            top_k=self.default_query.top_k,
+            top_k=base_query.top_k,
             metadata=metadata,
         )

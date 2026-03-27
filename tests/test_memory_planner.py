@@ -1,10 +1,10 @@
 from __future__ import annotations
 
-from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
+from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner, HeuristicMemoryQueryPlanner
 from nanobot.core.contracts import MemoryQuery
 
 
-def test_default_memory_query_planner_keeps_default_mode_for_normal_turn() -> None:
+def test_default_memory_query_planner_returns_configured_query_for_normal_turn() -> None:
     planner = DefaultMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=3, metadata={"source": "default"}))
 
     query = planner.plan(
@@ -15,37 +15,7 @@ def test_default_memory_query_planner_keeps_default_mode_for_normal_turn() -> No
 
     assert query.mode == "l2_only"
     assert query.top_k == 3
-    assert query.metadata["source"] == "default"
-    assert "planner" not in query.metadata
-    assert "planner_trigger" not in query.metadata
-
-
-def test_default_memory_query_planner_upgrades_to_l2_l3_for_recall_cue() -> None:
-    planner = DefaultMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=5))
-
-    query = planner.plan(
-        session_key="cli:direct",
-        user_text="Do you remember what I said last month about my insurance claim?",
-        l1_history=[],
-    )
-
-    assert query.mode == "l2_l3"
-    assert query.top_k == 5
-    assert query.metadata["planner_trigger"] == "hard_recall_cue"
-
-
-def test_default_memory_query_planner_detects_chinese_recall_cue() -> None:
-    planner = DefaultMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=4))
-
-    query = planner.plan(
-        session_key="cli:direct",
-        user_text="你还记得我之前提过的那个健身计划吗？",
-        l1_history=[],
-    )
-
-    assert query.mode == "l2_l3"
-    assert query.top_k == 4
-    assert query.metadata["planner_trigger"] == "hard_recall_cue"
+    assert query.metadata == {"source": "default"}
 
 
 def test_default_memory_query_planner_preserves_explicit_l2_l3_default() -> None:
@@ -59,11 +29,39 @@ def test_default_memory_query_planner_preserves_explicit_l2_l3_default() -> None
 
     assert query.mode == "l2_l3"
     assert query.top_k == 2
-    assert query.metadata["source"] == "compat"
+    assert query.metadata == {"source": "compat"}
 
 
-def test_default_memory_query_planner_keeps_l2_only_when_recent_history_matches() -> None:
-    planner = DefaultMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=4))
+def test_heuristic_memory_query_planner_upgrades_to_l2_l3_for_recall_cue() -> None:
+    planner = HeuristicMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=5))
+
+    query = planner.plan(
+        session_key="cli:direct",
+        user_text="Do you remember what I said last month about my insurance claim?",
+        l1_history=[],
+    )
+
+    assert query.mode == "l2_l3"
+    assert query.top_k == 5
+    assert query.metadata["planner_trigger"] == "hard_recall_cue"
+
+
+def test_heuristic_memory_query_planner_detects_chinese_recall_cue() -> None:
+    planner = HeuristicMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=4))
+
+    query = planner.plan(
+        session_key="cli:direct",
+        user_text="你还记得我之前提过的那个健身计划吗？",
+        l1_history=[],
+    )
+
+    assert query.mode == "l2_l3"
+    assert query.top_k == 4
+    assert query.metadata["planner_trigger"] == "hard_recall_cue"
+
+
+def test_heuristic_memory_query_planner_keeps_l2_only_when_recent_history_matches() -> None:
+    planner = HeuristicMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=4))
 
     query = planner.plan(
         session_key="cli:direct",
@@ -78,8 +76,8 @@ def test_default_memory_query_planner_keeps_l2_only_when_recent_history_matches(
     assert "planner_trigger" not in query.metadata
 
 
-def test_default_memory_query_planner_uses_l2_l3_for_unresolved_reference() -> None:
-    planner = DefaultMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=4))
+def test_heuristic_memory_query_planner_uses_l2_l3_for_unresolved_reference() -> None:
+    planner = HeuristicMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=4))
 
     query = planner.plan(
         session_key="cli:direct",
