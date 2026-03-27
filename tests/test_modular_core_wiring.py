@@ -9,7 +9,7 @@ from nanobot.agent import FileMemoryBackend, MemoryStore
 from nanobot.agent.context import ContextBuilder
 from nanobot.agent.loop import AgentLoop
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import MemoryCapabilities, MemoryItem, MemoryQuery
+from nanobot.core.contracts import ConsolidationState, MemoryCapabilities, MemoryItem, MemoryQuery
 from nanobot.providers.base import LLMResponse
 from nanobot.session.manager import JsonlSessionStore, Session, SessionManager
 
@@ -35,6 +35,22 @@ class FakeSessionStore:
         snapshot = Session(key=session.key)
         snapshot.messages = list(session.messages[session.last_consolidated:])
         return snapshot
+
+    def build_consolidation_state(self, session, *, archive_all: bool = False) -> ConsolidationState:
+        if archive_all:
+            return ConsolidationState(
+                key=session.key,
+                messages=list(session.messages[session.last_consolidated:]),
+                last_consolidated=0,
+            )
+        return ConsolidationState(
+            key=session.key,
+            messages=list(session.messages),
+            last_consolidated=session.last_consolidated,
+        )
+
+    def set_last_consolidated(self, session, index: int) -> None:
+        session.last_consolidated = index
 
     def append_entries(self, session, entries) -> None:
         session.messages.extend(entries)
@@ -213,13 +229,13 @@ async def test_agent_loop_consolidate_uses_injected_memory_backend(tmp_path: Pat
     result = await loop._consolidate_memory(session)
 
     assert result is True
-    memory_backend.consolidate.assert_awaited_once_with(
-        session,
-        provider,
-        "test-model",
-        archive_all=False,
-        memory_window=loop.memory_window,
-    )
+    call = memory_backend.consolidate.await_args
+    assert call.args[1] is provider
+    assert call.args[2] == "test-model"
+    assert call.kwargs == {"archive_all": False, "memory_window": loop.memory_window}
+    assert isinstance(call.args[0], ConsolidationState)
+    assert call.args[0].key == "cli:direct"
+    assert call.args[0].messages == session.messages
 
 
 def test_agent_loop_exposes_modular_core_primary_fields(tmp_path: Path) -> None:

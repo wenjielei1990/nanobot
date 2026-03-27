@@ -558,12 +558,19 @@ class AgentLoop:
 
     async def _consolidate_memory(self, session, archive_all: bool = False) -> bool:
         """Delegate to the configured memory backend. Returns True on success."""
-        return await self.memory_backend.consolidate(
+        consolidation_state = self.session_store.build_consolidation_state(
             session,
+            archive_all=archive_all,
+        )
+        result = await self.memory_backend.consolidate(
+            consolidation_state,
             self.provider,
             self.model,
             archive_all=archive_all, memory_window=self.memory_window,
         )
+        if result and not archive_all:
+            self.session_store.set_last_consolidated(session, consolidation_state.last_consolidated)
+        return result
 
     async def process_direct(
         self,

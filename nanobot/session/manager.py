@@ -9,6 +9,7 @@ from typing import Any
 
 from loguru import logger
 
+from nanobot.core.contracts import ConsolidationState
 from nanobot.utils.helpers import ensure_dir, safe_filename
 
 
@@ -129,6 +130,29 @@ class JsonlSessionStore:
         snapshot = Session(key=session.key)
         snapshot.messages = list(session.messages[session.last_consolidated:])
         return snapshot
+
+    def build_consolidation_state(
+        self,
+        session: Session,
+        *,
+        archive_all: bool = False,
+    ) -> ConsolidationState:
+        """Build a minimal consolidation payload for memory backends."""
+        if archive_all:
+            return ConsolidationState(
+                key=session.key,
+                messages=list(session.messages[session.last_consolidated:]),
+                last_consolidated=0,
+            )
+        return ConsolidationState(
+            key=session.key,
+            messages=list(session.messages),
+            last_consolidated=session.last_consolidated,
+        )
+
+    def set_last_consolidated(self, session: Session, index: int) -> None:
+        """Persist the latest consolidation cursor on the session handle."""
+        session.last_consolidated = index
 
     def append_entries(self, session: Session, entries: list[dict[str, Any]]) -> None:
         """Append normalized session entries through the session-store interface."""

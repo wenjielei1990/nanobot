@@ -38,6 +38,15 @@ class MemoryQuery:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
+@dataclass
+class ConsolidationState:
+    """Minimal conversation state required for memory consolidation."""
+
+    key: str
+    messages: list[dict[str, Any]]
+    last_consolidated: int = 0
+
+
 class SessionStore(Protocol):
     """Session lifecycle and history access contract."""
 
@@ -50,6 +59,15 @@ class SessionStore(Protocol):
     def get_unconsolidated_count(self, session: Any) -> int: ...
 
     def snapshot_unconsolidated(self, session: Any) -> Any: ...
+
+    def build_consolidation_state(
+        self,
+        session: Any,
+        *,
+        archive_all: bool = False,
+    ) -> ConsolidationState: ...
+
+    def set_last_consolidated(self, session: Any, index: int) -> None: ...
 
     def append_entries(self, session: Any, entries: list[dict[str, Any]]) -> None: ...
 
@@ -83,7 +101,7 @@ class MemoryBackend(Protocol):
 
     async def consolidate(
         self,
-        session: Any,
+        consolidation_state: ConsolidationState,
         provider: LLMProvider,
         model: str,
         *,

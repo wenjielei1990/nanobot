@@ -8,12 +8,11 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
-from nanobot.core.contracts import MemoryCapabilities, MemoryItem, MemoryQuery
+from nanobot.core.contracts import ConsolidationState, MemoryCapabilities, MemoryItem, MemoryQuery
 from nanobot.utils.helpers import ensure_dir
 
 if TYPE_CHECKING:
     from nanobot.providers.base import LLMProvider
-    from nanobot.session.manager import Session
 
 
 _SAVE_MEMORY_TOOL = [
@@ -131,7 +130,7 @@ class FileMemoryBackend:
 
     async def consolidate(
         self,
-        session: Session,
+        consolidation_state: ConsolidationState,
         provider: LLMProvider,
         model: str,
         *,
@@ -143,16 +142,16 @@ class FileMemoryBackend:
         Returns True on success (including no-op), False on failure.
         """
         if archive_all:
-            old_messages = session.messages
+            old_messages = consolidation_state.messages
             keep_count = 0
-            logger.info("Memory consolidation (archive_all): {} messages", len(session.messages))
+            logger.info("Memory consolidation (archive_all): {} messages", len(consolidation_state.messages))
         else:
             keep_count = memory_window // 2
-            if len(session.messages) <= keep_count:
+            if len(consolidation_state.messages) <= keep_count:
                 return True
-            if len(session.messages) - session.last_consolidated <= 0:
+            if len(consolidation_state.messages) - consolidation_state.last_consolidated <= 0:
                 return True
-            old_messages = session.messages[session.last_consolidated:-keep_count]
+            old_messages = consolidation_state.messages[consolidation_state.last_consolidated:-keep_count]
             if not old_messages:
                 return True
             logger.info("Memory consolidation: {} to consolidate, {} keep", len(old_messages), keep_count)
@@ -231,8 +230,14 @@ class FileMemoryBackend:
             if update_text != current_memory:
                 self.write_long_term(update_text)
 
-            session.last_consolidated = 0 if archive_all else len(session.messages) - keep_count
-            logger.info("Memory consolidation done: {} messages, last_consolidated={}", len(session.messages), session.last_consolidated)
+            consolidation_state.last_consolidated = (
+                0 if archive_all else len(consolidation_state.messages) - keep_count
+            )
+            logger.info(
+                "Memory consolidation done: {} messages, last_consolidated={}",
+                len(consolidation_state.messages),
+                consolidation_state.last_consolidated,
+            )
             return True
         except Exception:
             logger.exception("Memory consolidation failed")
