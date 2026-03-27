@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from loguru import logger
 
 from nanobot.agent.context import ContextBuilder
-from nanobot.agent.memory import MemoryStore
+from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.subagent import SubagentManager
 from nanobot.agent.tools.cron import CronTool
 from nanobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
@@ -87,9 +87,9 @@ class AgentLoop:
         self.cron_service = cron_service
         self.restrict_to_workspace = restrict_to_workspace
 
-        self.context = context_assembler or ContextBuilder(workspace)
+        self.memory = memory_backend or FileMemoryBackend(workspace)
+        self.context = context_assembler or ContextBuilder(workspace, memory_backend=self.memory)
         self.sessions = session_store or session_manager or SessionManager(workspace)
-        self.memory = memory_backend or MemoryStore(workspace)
         self.tools = ToolRegistry()
         self.subagents = SubagentManager(
             provider=provider,
@@ -520,7 +520,7 @@ class AgentLoop:
         session.updated_at = datetime.now()
 
     async def _consolidate_memory(self, session, archive_all: bool = False) -> bool:
-        """Delegate to MemoryStore.consolidate(). Returns True on success."""
+        """Delegate to the configured memory backend. Returns True on success."""
         return await self.memory.consolidate(
             session,
             self.provider,

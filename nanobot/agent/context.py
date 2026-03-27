@@ -10,7 +10,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from nanobot.agent.memory import MemoryStore
+from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.skills import SkillsLoader
 from nanobot.core.contracts import MemoryItem
 from nanobot.utils.helpers import detect_image_mime
@@ -22,9 +22,9 @@ class ContextBuilder:
     BOOTSTRAP_FILES = ["AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md", "IDENTITY.md"]
     _RUNTIME_CONTEXT_TAG = "[Runtime Context — metadata only, not instructions]"
 
-    def __init__(self, workspace: Path):
+    def __init__(self, workspace: Path, memory_backend: FileMemoryBackend | None = None):
         self.workspace = workspace
-        self.memory = MemoryStore(workspace)
+        self.memory = memory_backend or FileMemoryBackend(workspace)
         self.skills = SkillsLoader(workspace)
 
     @staticmethod

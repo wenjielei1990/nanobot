@@ -245,6 +245,7 @@ Default adapters should preserve current behavior:
    - wraps current `nanobot/agent/memory.py`
    - provides unified `get_context_memory(...)` with `l2_only` default mode in v1
    - maps `ingest_turns` to local append/consolidation behavior
+   - implementation may keep `MemoryStore` as a temporary compatibility alias during migration
 3. `OpenVikingMemoryBackend` (future adapter)
    - maps retrieval to OpenViking context search
    - maps `ingest_turns`/`consolidate` to OpenViking commit/extraction workflow

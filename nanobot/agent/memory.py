@@ -71,8 +71,8 @@ def _is_tool_choice_unsupported(content: str | None) -> bool:
     return any(marker in text for marker in _TOOL_CHOICE_ERROR_MARKERS)
 
 
-class MemoryStore:
-    """Two-layer memory: MEMORY.md (long-term facts) + HISTORY.md (grep-searchable log)."""
+class FileMemoryBackend:
+    """File-backed memory backend using MEMORY.md and HISTORY.md."""
 
     def __init__(self, workspace: Path):
         self.memory_dir = ensure_dir(workspace / "memory")
@@ -236,3 +236,7 @@ class MemoryStore:
         except Exception:
             logger.exception("Memory consolidation failed")
             return False
+
+
+class MemoryStore(FileMemoryBackend):
+    """Backward-compatible alias for the legacy file-backed memory implementation."""

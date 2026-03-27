@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from nanobot.agent import FileMemoryBackend, MemoryStore
 from nanobot.agent.context import ContextBuilder
 from nanobot.agent.loop import AgentLoop
 from nanobot.bus.queue import MessageBus
@@ -72,6 +73,15 @@ def test_context_builder_accepts_external_memory_override(tmp_path: Path) -> Non
     system_prompt = messages[0]["content"]
     assert "from adapter" in system_prompt
     assert "from file" not in system_prompt
+
+
+def test_memory_store_alias_matches_file_memory_backend(tmp_path: Path) -> None:
+    legacy = MemoryStore(tmp_path)
+    current = FileMemoryBackend(tmp_path)
+
+    assert legacy.memory_file == current.memory_file
+    assert legacy.history_file == current.history_file
+    assert legacy.capabilities().features == current.capabilities().features
 
 
 @pytest.mark.asyncio
