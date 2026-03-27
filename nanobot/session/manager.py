@@ -112,6 +112,10 @@ class JsonlSessionStore:
         self._cache[key] = session
         return session
 
+    def get_key(self, session: Session) -> str:
+        """Return the canonical key for a session handle."""
+        return session.key
+
     def get_history(self, session: Session, *, max_messages: int = 500) -> list[dict[str, Any]]:
         """Return session history through the session-store interface."""
         return session.get_history(max_messages=max_messages)

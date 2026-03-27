@@ -33,6 +33,8 @@ Purpose: Single entry point for all design docs and recommended implementation s
    Nightly improvement loop with strict audit and rollback controls.
 9. [Eval System Design](./eval-system-design.md)  
    Core/product/replay evaluation framework and CI/CD gates.
+10. [Local Debug Web UI Design](./local-web-ui-design.md)  
+   Minimal in-repo Web UI for local debugging with multimodal-ready input and chat-space isolation.
 
 ## 4. Future Topics
 

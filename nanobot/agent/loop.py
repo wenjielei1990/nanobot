@@ -381,15 +381,16 @@ class AgentLoop:
             logger.info("Processing system message from {}", msg.sender_id)
             key = f"{channel}:{chat_id}"
             session = self.session_store.get_or_create(key)
+            session_key = self.session_store.get_key(session)
             self._set_tool_context(channel, chat_id, msg.metadata.get("message_id"))
             history = self.session_store.get_history(session, max_messages=self.memory_window)
             memory_query = self._plan_memory_query(
-                session_key=session.key,
+                session_key=session_key,
                 user_text=msg.content,
                 l1_history=history,
             )
             external_memory = self.memory_backend.get_context_memory(
-                session_key=session.key,
+                session_key=session_key,
                 user_text=msg.content,
                 l1_history=history,
                 query=memory_query,
@@ -412,33 +413,34 @@ class AgentLoop:
 
         key = session_key or msg.session_key
         session = self.session_store.get_or_create(key)
+        session_key_value = self.session_store.get_key(session)
 
         # Slash commands
         cmd = msg.content.strip().lower()
         if cmd == "/new":
-            lock = self._consolidation_locks.setdefault(session.key, asyncio.Lock())
-            self._consolidating.add(session.key)
+            lock = self._consolidation_locks.setdefault(session_key_value, asyncio.Lock())
+            self._consolidating.add(session_key_value)
             try:
                 async with lock:
-                    temp = self.session_store.snapshot_unconsolidated(session)
-                    if temp.messages:
+                    if self.session_store.get_unconsolidated_count(session) > 0:
+                        temp = self.session_store.snapshot_unconsolidated(session)
                         if not await self._consolidate_memory(temp, archive_all=True):
                             return OutboundMessage(
                                 channel=msg.channel, chat_id=msg.chat_id,
                                 content="Memory archival failed, session not cleared. Please try again.",
                             )
             except Exception:
-                logger.exception("/new archival failed for {}", session.key)
+                logger.exception("/new archival failed for {}", session_key_value)
                 return OutboundMessage(
                     channel=msg.channel, chat_id=msg.chat_id,
                     content="Memory archival failed, session not cleared. Please try again.",
                 )
             finally:
-                self._consolidating.discard(session.key)
+                self._consolidating.discard(session_key_value)
 
             self.session_store.clear(session)
             self.session_store.save(session)
-            self.session_store.invalidate(session.key)
+            self.session_store.invalidate(session_key_value)
             return OutboundMessage(channel=msg.channel, chat_id=msg.chat_id,
                                   content="New session started.")
         if cmd == "/help":
@@ -446,16 +448,16 @@ class AgentLoop:
                                   content="🐈 nanobot commands:\n/new — Start a new conversation\n/stop — Stop the current task\n/help — Show available commands")
 
         unconsolidated = self.session_store.get_unconsolidated_count(session)
-        if (unconsolidated >= self.memory_window and session.key not in self._consolidating):
-            self._consolidating.add(session.key)
-            lock = self._consolidation_locks.setdefault(session.key, asyncio.Lock())
+        if (unconsolidated >= self.memory_window and session_key_value not in self._consolidating):
+            self._consolidating.add(session_key_value)
+            lock = self._consolidation_locks.setdefault(session_key_value, asyncio.Lock())
 
             async def _consolidate_and_unlock():
                 try:
                     async with lock:
                         await self._consolidate_memory(session)
                 finally:
-                    self._consolidating.discard(session.key)
+                    self._consolidating.discard(session_key_value)
                     _task = asyncio.current_task()
                     if _task is not None:
                         self._consolidation_tasks.discard(_task)
@@ -470,12 +472,12 @@ class AgentLoop:
 
         history = self.session_store.get_history(session, max_messages=self.memory_window)
         memory_query = self._plan_memory_query(
-            session_key=session.key,
+            session_key=session_key_value,
             user_text=msg.content,
             l1_history=history,
         )
         external_memory = self.memory_backend.get_context_memory(
-            session_key=session.key,
+            session_key=session_key_value,
             user_text=msg.content,
             l1_history=history,
             query=memory_query,

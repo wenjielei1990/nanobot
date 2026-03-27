@@ -22,6 +22,9 @@ class FakeSessionStore:
         self.session.key = key
         return self.session
 
+    def get_key(self, session) -> str:
+        return session.key
+
     def get_history(self, session, *, max_messages: int):
         return session.get_history(max_messages=max_messages)
 
