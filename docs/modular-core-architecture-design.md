@@ -85,6 +85,9 @@ How retrieval works is internal to backend and user-configurable:
 2. embedding/vector retrieval strategy
 3. hybrid strategy (rules + vector)
 
+Runtime should pass these settings through a small policy object (for example `MemoryQuery`)
+instead of scattering `mode/top_k` arguments throughout loop code.
+
 Optional `memory-agent` support:
 
 1. A dedicated LLM/agent can be used inside `MemoryBackend` for consolidation, fact extraction, and conflict resolution.
@@ -185,6 +188,13 @@ class MemoryCapabilities:
     eventual_consistency: bool = False
 
 
+@dataclass
+class MemoryQuery:
+    mode: str = "l2_only"
+    top_k: int = 8
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
 class SessionStore(Protocol):
     def get_or_create(self, key: str) -> SessionState: ...
     def get_history(self, key: str, *, max_turns: int) -> list[dict[str, Any]]: ...
@@ -202,8 +212,7 @@ class MemoryBackend(Protocol):
         session_key: str,
         user_text: str,
         l1_history: list[dict[str, Any]],
-        mode: Literal["l2_only", "l2_l3"] = "l2_only",
-        top_k: int = 8,
+        query: MemoryQuery | None = None,
     ) -> list[MemoryItem]: ...
     async def ingest_turns(
         self,

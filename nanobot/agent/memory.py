@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 from loguru import logger
 
-from nanobot.core.contracts import MemoryCapabilities, MemoryItem
+from nanobot.core.contracts import MemoryCapabilities, MemoryItem, MemoryQuery
 from nanobot.utils.helpers import ensure_dir
 
 if TYPE_CHECKING:
@@ -105,11 +105,12 @@ class FileMemoryBackend:
         session_key: str,
         user_text: str,
         l1_history: list[dict[str, object]],
-        mode: str = "l2_only",
-        top_k: int = 8,
+        query: MemoryQuery | None = None,
     ) -> list[MemoryItem]:
         """Return current file-backed memory as external context items."""
-        del session_key, user_text, l1_history, mode, top_k
+        del session_key, user_text, l1_history
+        query = query or MemoryQuery()
+        del query
         context = self.get_memory_context()
         if not context:
             return []

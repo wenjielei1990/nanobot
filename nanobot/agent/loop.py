@@ -24,7 +24,7 @@ from nanobot.agent.tools.spawn import SpawnTool
 from nanobot.agent.tools.web import WebFetchTool, WebSearchTool
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import ContextAssembler, MemoryBackend, SessionStore
+from nanobot.core.contracts import ContextAssembler, MemoryBackend, MemoryQuery, SessionStore
 from nanobot.providers.base import LLMProvider
 from nanobot.session.manager import JsonlSessionStore, Session, SessionManager
 
@@ -66,6 +66,7 @@ class AgentLoop:
         session_manager: SessionManager | None = None,
         session_store: SessionStore | None = None,
         memory_backend: MemoryBackend | None = None,
+        memory_query: MemoryQuery | None = None,
         context_assembler: ContextAssembler | None = None,
         mcp_servers: dict | None = None,
         channels_config: ChannelsConfig | None = None,
@@ -88,6 +89,7 @@ class AgentLoop:
         self.restrict_to_workspace = restrict_to_workspace
 
         self.memory_backend = memory_backend or FileMemoryBackend(workspace)
+        self.memory_query = memory_query or MemoryQuery()
         self.context_assembler = context_assembler or DefaultContextAssembler(workspace)
         self.session_store = session_store or session_manager or JsonlSessionStore(workspace)
         # Compatibility aliases during migration.
@@ -368,6 +370,7 @@ class AgentLoop:
                 session_key=session.key,
                 user_text=msg.content,
                 l1_history=history,
+                query=self.memory_query,
             )
             messages = self.context_assembler.build_messages(
                 history=history,
@@ -450,6 +453,7 @@ class AgentLoop:
             session_key=session.key,
             user_text=msg.content,
             l1_history=history,
+            query=self.memory_query,
         )
         initial_messages = self.context_assembler.build_messages(
             history=history,

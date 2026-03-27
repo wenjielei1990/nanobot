@@ -29,6 +29,15 @@ class MemoryCapabilities:
     eventual_consistency: bool = False
 
 
+@dataclass
+class MemoryQuery:
+    """Read-policy envelope for external memory fetches."""
+
+    mode: str = "l2_only"
+    top_k: int = 8
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
 class SessionStore(Protocol):
     """Session lifecycle and history access contract."""
 
@@ -54,8 +63,7 @@ class MemoryBackend(Protocol):
         session_key: str,
         user_text: str,
         l1_history: list[dict[str, Any]],
-        mode: str = "l2_only",
-        top_k: int = 8,
+        query: MemoryQuery | None = None,
     ) -> list[MemoryItem]: ...
 
     async def ingest_turns(

@@ -9,7 +9,7 @@ from nanobot.agent import FileMemoryBackend, MemoryStore
 from nanobot.agent.context import ContextBuilder
 from nanobot.agent.loop import AgentLoop
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import MemoryCapabilities, MemoryItem
+from nanobot.core.contracts import MemoryCapabilities, MemoryItem, MemoryQuery
 from nanobot.providers.base import LLMResponse
 from nanobot.session.manager import JsonlSessionStore, Session, SessionManager
 
@@ -113,6 +113,7 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
     bus = MessageBus()
     session_store = FakeSessionStore()
     memory_backend = FakeMemoryBackend([MemoryItem(text="## Long-term Memory\nfrom backend")])
+    memory_query = MemoryQuery(mode="l2_l3", top_k=3, metadata={"source": "test"})
 
     loop = AgentLoop(
         bus=bus,
@@ -121,6 +122,7 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
         model="test-model",
         session_store=session_store,
         memory_backend=memory_backend,
+        memory_query=memory_query,
         context_assembler=ContextBuilder(workspace),
     )
 
@@ -128,6 +130,7 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
 
     assert response == "done"
     assert len(memory_backend.context_calls) == 1
+    assert memory_backend.context_calls[0]["query"] == memory_query
     sent_messages = provider.chat_with_retry.await_args.kwargs["messages"]
     assert "from backend" in sent_messages[0]["content"]
 
