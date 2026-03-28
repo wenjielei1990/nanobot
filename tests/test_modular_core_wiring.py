@@ -225,7 +225,7 @@ async def test_agent_loop_consolidate_uses_injected_memory_backend(tmp_path: Pat
     )
 
     session = session_store.get_or_create("cli:direct")
-    result = await loop._consolidate_memory(session)
+    result = await loop.memory_coordinator._consolidate_memory(session)
 
     assert result is True
     call = memory_backend.consolidate.await_args

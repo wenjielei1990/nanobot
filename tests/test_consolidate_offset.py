@@ -514,7 +514,7 @@ class TestConsolidationDeduplicationGuard:
             consolidation_calls += 1
             await asyncio.sleep(0.05)
 
-        loop._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
+        loop.memory_coordinator._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
 
         msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
         await loop._process_message(msg)
@@ -563,7 +563,7 @@ class TestConsolidationDeduplicationGuard:
             await asyncio.sleep(0.05)
             active -= 1
 
-        loop._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
+        loop.memory_coordinator._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
 
         msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
         await loop._process_message(msg)
@@ -609,16 +609,16 @@ class TestConsolidationDeduplicationGuard:
             started.set()
             await asyncio.sleep(0.1)
 
-        loop._consolidate_memory = _slow_consolidate  # type: ignore[method-assign]
+        loop.memory_coordinator._consolidate_memory = _slow_consolidate  # type: ignore[method-assign]
 
         msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
         await loop._process_message(msg)
 
         await started.wait()
-        assert len(loop._consolidation_tasks) == 1, "Task must be referenced while in-flight"
+        assert len(loop.memory_coordinator._consolidation_tasks) == 1, "Task must be referenced while in-flight"
 
         await asyncio.sleep(0.15)
-        assert len(loop._consolidation_tasks) == 0, (
+        assert len(loop.memory_coordinator._consolidation_tasks) == 0, (
             "Task reference must be removed after completion"
         )
 
@@ -661,7 +661,7 @@ class TestConsolidationDeduplicationGuard:
             await release.wait()
             return True
 
-        loop._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
+        loop.memory_coordinator._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
 
         msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
         await loop._process_message(msg)
@@ -713,7 +713,7 @@ class TestConsolidationDeduplicationGuard:
                 return False
             return True
 
-        loop._consolidate_memory = _failing_consolidate  # type: ignore[method-assign]
+        loop.memory_coordinator._consolidate_memory = _failing_consolidate  # type: ignore[method-assign]
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
         handled, response = await loop.command_dispatcher.dispatch(new_msg)
@@ -766,7 +766,7 @@ class TestConsolidationDeduplicationGuard:
             sess.last_consolidated = len(sess.messages) - 3
             return True
 
-        loop._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
+        loop.memory_coordinator._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
 
         msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
         await loop._process_message(msg)
@@ -814,7 +814,7 @@ class TestConsolidationDeduplicationGuard:
         async def _ok_consolidate(sess, archive_all: bool = False) -> bool:
             return True
 
-        loop._consolidate_memory = _ok_consolidate  # type: ignore[method-assign]
+        loop.memory_coordinator._consolidate_memory = _ok_consolidate  # type: ignore[method-assign]
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
         handled, response = await loop.command_dispatcher.dispatch(new_msg)

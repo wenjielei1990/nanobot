@@ -25,11 +25,14 @@ from nanobot.core.contracts import ContextAssembler, MemoryBackend, MemoryQuery,
 from nanobot.providers.base import LLMProvider
 from nanobot.session.manager import JsonlSessionStore
 
+from nanobot.session.manager import JsonlSessionStore
+
 if TYPE_CHECKING:
     from nanobot.config.schema import ChannelsConfig
     from nanobot.agent.tools.mcp import McpManager
 
 from nanobot.agent.dispatcher import CommandDispatcher
+from nanobot.agent.memory_coordinator import MemoryCoordinator
 
 
 class AgentLoop:
@@ -98,9 +101,14 @@ class AgentLoop:
         self.mcp_manager = mcp_manager
         self.command_dispatcher = CommandDispatcher(self)
 
-        self._consolidating: set[str] = set()  # Session keys with consolidation in progress
-        self._consolidation_tasks: set[asyncio.Task] = set()  # Strong refs to in-flight tasks
-        self._consolidation_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+        self.memory_coordinator = MemoryCoordinator(
+            session_store=self.session_store,
+            memory_backend=self.memory_backend,
+            provider=self.provider,
+            model=self.model,
+            memory_window=self.memory_window,
+        )
+
         self._active_tasks: dict[str, list[asyncio.Task]] = {}  # session_key -> tasks
         self._processing_lock = asyncio.Lock()
 
@@ -309,23 +317,7 @@ class AgentLoop:
 
     async def reset_session(self, session_key: str) -> bool:
         """Consolidate (archive) and clear all session history."""
-        session = self.session_store.get_or_create(session_key)
-        lock = self._consolidation_locks.setdefault(session_key, asyncio.Lock())
-        self._consolidating.add(session_key)
-        try:
-            async with lock:
-                if self.session_store.get_unconsolidated_count(session) > 0:
-                    temp = self.session_store.snapshot_unconsolidated(session)
-                    if not await self._consolidate_memory(temp, archive_all=True):
-                        return False
-        except Exception:
-            logger.exception("/new archival failed for {}", session_key)
-            return False
-        finally:
-            self._consolidating.discard(session_key)
-
-        self.session_store.reset(session)
-        return True
+        return await self.memory_coordinator.reset_and_archive(session_key)
 
     async def _process_message(
         self,
@@ -375,23 +367,7 @@ class AgentLoop:
         session = self.session_store.get_or_create(key)
         session_key_value = self.session_store.get_key(session)
 
-        unconsolidated = self.session_store.get_unconsolidated_count(session)
-        if (unconsolidated >= self.memory_window and session_key_value not in self._consolidating):
-            self._consolidating.add(session_key_value)
-            lock = self._consolidation_locks.setdefault(session_key_value, asyncio.Lock())
-
-            async def _consolidate_and_unlock():
-                try:
-                    async with lock:
-                        await self._consolidate_memory(session)
-                finally:
-                    self._consolidating.discard(session_key_value)
-                    _task = asyncio.current_task()
-                    if _task is not None:
-                        self._consolidation_tasks.discard(_task)
-
-            _task = asyncio.create_task(_consolidate_and_unlock())
-            self._consolidation_tasks.add(_task)
+        self.memory_coordinator.maybe_trigger(session)
 
         self._set_tool_context(msg.channel, msg.chat_id, msg.metadata.get("message_id"))
         if message_tool := self.tools.get("message"):
@@ -456,26 +432,6 @@ class AgentLoop:
             runtime_context_tag=DefaultContextAssembler._RUNTIME_CONTEXT_TAG,
             tool_result_max_chars=self._TOOL_RESULT_MAX_CHARS,
         )
-
-    async def _consolidate_memory(self, session, archive_all: bool = False) -> bool:
-        """Delegate to the configured memory backend. Returns True on success."""
-        consolidation_state = self.session_store.build_consolidation_state(
-            session,
-            archive_all=archive_all,
-        )
-        result = await self.memory_backend.consolidate(
-            consolidation_state,
-            self.provider,
-            self.model,
-            archive_all=archive_all, memory_window=self.memory_window,
-        )
-        if result:
-            self.session_store.apply_consolidation_result(
-                session,
-                consolidation_state,
-                archive_all=archive_all,
-            )
-        return result
 
     async def process_direct(
         self,
