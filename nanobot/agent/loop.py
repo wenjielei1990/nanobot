@@ -26,6 +26,7 @@ from nanobot.providers.base import LLMProvider
 from nanobot.session.manager import JsonlSessionStore
 
 from nanobot.session.manager import JsonlSessionStore
+from nanobot.utils.formatting import format_tool_hint
 
 if TYPE_CHECKING:
     from nanobot.config.schema import ChannelsConfig
@@ -126,16 +127,6 @@ class AgentLoop:
             return None
         return re.sub(r"<think>[\s\S]*?</think>", "", text).strip() or None
 
-    @staticmethod
-    def _tool_hint(tool_calls: list) -> str:
-        """Format tool calls as concise hint, e.g. 'web_search("query")'."""
-        def _fmt(tc):
-            args = (tc.arguments[0] if isinstance(tc.arguments, list) else tc.arguments) or {}
-            val = next(iter(args.values()), None) if isinstance(args, dict) else None
-            if not isinstance(val, str):
-                return tc.name
-            return f'{tc.name}("{val[:40]}…")' if len(val) > 40 else f'{tc.name}("{val}")'
-        return ", ".join(_fmt(tc) for tc in tool_calls)
 
     def _plan_memory_query(
         self,
@@ -188,7 +179,7 @@ class AgentLoop:
                     combined_thoughts = "\n\n".join(filter(None, thoughts))
                     if combined_thoughts:
                         await on_progress(combined_thoughts)
-                    await on_progress(self._tool_hint(response.tool_calls), tool_hint=True)
+                    await on_progress(format_tool_hint(response.tool_calls), tool_hint=True)
 
                 tool_call_dicts = [
                     {
