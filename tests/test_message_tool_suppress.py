@@ -12,12 +12,15 @@ from nanobot.bus.queue import MessageBus
 from nanobot.providers.base import LLMResponse, ToolCallRequest
 
 
+from nanobot.agent.tools.factory import build_default_tools
+
 def _make_loop(tmp_path: Path) -> AgentLoop:
     bus = MessageBus()
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
     provider.chat_with_retry = AsyncMock()
-    return AgentLoop(bus=bus, provider=provider, workspace=tmp_path, model="test-model", memory_window=10)
+    tools = build_default_tools(workspace=tmp_path, bus=bus)
+    return AgentLoop(bus=bus, provider=provider, tools=tools, workspace=tmp_path, model="test-model", memory_window=10)
 
 
 class TestMessageToolSuppressLogic:
