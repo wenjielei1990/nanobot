@@ -34,7 +34,7 @@ class TestHandleStop:
 
         loop, bus = _make_loop()
         msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="/stop")
-        await loop._handle_stop(msg)
+        await loop._dispatch(msg)
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
         assert "No active task" in out.content
 
@@ -57,7 +57,7 @@ class TestHandleStop:
         loop._active_tasks["test:c1"] = [task]
 
         msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="/stop")
-        await loop._handle_stop(msg)
+        await loop._dispatch(msg)
 
         assert cancelled.is_set()
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
@@ -82,7 +82,7 @@ class TestHandleStop:
         loop._active_tasks["test:c1"] = tasks
 
         msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="/stop")
-        await loop._handle_stop(msg)
+        await loop._dispatch(msg)
 
         assert all(e.is_set() for e in events)
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)

@@ -1,0 +1,62 @@
+"""Command dispatcher for isolating system commands out of the main agent loop."""
+
+from typing import TYPE_CHECKING, Tuple
+
+from nanobot.bus.events import InboundMessage, OutboundMessage
+
+if TYPE_CHECKING:
+    from nanobot.agent.loop import AgentLoop
+
+class CommandDispatcher:
+    """Handles parsing and executing system commands (e.g. /stop, /new, /help)."""
+
+    def __init__(self, agent_loop: "AgentLoop"):
+        self._loop = agent_loop
+
+    async def dispatch(self, msg: InboundMessage) -> Tuple[bool, OutboundMessage | None]:
+        """
+        Check if the message is a system command. If it is, execute it entirely within
+        this method.
+        
+        Returns:
+            Tuple[bool, OutboundMessage | None]:
+                bool: True if the message was handled as a command, False if it was passed through.
+                OutboundMessage | None: Optionally, the message to respond back to the bus.
+        """
+        content = msg.content.strip() if msg.content else ""
+        if not content.startswith("/"):
+            return False, None
+
+        cmd = content.lower()
+
+        if cmd == "/stop":
+            total = await self._loop.cancel_session(msg.session_key)
+            out_content = f"⏹ Stopped {total} task(s)." if total else "No active task to stop."
+            return True, OutboundMessage(
+                channel=msg.channel, chat_id=msg.chat_id, content=out_content,
+            )
+
+        if cmd == "/new":
+            success = await self._loop.reset_session(msg.session_key)
+            if success:
+                out_content = "New session started."
+            else:
+                out_content = "Memory archival failed, session not cleared. Please try again."
+            
+            return True, OutboundMessage(
+                channel=msg.channel, chat_id=msg.chat_id, content=out_content,
+            )
+
+        if cmd == "/help":
+            out_content = (
+                "🐈 nanobot commands:\n"
+                "/new — Start a new conversation\n"
+                "/stop — Stop the current task\n"
+                "/help — Show available commands"
+            )
+            return True, OutboundMessage(
+                channel=msg.channel, chat_id=msg.chat_id, content=out_content,
+            )
+
+        # Let unknown commands fall through to be processed by LLM.
+        return False, None

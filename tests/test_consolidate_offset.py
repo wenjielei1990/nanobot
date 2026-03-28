@@ -569,7 +569,7 @@ class TestConsolidationDeduplicationGuard:
         await loop._process_message(msg)
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
-        await loop._process_message(new_msg)
+        await loop.command_dispatcher.dispatch(new_msg)
         await asyncio.sleep(0.1)
 
         assert consolidation_calls == 2, (
@@ -668,13 +668,14 @@ class TestConsolidationDeduplicationGuard:
         await started.wait()
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
-        pending_new = asyncio.create_task(loop._process_message(new_msg))
+        pending_new = asyncio.create_task(loop.command_dispatcher.dispatch(new_msg))
 
         await asyncio.sleep(0.02)
         assert not pending_new.done(), "/new should wait while consolidation is in-flight"
 
         release.set()
-        response = await pending_new
+        handled, response = await pending_new
+        assert handled
         assert response is not None
         assert "new session started" in response.content.lower()
         assert archived_count > 0, "Expected /new archival to process a non-empty snapshot"
@@ -715,7 +716,7 @@ class TestConsolidationDeduplicationGuard:
         loop._consolidate_memory = _failing_consolidate  # type: ignore[method-assign]
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
-        response = await loop._process_message(new_msg)
+        handled, response = await loop.command_dispatcher.dispatch(new_msg)
 
         assert response is not None
         assert "failed" in response.content.lower()
@@ -772,12 +773,14 @@ class TestConsolidationDeduplicationGuard:
         await started.wait()
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
-        pending_new = asyncio.create_task(loop._process_message(new_msg))
+        pending_new = asyncio.create_task(loop.command_dispatcher.dispatch(new_msg))
         await asyncio.sleep(0.02)
         assert not pending_new.done()
 
         release.set()
-        response = await pending_new
+        handled, response = await pending_new
+
+        assert handled
 
         assert response is not None
         assert "new session started" in response.content.lower()
@@ -814,7 +817,7 @@ class TestConsolidationDeduplicationGuard:
         loop._consolidate_memory = _ok_consolidate  # type: ignore[method-assign]
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
-        response = await loop._process_message(new_msg)
+        handled, response = await loop.command_dispatcher.dispatch(new_msg)
 
         assert response is not None
         assert "new session started" in response.content.lower()

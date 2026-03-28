@@ -29,6 +29,8 @@ if TYPE_CHECKING:
     from nanobot.config.schema import ChannelsConfig
     from nanobot.agent.tools.mcp import McpManager
 
+from nanobot.agent.dispatcher import CommandDispatcher
+
 
 class AgentLoop:
     """
@@ -94,6 +96,7 @@ class AgentLoop:
 
         self._running = False
         self.mcp_manager = mcp_manager
+        self.command_dispatcher = CommandDispatcher(self)
 
         self._consolidating: set[str] = set()  # Session keys with consolidation in progress
         self._consolidation_tasks: set[asyncio.Task] = set()  # Strong refs to in-flight tasks
@@ -244,31 +247,32 @@ class AgentLoop:
                 logger.warning("Error consuming inbound message: {}, continuing...", e)
                 continue
 
-            if msg.content.strip().lower() == "/stop":
-                await self._handle_stop(msg)
-            else:
-                task = asyncio.create_task(self._dispatch(msg))
-                self._active_tasks.setdefault(msg.session_key, []).append(task)
-                task.add_done_callback(lambda t, k=msg.session_key: self._active_tasks.get(k, []) and self._active_tasks[k].remove(t) if t in self._active_tasks.get(k, []) else None)
 
-    async def _handle_stop(self, msg: InboundMessage) -> None:
+
+            task = asyncio.create_task(self._dispatch(msg))
+            self._active_tasks.setdefault(msg.session_key, []).append(task)
+            task.add_done_callback(lambda t, k=msg.session_key: self._active_tasks.get(k, []) and self._active_tasks[k].remove(t) if t in self._active_tasks.get(k, []) else None)
+
+    async def cancel_session(self, session_key: str) -> int:
         """Cancel all active tasks and subagents for the session."""
-        tasks = self._active_tasks.pop(msg.session_key, [])
+        tasks = self._active_tasks.pop(session_key, [])
         cancelled = sum(1 for t in tasks if not t.done() and t.cancel())
         for t in tasks:
             try:
                 await t
             except (asyncio.CancelledError, Exception):
                 pass
-        sub_cancelled = await self.subagents.cancel_by_session(msg.session_key)
-        total = cancelled + sub_cancelled
-        content = f"⏹ Stopped {total} task(s)." if total else "No active task to stop."
-        await self.bus.publish_outbound(OutboundMessage(
-            channel=msg.channel, chat_id=msg.chat_id, content=content,
-        ))
+        sub_cancelled = await self.subagents.cancel_by_session(session_key)
+        return cancelled + sub_cancelled
 
     async def _dispatch(self, msg: InboundMessage) -> None:
-        """Process a message under the global lock."""
+        """Process a message under the global lock or handle it as a command."""
+        handled, cm_resp = await self.command_dispatcher.dispatch(msg)
+        if handled:
+            if cm_resp:
+                await self.bus.publish_outbound(cm_resp)
+            return
+
         async with self._processing_lock:
             try:
                 response = await self._process_message(msg)
@@ -302,6 +306,26 @@ class AgentLoop:
         """Stop the agent loop."""
         self._running = False
         logger.info("Agent loop stopping")
+
+    async def reset_session(self, session_key: str) -> bool:
+        """Consolidate (archive) and clear all session history."""
+        session = self.session_store.get_or_create(session_key)
+        lock = self._consolidation_locks.setdefault(session_key, asyncio.Lock())
+        self._consolidating.add(session_key)
+        try:
+            async with lock:
+                if self.session_store.get_unconsolidated_count(session) > 0:
+                    temp = self.session_store.snapshot_unconsolidated(session)
+                    if not await self._consolidate_memory(temp, archive_all=True):
+                        return False
+        except Exception:
+            logger.exception("/new archival failed for {}", session_key)
+            return False
+        finally:
+            self._consolidating.discard(session_key)
+
+        self.session_store.reset(session)
+        return True
 
     async def _process_message(
         self,
@@ -350,36 +374,6 @@ class AgentLoop:
         key = session_key or msg.session_key
         session = self.session_store.get_or_create(key)
         session_key_value = self.session_store.get_key(session)
-
-        # Slash commands
-        cmd = msg.content.strip().lower()
-        if cmd == "/new":
-            lock = self._consolidation_locks.setdefault(session_key_value, asyncio.Lock())
-            self._consolidating.add(session_key_value)
-            try:
-                async with lock:
-                    if self.session_store.get_unconsolidated_count(session) > 0:
-                        temp = self.session_store.snapshot_unconsolidated(session)
-                        if not await self._consolidate_memory(temp, archive_all=True):
-                            return OutboundMessage(
-                                channel=msg.channel, chat_id=msg.chat_id,
-                                content="Memory archival failed, session not cleared. Please try again.",
-                            )
-            except Exception:
-                logger.exception("/new archival failed for {}", session_key_value)
-                return OutboundMessage(
-                    channel=msg.channel, chat_id=msg.chat_id,
-                    content="Memory archival failed, session not cleared. Please try again.",
-                )
-            finally:
-                self._consolidating.discard(session_key_value)
-
-            self.session_store.reset(session)
-            return OutboundMessage(channel=msg.channel, chat_id=msg.chat_id,
-                                  content="New session started.")
-        if cmd == "/help":
-            return OutboundMessage(channel=msg.channel, chat_id=msg.chat_id,
-                                  content="🐈 nanobot commands:\n/new — Start a new conversation\n/stop — Stop the current task\n/help — Show available commands")
 
         unconsolidated = self.session_store.get_unconsolidated_count(session)
         if (unconsolidated >= self.memory_window and session_key_value not in self._consolidating):
@@ -495,5 +489,10 @@ class AgentLoop:
         if self.mcp_manager:
             await self.mcp_manager.connect()
         msg = InboundMessage(channel=channel, sender_id="user", chat_id=chat_id, content=content)
+        
+        handled, cm_resp = await self.command_dispatcher.dispatch(msg)
+        if handled:
+            return cm_resp.content if cm_resp else ""
+
         response = await self._process_message(msg, session_key=session_key, on_progress=on_progress)
         return response.content if response else ""
