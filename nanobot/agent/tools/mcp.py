@@ -128,3 +128,47 @@ async def connect_mcp_servers(
             logger.info("MCP server '{}': connected, {} tools registered", name, len(tools.tools))
         except Exception as e:
             logger.error("MCP server '{}': failed to connect: {}", name, e)
+
+
+class McpManager:
+    """Manages the asynchronous lifecycle of MCP server connections."""
+
+    def __init__(self, mcp_servers_config: dict[str, Any] | None, registry: ToolRegistry):
+        self._config = mcp_servers_config or {}
+        self._registry = registry
+        self._stack: AsyncExitStack | None = None
+        self._connected = False
+        self._connecting = False
+
+    async def connect(self) -> None:
+        """Connect to configured MCP servers (one-time, lazy)."""
+        if self._connected or self._connecting or not self._config:
+            return
+        self._connecting = True
+        try:
+            self._stack = AsyncExitStack()
+            await self._stack.__aenter__()
+            await connect_mcp_servers(self._config, self._registry, self._stack)
+            self._connected = True
+        except Exception as e:
+            logger.error("Failed to connect MCP servers (will retry next turn): {}", e)
+            if self._stack:
+                try:
+                    await self._stack.aclose()
+                except Exception:
+                    pass
+                self._stack = None
+        finally:
+            self._connecting = False
+
+    async def close(self) -> None:
+        """Close all active MCP server connections."""
+        if self._stack:
+            logger.info("Closing MCP connections...")
+            try:
+                await self._stack.aclose()
+            except Exception as e:
+                logger.error("Error closing MCP servers: {}", e)
+            self._stack = None
+            self._connected = False
+            self._connecting = False

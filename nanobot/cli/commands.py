@@ -326,6 +326,7 @@ def serve(
 
     from nanobot.agent.subagent import SubagentManager
     from nanobot.agent.tools.factory import build_default_tools
+    from nanobot.agent.tools.mcp import McpManager
 
     subagents = SubagentManager(
         provider=provider,
@@ -352,6 +353,8 @@ def serve(
         cron_service=cron,
     )
 
+    mcp_manager = McpManager(cfg.tools.mcp_servers, tools)
+
     agent = AgentLoop(
         bus=bus,
         provider=provider,
@@ -363,10 +366,10 @@ def serve(
         memory_window=cfg.agents.defaults.memory_window,
         reasoning_effort=cfg.agents.defaults.reasoning_effort,
         session_store=session_store,
-        mcp_servers=cfg.tools.mcp_servers,
         channels_config=cfg.channels,
         tools=tools,
         subagents=subagents,
+        mcp_manager=mcp_manager,
     )
 
     async def on_cron_job(job: CronJob) -> str | None:
@@ -416,7 +419,7 @@ def serve(
         except KeyboardInterrupt:
             console.print("\nShutting down...")
         finally:
-            await agent.close_mcp()
+            await mcp_manager.close()
             cron.stop()
             await ws_gateway.stop()
             agent.stop()
@@ -463,6 +466,7 @@ def agent(
 
     from nanobot.agent.subagent import SubagentManager
     from nanobot.agent.tools.factory import build_default_tools
+    from nanobot.agent.tools.mcp import McpManager
 
     subagents = SubagentManager(
         provider=provider,
@@ -489,6 +493,8 @@ def agent(
         cron_service=cron,
     )
 
+    mcp_manager = McpManager(config.tools.mcp_servers, tools)
+
     agent_loop = AgentLoop(
         bus=bus,
         provider=provider,
@@ -499,10 +505,10 @@ def agent(
         max_iterations=config.agents.defaults.max_tool_iterations,
         memory_window=config.agents.defaults.memory_window,
         reasoning_effort=config.agents.defaults.reasoning_effort,
-        mcp_servers=config.tools.mcp_servers,
         channels_config=config.channels,
         tools=tools,
         subagents=subagents,
+        mcp_manager=mcp_manager,
     )
 
     # Show spinner when logs are off (no output to miss); skip when logs are on
@@ -527,7 +533,7 @@ def agent(
             with _thinking_ctx():
                 response = await agent_loop.process_direct(message, session_id, on_progress=_cli_progress)
             _print_agent_response(response, render_markdown=markdown)
-            await agent_loop.close_mcp()
+            await mcp_manager.close()
 
         asyncio.run(run_once())
     else:
@@ -631,7 +637,7 @@ def agent(
                 agent_loop.stop()
                 outbound_task.cancel()
                 await asyncio.gather(bus_task, outbound_task, return_exceptions=True)
-                await agent_loop.close_mcp()
+                await mcp_manager.close()
 
         asyncio.run(run_interactive())
 
