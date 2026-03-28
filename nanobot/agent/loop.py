@@ -326,53 +326,36 @@ class AgentLoop:
         on_progress: Callable[[str], Awaitable[None]] | None = None,
     ) -> OutboundMessage | None:
         """Process a single inbound message and return the response."""
-        # System messages: parse origin from chat_id ("channel:chat_id")
-        if msg.channel == "system":
+        is_system = msg.channel == "system"
+
+        if is_system:
             channel, chat_id = (msg.chat_id.split(":", 1) if ":" in msg.chat_id
                                 else ("cli", msg.chat_id))
             logger.info("Processing system message from {}", msg.sender_id)
+        else:
+            channel, chat_id = msg.channel, msg.chat_id
+            preview = msg.content[:80] + "..." if len(msg.content) > 80 else msg.content
+            logger.info("Processing message from {}:{}: {}", channel, msg.sender_id, preview)
+
+        # Resolve session key for non-system overrides
+        if not is_system and session_key:
+            key = session_key
+        else:
             key = f"{channel}:{chat_id}"
-            session = self.session_store.get_or_create(key)
-            session_key = self.session_store.get_key(session)
-            self._set_tool_context(channel, chat_id, msg.metadata.get("message_id"))
-            history = self.session_store.get_history(session, max_messages=self.memory_window)
-            memory_query = self._plan_memory_query(
-                session_key=session_key,
-                user_text=msg.content,
-                l1_history=history,
-            )
-            external_memory = self.memory_backend.get_context_memory(
-                session_key=session_key,
-                user_text=msg.content,
-                l1_history=history,
-                query=memory_query,
-            )
-            messages = self.context_assembler.build_messages(
-                history=history,
-                current_message=msg.content,
-                channel=channel,
-                chat_id=chat_id,
-                external_memory=external_memory,
-            )
-            final_content, _, all_msgs = await self._run_agent_loop(messages)
-            self._save_turn(session, all_msgs, 1 + len(history))
-            self.session_store.save(session)
-            return OutboundMessage(channel=channel, chat_id=chat_id,
-                                  content=final_content or "Background task completed.")
 
-        preview = msg.content[:80] + "..." if len(msg.content) > 80 else msg.content
-        logger.info("Processing message from {}:{}: {}", msg.channel, msg.sender_id, preview)
-
-        key = session_key or msg.session_key
         session = self.session_store.get_or_create(key)
         session_key_value = self.session_store.get_key(session)
 
-        self.memory_coordinator.maybe_trigger(session)
+        # Triggers fire & forget background memory archival if needed
+        if not is_system:
+            self.memory_coordinator.maybe_trigger(session)
 
-        self._set_tool_context(msg.channel, msg.chat_id, msg.metadata.get("message_id"))
-        if message_tool := self.tools.get("message"):
-            if isinstance(message_tool, MessageTool):
-                message_tool.start_turn()
+        self._set_tool_context(channel, chat_id, msg.metadata.get("message_id"))
+        
+        if not is_system:
+            if message_tool := self.tools.get("message"):
+                if isinstance(message_tool, MessageTool):
+                    message_tool.start_turn()
 
         history = self.session_store.get_history(session, max_messages=self.memory_window)
         memory_query = self._plan_memory_query(
@@ -386,40 +369,50 @@ class AgentLoop:
             l1_history=history,
             query=memory_query,
         )
+        
         initial_messages = self.context_assembler.build_messages(
             history=history,
             current_message=msg.content,
             media=msg.media if msg.media else None,
-            channel=msg.channel,
-            chat_id=msg.chat_id,
+            channel=channel,
+            chat_id=chat_id,
             external_memory=external_memory,
         )
 
         async def _bus_progress(content: str, *, tool_hint: bool = False) -> None:
+            if is_system:
+                return  # System messages operate silently
+            
             meta = dict(msg.metadata or {})
             meta["_progress"] = True
             meta["_tool_hint"] = tool_hint
             await self.bus.publish_outbound(OutboundMessage(
-                channel=msg.channel, chat_id=msg.chat_id, content=content, metadata=meta,
+                channel=channel, chat_id=chat_id, content=content, metadata=meta,
             ))
 
         final_content, _, all_msgs = await self._run_agent_loop(
             initial_messages, on_progress=on_progress or _bus_progress,
         )
 
-        if final_content is None:
+        if final_content is None and not is_system:
             final_content = "I've completed processing but have no response to give."
 
         self._save_turn(session, all_msgs, 1 + len(history))
         self.session_store.save(session)
 
+        if is_system:
+            return OutboundMessage(
+                channel=channel, chat_id=chat_id,
+                content=final_content or "Background task completed."
+            )
+
         if (mt := self.tools.get("message")) and isinstance(mt, MessageTool) and mt._sent_in_turn:
             return None
 
         preview = final_content[:120] + "..." if len(final_content) > 120 else final_content
-        logger.info("Response to {}:{}: {}", msg.channel, msg.sender_id, preview)
+        logger.info("Response to {}:{}: {}", channel, msg.sender_id, preview)
         return OutboundMessage(
-            channel=msg.channel, chat_id=msg.chat_id, content=final_content,
+            channel=channel, chat_id=chat_id, content=final_content,
             metadata=msg.metadata or {},
         )
 
