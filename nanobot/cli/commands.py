@@ -327,15 +327,18 @@ def serve(
     from nanobot.agent.subagent import SubagentManager
     from nanobot.agent.tools.factory import build_default_tools
     from nanobot.agent.tools.mcp import McpManager
+    from nanobot.core.contracts import LLMOptions
 
     subagents = SubagentManager(
         provider=provider,
         workspace=cfg.workspace_path,
         bus=bus,
-        model=cfg.agents.defaults.model,
-        temperature=cfg.agents.defaults.temperature,
-        max_tokens=cfg.agents.defaults.max_tokens,
-        reasoning_effort=cfg.agents.defaults.reasoning_effort,
+        llm_options=LLMOptions(
+            model=cfg.agents.defaults.model,
+            temperature=cfg.agents.defaults.temperature,
+            max_tokens=cfg.agents.defaults.max_tokens,
+            reasoning_effort=cfg.agents.defaults.reasoning_effort,
+        ),
         brave_api_key=cfg.tools.web.search.api_key or None,
         web_proxy=cfg.tools.web.proxy or None,
         exec_config=cfg.tools.exec,
@@ -359,12 +362,14 @@ def serve(
         bus=bus,
         provider=provider,
         workspace=cfg.workspace_path,
-        model=cfg.agents.defaults.model,
-        temperature=cfg.agents.defaults.temperature,
-        max_tokens=cfg.agents.defaults.max_tokens,
+        llm_options=LLMOptions(
+            model=cfg.agents.defaults.model,
+            temperature=cfg.agents.defaults.temperature,
+            max_tokens=cfg.agents.defaults.max_tokens,
+            reasoning_effort=cfg.agents.defaults.reasoning_effort,
+        ),
         max_iterations=cfg.agents.defaults.max_tool_iterations,
         memory_window=cfg.agents.defaults.memory_window,
-        reasoning_effort=cfg.agents.defaults.reasoning_effort,
         session_store=session_store,
         channels_config=cfg.channels,
         tools=tools,
@@ -467,15 +472,18 @@ def agent(
     from nanobot.agent.subagent import SubagentManager
     from nanobot.agent.tools.factory import build_default_tools
     from nanobot.agent.tools.mcp import McpManager
+    from nanobot.core.contracts import LLMOptions
 
     subagents = SubagentManager(
         provider=provider,
         workspace=config.workspace_path,
         bus=bus,
-        model=config.agents.defaults.model,
-        temperature=config.agents.defaults.temperature,
-        max_tokens=config.agents.defaults.max_tokens,
-        reasoning_effort=config.agents.defaults.reasoning_effort,
+        llm_options=LLMOptions(
+            model=config.agents.defaults.model,
+            temperature=config.agents.defaults.temperature,
+            max_tokens=config.agents.defaults.max_tokens,
+            reasoning_effort=config.agents.defaults.reasoning_effort,
+        ),
         brave_api_key=config.tools.web.search.api_key or None,
         web_proxy=config.tools.web.proxy or None,
         exec_config=config.tools.exec,
@@ -499,12 +507,14 @@ def agent(
         bus=bus,
         provider=provider,
         workspace=config.workspace_path,
-        model=config.agents.defaults.model,
-        temperature=config.agents.defaults.temperature,
-        max_tokens=config.agents.defaults.max_tokens,
+        llm_options=LLMOptions(
+            model=config.agents.defaults.model,
+            temperature=config.agents.defaults.temperature,
+            max_tokens=config.agents.defaults.max_tokens,
+            reasoning_effort=config.agents.defaults.reasoning_effort,
+        ),
         max_iterations=config.agents.defaults.max_tool_iterations,
         memory_window=config.agents.defaults.memory_window,
-        reasoning_effort=config.agents.defaults.reasoning_effort,
         channels_config=config.channels,
         tools=tools,
         subagents=subagents,

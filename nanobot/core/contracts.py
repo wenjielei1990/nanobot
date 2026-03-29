@@ -9,6 +9,16 @@ from nanobot.providers.base import LLMProvider
 
 
 @dataclass
+class LLMOptions:
+    """Core LLM inference and reasoning settings."""
+
+    model: str | None = None
+    temperature: float = 0.1
+    max_tokens: int = 4096
+    reasoning_effort: str | None = None
+
+
+@dataclass
 class MemoryItem:
     """External memory item returned by a memory backend."""
 

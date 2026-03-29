@@ -12,6 +12,7 @@ def _make_loop():
     """Create a minimal AgentLoop with mocked dependencies."""
     from nanobot.agent.loop import AgentLoop
     from nanobot.bus.queue import MessageBus
+    from nanobot.core.contracts import LLMOptions
 
     bus = MessageBus()
     provider = MagicMock()
@@ -23,7 +24,7 @@ def _make_loop():
          patch("nanobot.agent.loop.JsonlSessionStore"), \
          patch("nanobot.agent.loop.SubagentManager") as MockSubMgr:
         MockSubMgr.return_value.cancel_by_session = AsyncMock(return_value=0)
-        loop = AgentLoop(bus=bus, provider=provider, workspace=workspace)
+        loop = AgentLoop(bus=bus, provider=provider, workspace=workspace, llm_options=LLMOptions(model="test-model"))
     return loop, bus
 
 

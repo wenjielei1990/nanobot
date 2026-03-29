@@ -9,7 +9,7 @@ from nanobot.agent import FileMemoryBackend
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import ConsolidationState, MemoryCapabilities, MemoryItem, MemoryQuery
+from nanobot.core.contracts import ConsolidationState, LLMOptions, MemoryCapabilities, MemoryItem, MemoryQuery
 from nanobot.providers.base import LLMResponse
 from nanobot.session.manager import JsonlSessionStore, Session
 
@@ -159,7 +159,7 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
         bus=bus,
         provider=provider,
         workspace=workspace,
-        model="test-model",
+        llm_options=LLMOptions(model="test-model"),
         session_store=session_store,
         memory_backend=memory_backend,
         memory_query_planner=planner,
@@ -193,7 +193,7 @@ async def test_agent_loop_uses_default_planner_from_memory_query(tmp_path: Path)
         bus=bus,
         provider=provider,
         workspace=workspace,
-        model="test-model",
+        llm_options=LLMOptions(model="test-model"),
         session_store=session_store,
         memory_backend=memory_backend,
         memory_query=memory_query,
@@ -219,7 +219,7 @@ async def test_agent_loop_consolidate_uses_injected_memory_backend(tmp_path: Pat
         bus=bus,
         provider=provider,
         workspace=workspace,
-        model="test-model",
+        llm_options=LLMOptions(model="test-model"),
         session_store=session_store,
         memory_backend=memory_backend,
     )
@@ -244,7 +244,7 @@ def test_agent_loop_exposes_modular_core_primary_fields(tmp_path: Path) -> None:
     provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
     bus = MessageBus()
 
-    loop = AgentLoop(bus=bus, provider=provider, workspace=workspace, model="test-model")
+    loop = AgentLoop(bus=bus, provider=provider, workspace=workspace, llm_options=LLMOptions(model="test-model"))
 
     assert isinstance(loop.session_store, JsonlSessionStore)
     assert isinstance(loop.context_assembler, DefaultContextAssembler)

@@ -21,7 +21,7 @@ from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.tools.spawn import SpawnTool
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import ContextAssembler, MemoryBackend, MemoryQuery, MemoryQueryPlanner, SessionStore
+from nanobot.core.contracts import ContextAssembler, LLMOptions, MemoryBackend, MemoryQuery, MemoryQueryPlanner, SessionStore
 from nanobot.providers.base import LLMProvider
 from nanobot.session.manager import JsonlSessionStore
 from nanobot.utils.formatting import format_tool_hint, strip_think
@@ -53,12 +53,9 @@ class AgentLoop:
         bus: MessageBus,
         provider: LLMProvider,
         workspace: Path,
-        model: str | None = None,
+        llm_options: LLMOptions | None = None,
         max_iterations: int = 40,
-        temperature: float = 0.1,
-        max_tokens: int = 4096,
         memory_window: int = 100,
-        reasoning_effort: str | None = None,
         session_store: SessionStore | None = None,
         memory_backend: MemoryBackend | None = None,
         memory_query: MemoryQuery | None = None,
@@ -73,12 +70,11 @@ class AgentLoop:
         self.channels_config = channels_config
         self.provider = provider
         self.workspace = workspace
-        self.model = model or provider.get_default_model()
+        self.llm_options = llm_options or LLMOptions()
+        if not self.llm_options.model:
+            self.llm_options.model = provider.get_default_model()
         self.max_iterations = max_iterations
-        self.temperature = temperature
-        self.max_tokens = max_tokens
         self.memory_window = memory_window
-        self.reasoning_effort = reasoning_effort
 
         self.memory_backend = memory_backend or FileMemoryBackend(workspace)
         self.memory_query_planner = memory_query_planner or DefaultMemoryQueryPlanner(memory_query)
@@ -90,10 +86,7 @@ class AgentLoop:
             provider=provider,
             workspace=workspace,
             bus=bus,
-            model=self.model,
-            temperature=self.temperature,
-            max_tokens=self.max_tokens,
-            reasoning_effort=reasoning_effort,
+            llm_options=self.llm_options,
         )
 
         self._running = False
@@ -104,7 +97,7 @@ class AgentLoop:
             session_store=self.session_store,
             memory_backend=self.memory_backend,
             provider=self.provider,
-            model=self.model,
+            model=self.llm_options.model,
             memory_window=self.memory_window,
         )
 
@@ -151,10 +144,10 @@ class AgentLoop:
             response = await self.provider.chat_with_retry(
                 messages=messages,
                 tools=self.tools.get_definitions(),
-                model=self.model,
-                temperature=self.temperature,
-                max_tokens=self.max_tokens,
-                reasoning_effort=self.reasoning_effort,
+                model=self.llm_options.model,
+                temperature=self.llm_options.temperature,
+                max_tokens=self.llm_options.max_tokens,
+                reasoning_effort=self.llm_options.reasoning_effort,
             )
 
             if response.has_tool_calls:

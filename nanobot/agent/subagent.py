@@ -15,6 +15,7 @@ from nanobot.agent.tools.web import WebFetchTool, WebSearchTool
 from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.config.schema import ExecToolConfig
+from nanobot.core.contracts import LLMOptions
 from nanobot.providers.base import LLMProvider
 
 
@@ -26,10 +27,7 @@ class SubagentManager:
         provider: LLMProvider,
         workspace: Path,
         bus: MessageBus,
-        model: str | None = None,
-        temperature: float = 0.7,
-        max_tokens: int = 4096,
-        reasoning_effort: str | None = None,
+        llm_options: LLMOptions | None = None,
         brave_api_key: str | None = None,
         web_proxy: str | None = None,
         exec_config: "ExecToolConfig | None" = None,
@@ -39,10 +37,9 @@ class SubagentManager:
         self.provider = provider
         self.workspace = workspace
         self.bus = bus
-        self.model = model or provider.get_default_model()
-        self.temperature = temperature
-        self.max_tokens = max_tokens
-        self.reasoning_effort = reasoning_effort
+        self.llm_options = llm_options or LLMOptions()
+        if not self.llm_options.model:
+            self.llm_options.model = provider.get_default_model()
         self.brave_api_key = brave_api_key
         self.web_proxy = web_proxy
         self.exec_config = exec_config or ExecToolConfig()
@@ -126,10 +123,10 @@ class SubagentManager:
                 response = await self.provider.chat_with_retry(
                     messages=messages,
                     tools=tools.get_definitions(),
-                    model=self.model,
-                    temperature=self.temperature,
-                    max_tokens=self.max_tokens,
-                    reasoning_effort=self.reasoning_effort,
+                    model=self.llm_options.model,
+                    temperature=self.llm_options.temperature,
+                    max_tokens=self.llm_options.max_tokens,
+                    reasoning_effort=self.llm_options.reasoning_effort,
                 )
 
                 if response.has_tool_calls:
