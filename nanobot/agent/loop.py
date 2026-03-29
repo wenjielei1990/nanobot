@@ -24,9 +24,7 @@ from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import ContextAssembler, MemoryBackend, MemoryQuery, MemoryQueryPlanner, SessionStore
 from nanobot.providers.base import LLMProvider
 from nanobot.session.manager import JsonlSessionStore
-
-from nanobot.session.manager import JsonlSessionStore
-from nanobot.utils.formatting import format_tool_hint
+from nanobot.utils.formatting import format_tool_hint, strip_think
 
 if TYPE_CHECKING:
     from nanobot.config.schema import ChannelsConfig
@@ -120,12 +118,6 @@ class AgentLoop:
                 if hasattr(tool, "set_context"):
                     tool.set_context(channel, chat_id, *([message_id] if name == "message" else []))
 
-    @staticmethod
-    def _strip_think(text: str | None) -> str | None:
-        """Remove <think>…</think> blocks that some models embed in content."""
-        if not text:
-            return None
-        return re.sub(r"<think>[\s\S]*?</think>", "", text).strip() or None
 
 
     def _plan_memory_query(
@@ -168,7 +160,7 @@ class AgentLoop:
             if response.has_tool_calls:
                 if on_progress:
                     thoughts = [
-                        self._strip_think(response.content),
+                        strip_think(response.content),
                         response.reasoning_content,
                         *(
                             f"Thinking [{b.get('signature', '...')}]:\n{b.get('thought', '...')}"
@@ -207,7 +199,7 @@ class AgentLoop:
                         messages, tool_call.id, tool_call.name, result
                     )
             else:
-                clean = self._strip_think(response.content)
+                clean = strip_think(response.content)
                 # Don't persist error responses to session history — they can
                 # poison the context and cause permanent 400 loops (#1303).
                 if response.finish_reason == "error":
