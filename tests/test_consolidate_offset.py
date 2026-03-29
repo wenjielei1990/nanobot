@@ -1,12 +1,13 @@
 """Test session management with cache-friendly message handling."""
 
 import asyncio
+from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from pathlib import Path
-from nanobot.session.manager import JsonlSessionStore, Session
+
 from nanobot.core.contracts import LLMOptions
+from nanobot.session.manager import JsonlSessionStore, Session
 
 # Test constants
 MEMORY_WINDOW = 50
@@ -496,10 +497,16 @@ class TestConsolidationDeduplicationGuard:
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
         loop = AgentLoop(
-            bus=bus, provider=provider, workspace=tmp_path, llm_options=LLMOptions(model="test-model"), memory_window=10
+            bus=bus,
+            provider=provider,
+            workspace=tmp_path,
+            llm_options=LLMOptions(model="test-model"),
+            memory_window=10,
         )
 
-        loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
+        loop.provider.chat_with_retry = AsyncMock(
+            return_value=LLMResponse(content="ok", tool_calls=[])
+        )
         loop.tools.get_definitions = MagicMock(return_value=[])
 
         session = loop.session_store.get_or_create("cli:test")
@@ -540,10 +547,16 @@ class TestConsolidationDeduplicationGuard:
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
         loop = AgentLoop(
-            bus=bus, provider=provider, workspace=tmp_path, llm_options=LLMOptions(model="test-model"), memory_window=10
+            bus=bus,
+            provider=provider,
+            workspace=tmp_path,
+            llm_options=LLMOptions(model="test-model"),
+            memory_window=10,
         )
 
-        loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
+        loop.provider.chat_with_retry = AsyncMock(
+            return_value=LLMResponse(content="ok", tool_calls=[])
+        )
         loop.tools.get_definitions = MagicMock(return_value=[])
 
         session = loop.session_store.get_or_create("cli:test")
@@ -592,10 +605,16 @@ class TestConsolidationDeduplicationGuard:
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
         loop = AgentLoop(
-            bus=bus, provider=provider, workspace=tmp_path, llm_options=LLMOptions(model="test-model"), memory_window=10
+            bus=bus,
+            provider=provider,
+            workspace=tmp_path,
+            llm_options=LLMOptions(model="test-model"),
+            memory_window=10,
         )
 
-        loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
+        loop.provider.chat_with_retry = AsyncMock(
+            return_value=LLMResponse(content="ok", tool_calls=[])
+        )
         loop.tools.get_definitions = MagicMock(return_value=[])
 
         session = loop.session_store.get_or_create("cli:test")
@@ -616,7 +635,9 @@ class TestConsolidationDeduplicationGuard:
         await loop._process_message(msg)
 
         await started.wait()
-        assert len(loop.memory_coordinator._consolidation_tasks) == 1, "Task must be referenced while in-flight"
+        assert len(loop.memory_coordinator._consolidation_tasks) == 1, (
+            "Task must be referenced while in-flight"
+        )
 
         await asyncio.sleep(0.15)
         assert len(loop.memory_coordinator._consolidation_tasks) == 0, (
@@ -637,10 +658,16 @@ class TestConsolidationDeduplicationGuard:
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
         loop = AgentLoop(
-            bus=bus, provider=provider, workspace=tmp_path, llm_options=LLMOptions(model="test-model"), memory_window=10
+            bus=bus,
+            provider=provider,
+            workspace=tmp_path,
+            llm_options=LLMOptions(model="test-model"),
+            memory_window=10,
         )
 
-        loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
+        loop.provider.chat_with_retry = AsyncMock(
+            return_value=LLMResponse(content="ok", tool_calls=[])
+        )
         loop.tools.get_definitions = MagicMock(return_value=[])
 
         session = loop.session_store.get_or_create("cli:test")
@@ -696,10 +723,16 @@ class TestConsolidationDeduplicationGuard:
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
         loop = AgentLoop(
-            bus=bus, provider=provider, workspace=tmp_path, llm_options=LLMOptions(model="test-model"), memory_window=10
+            bus=bus,
+            provider=provider,
+            workspace=tmp_path,
+            llm_options=LLMOptions(model="test-model"),
+            memory_window=10,
         )
 
-        loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
+        loop.provider.chat_with_retry = AsyncMock(
+            return_value=LLMResponse(content="ok", tool_calls=[])
+        )
         loop.tools.get_definitions = MagicMock(return_value=[])
 
         session = loop.session_store.get_or_create("cli:test")
@@ -740,10 +773,16 @@ class TestConsolidationDeduplicationGuard:
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
         loop = AgentLoop(
-            bus=bus, provider=provider, workspace=tmp_path, llm_options=LLMOptions(model="test-model"), memory_window=10
+            bus=bus,
+            provider=provider,
+            workspace=tmp_path,
+            llm_options=LLMOptions(model="test-model"),
+            memory_window=10,
         )
 
-        loop.provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
+        loop.provider.chat_with_retry = AsyncMock(
+            return_value=LLMResponse(content="ok", tool_calls=[])
+        )
         loop.tools.get_definitions = MagicMock(return_value=[])
 
         session = loop.session_store.get_or_create("cli:test")
@@ -801,7 +840,11 @@ class TestConsolidationDeduplicationGuard:
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
         loop = AgentLoop(
-            bus=bus, provider=provider, workspace=tmp_path, llm_options=LLMOptions(model="test-model"), memory_window=10
+            bus=bus,
+            provider=provider,
+            workspace=tmp_path,
+            llm_options=LLMOptions(model="test-model"),
+            memory_window=10,
         )
         loop.provider.chat = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
         loop.tools.get_definitions = MagicMock(return_value=[])

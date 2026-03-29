@@ -4,9 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import re
-import weakref
-from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
@@ -18,17 +15,23 @@ from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
 from nanobot.agent.subagent import SubagentManager
 from nanobot.agent.tools.message import MessageTool
 from nanobot.agent.tools.registry import ToolRegistry
-from nanobot.agent.tools.spawn import SpawnTool
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import ContextAssembler, LLMOptions, MemoryBackend, MemoryQuery, MemoryQueryPlanner, SessionStore
+from nanobot.core.contracts import (
+    ContextAssembler,
+    LLMOptions,
+    MemoryBackend,
+    MemoryQuery,
+    MemoryQueryPlanner,
+    SessionStore,
+)
 from nanobot.providers.base import LLMProvider
 from nanobot.session.manager import JsonlSessionStore
 from nanobot.utils.formatting import format_tool_hint, strip_think
 
 if TYPE_CHECKING:
-    from nanobot.config.schema import ChannelsConfig
     from nanobot.agent.tools.mcp import McpManager
+    from nanobot.config.schema import ChannelsConfig
 
 from nanobot.agent.dispatcher import CommandDispatcher
 from nanobot.agent.memory_coordinator import MemoryCoordinator
@@ -80,7 +83,9 @@ class AgentLoop:
         self.memory_query_planner = memory_query_planner or DefaultMemoryQueryPlanner(memory_query)
         self.context_assembler = context_assembler or DefaultContextAssembler(workspace)
         self.session_store = session_store or JsonlSessionStore(workspace)
-        self.memory_query = memory_query or getattr(self.memory_query_planner, "default_query", MemoryQuery())
+        self.memory_query = memory_query or getattr(
+            self.memory_query_planner, "default_query", MemoryQuery()
+        )
         self.tools = tools or ToolRegistry()
         self.subagents = subagents or SubagentManager(
             provider=provider,
@@ -110,8 +115,6 @@ class AgentLoop:
             if tool := self.tools.get(name):
                 if hasattr(tool, "set_context"):
                     tool.set_context(channel, chat_id, *([message_id] if name == "message" else []))
-
-
 
     def _plan_memory_query(
         self,
@@ -172,13 +175,15 @@ class AgentLoop:
                         "type": "function",
                         "function": {
                             "name": tc.name,
-                            "arguments": json.dumps(tc.arguments, ensure_ascii=False)
-                        }
+                            "arguments": json.dumps(tc.arguments, ensure_ascii=False),
+                        },
                     }
                     for tc in response.tool_calls
                 ]
                 messages = self.context_assembler.add_assistant_message(
-                    messages, response.content, tool_call_dicts,
+                    messages,
+                    response.content,
+                    tool_call_dicts,
                     reasoning_content=response.reasoning_content,
                     thinking_blocks=response.thinking_blocks,
                 )
@@ -200,7 +205,9 @@ class AgentLoop:
                     final_content = clean or "Sorry, I encountered an error calling the AI model."
                     break
                 messages = self.context_assembler.add_assistant_message(
-                    messages, clean, reasoning_content=response.reasoning_content,
+                    messages,
+                    clean,
+                    reasoning_content=response.reasoning_content,
                     thinking_blocks=response.thinking_blocks,
                 )
                 final_content = clean
@@ -231,11 +238,15 @@ class AgentLoop:
                 logger.warning("Error consuming inbound message: {}, continuing...", e)
                 continue
 
-
-
             task = asyncio.create_task(self._dispatch(msg))
             self._active_tasks.setdefault(msg.session_key, []).append(task)
-            task.add_done_callback(lambda t, k=msg.session_key: self._active_tasks.get(k, []) and self._active_tasks[k].remove(t) if t in self._active_tasks.get(k, []) else None)
+            task.add_done_callback(
+                lambda t, k=msg.session_key: (
+                    self._active_tasks.get(k, []) and self._active_tasks[k].remove(t)
+                    if t in self._active_tasks.get(k, [])
+                    else None
+                )
+            )
 
     async def cancel_session(self, session_key: str) -> int:
         """Cancel all active tasks and subagents for the session."""
@@ -263,19 +274,26 @@ class AgentLoop:
                 if response is not None:
                     await self.bus.publish_outbound(response)
                 elif msg.channel == "cli":
-                    await self.bus.publish_outbound(OutboundMessage(
-                        channel=msg.channel, chat_id=msg.chat_id,
-                        content="", metadata=msg.metadata or {},
-                    ))
+                    await self.bus.publish_outbound(
+                        OutboundMessage(
+                            channel=msg.channel,
+                            chat_id=msg.chat_id,
+                            content="",
+                            metadata=msg.metadata or {},
+                        )
+                    )
             except asyncio.CancelledError:
                 logger.info("Task cancelled for session {}", msg.session_key)
                 raise
             except Exception:
                 logger.exception("Error processing message for session {}", msg.session_key)
-                await self.bus.publish_outbound(OutboundMessage(
-                    channel=msg.channel, chat_id=msg.chat_id,
-                    content="Sorry, I encountered an error.",
-                ))
+                await self.bus.publish_outbound(
+                    OutboundMessage(
+                        channel=msg.channel,
+                        chat_id=msg.chat_id,
+                        content="Sorry, I encountered an error.",
+                    )
+                )
 
     async def close_mcp(self) -> None:
         """Close MCP connections."""
@@ -305,8 +323,9 @@ class AgentLoop:
         is_system = msg.channel == "system"
 
         if is_system:
-            channel, chat_id = (msg.chat_id.split(":", 1) if ":" in msg.chat_id
-                                else ("cli", msg.chat_id))
+            channel, chat_id = (
+                msg.chat_id.split(":", 1) if ":" in msg.chat_id else ("cli", msg.chat_id)
+            )
             logger.info("Processing system message from {}", msg.sender_id)
         else:
             channel, chat_id = msg.channel, msg.chat_id
@@ -327,7 +346,7 @@ class AgentLoop:
             self.memory_coordinator.maybe_trigger(session)
 
         self._set_tool_context(channel, chat_id, msg.metadata.get("message_id"))
-        
+
         if not is_system:
             if message_tool := self.tools.get("message"):
                 if isinstance(message_tool, MessageTool):
@@ -345,7 +364,7 @@ class AgentLoop:
             l1_history=history,
             query=memory_query,
         )
-        
+
         initial_messages = self.context_assembler.build_messages(
             history=history,
             current_message=msg.content,
@@ -358,16 +377,22 @@ class AgentLoop:
         async def _bus_progress(content: str, *, tool_hint: bool = False) -> None:
             if is_system:
                 return  # System messages operate silently
-            
+
             meta = dict(msg.metadata or {})
             meta["_progress"] = True
             meta["_tool_hint"] = tool_hint
-            await self.bus.publish_outbound(OutboundMessage(
-                channel=channel, chat_id=chat_id, content=content, metadata=meta,
-            ))
+            await self.bus.publish_outbound(
+                OutboundMessage(
+                    channel=channel,
+                    chat_id=chat_id,
+                    content=content,
+                    metadata=meta,
+                )
+            )
 
         final_content, _, all_msgs = await self._run_agent_loop(
-            initial_messages, on_progress=on_progress or _bus_progress,
+            initial_messages,
+            on_progress=on_progress or _bus_progress,
         )
 
         if final_content is None and not is_system:
@@ -378,8 +403,9 @@ class AgentLoop:
 
         if is_system:
             return OutboundMessage(
-                channel=channel, chat_id=chat_id,
-                content=final_content or "Background task completed."
+                channel=channel,
+                chat_id=chat_id,
+                content=final_content or "Background task completed.",
             )
 
         if (mt := self.tools.get("message")) and isinstance(mt, MessageTool) and mt._sent_in_turn:
@@ -388,7 +414,9 @@ class AgentLoop:
         preview = final_content[:120] + "..." if len(final_content) > 120 else final_content
         logger.info("Response to {}:{}: {}", channel, msg.sender_id, preview)
         return OutboundMessage(
-            channel=channel, chat_id=chat_id, content=final_content,
+            channel=channel,
+            chat_id=chat_id,
+            content=final_content,
             metadata=msg.metadata or {},
         )
 
@@ -414,10 +442,12 @@ class AgentLoop:
         if self.mcp_manager:
             await self.mcp_manager.connect()
         msg = InboundMessage(channel=channel, sender_id="user", chat_id=chat_id, content=content)
-        
+
         handled, cm_resp = await self.command_dispatcher.dispatch(msg)
         if handled:
             return cm_resp.content if cm_resp else ""
 
-        response = await self._process_message(msg, session_key=session_key, on_progress=on_progress)
+        response = await self._process_message(
+            msg, session_key=session_key, on_progress=on_progress
+        )
         return response.content if response else ""

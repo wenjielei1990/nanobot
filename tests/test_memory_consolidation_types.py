@@ -108,10 +108,12 @@ class TestMemoryConsolidationTypeHandling:
                 ToolCallRequest(
                     id="call_1",
                     name="save_memory",
-                    arguments=json.dumps({
-                        "history_entry": "[2026-01-01] User discussed testing.",
-                        "memory_update": "# Memory\nUser likes testing.",
-                    }),
+                    arguments=json.dumps(
+                        {
+                            "history_entry": "[2026-01-01] User discussed testing.",
+                            "memory_update": "# Memory\nUser likes testing.",
+                        }
+                    ),
                 )
             ],
         )
@@ -127,7 +129,9 @@ class TestMemoryConsolidationTypeHandling:
     async def test_no_tool_call_returns_false(self, tmp_path: Path) -> None:
         """When LLM doesn't use the save_memory tool, return False."""
         store = FileMemoryBackend(tmp_path)
-        provider = _make_provider(LLMResponse(content="I summarized the conversation.", tool_calls=[]))
+        provider = _make_provider(
+            LLMResponse(content="I summarized the conversation.", tool_calls=[])
+        )
         session = _make_session(message_count=60)
 
         result = await store.consolidate(session, provider, "test-model", memory_window=50)
@@ -160,10 +164,12 @@ class TestMemoryConsolidationTypeHandling:
                 ToolCallRequest(
                     id="call_1",
                     name="save_memory",
-                    arguments=[{
-                        "history_entry": "[2026-01-01] User discussed testing.",
-                        "memory_update": "# Memory\nUser likes testing.",
-                    }],
+                    arguments=[
+                        {
+                            "history_entry": "[2026-01-01] User discussed testing.",
+                            "memory_update": "# Memory\nUser likes testing.",
+                        }
+                    ],
                 )
             ],
         )
@@ -299,5 +305,8 @@ class TestMemoryConsolidationTypeHandling:
         assert provider.chat_with_retry.await_count == 2
         first_call = provider.chat_with_retry.await_args_list[0]
         second_call = provider.chat_with_retry.await_args_list[1]
-        assert first_call.kwargs["tool_choice"] == {"type": "function", "function": {"name": "save_memory"}}
+        assert first_call.kwargs["tool_choice"] == {
+            "type": "function",
+            "function": {"name": "save_memory"},
+        }
         assert second_call.kwargs["tool_choice"] == "auto"

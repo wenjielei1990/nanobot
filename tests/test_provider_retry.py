@@ -28,10 +28,12 @@ async def test_chat_with_retry_retries_transient_errors(monkeypatch) -> None:
         return None
 
     monkeypatch.setattr(asyncio, "sleep", _no_sleep)
-    provider = StubProvider([
-        LLMResponse(content="429 rate limit", finish_reason="error"),
-        LLMResponse(content="success"),
-    ])
+    provider = StubProvider(
+        [
+            LLMResponse(content="429 rate limit", finish_reason="error"),
+            LLMResponse(content="success"),
+        ]
+    )
 
     response = await provider.chat_with_retry(messages=[{"role": "user", "content": "hi"}])
 
@@ -45,9 +47,11 @@ async def test_chat_with_retry_does_not_retry_non_transient_errors(monkeypatch) 
         return None
 
     monkeypatch.setattr(asyncio, "sleep", _no_sleep)
-    provider = StubProvider([
-        LLMResponse(content="400 bad request", finish_reason="error"),
-    ])
+    provider = StubProvider(
+        [
+            LLMResponse(content="400 bad request", finish_reason="error"),
+        ]
+    )
 
     response = await provider.chat_with_retry(messages=[{"role": "user", "content": "hi"}])
 
@@ -61,12 +65,14 @@ async def test_chat_with_retry_returns_last_error_after_retries(monkeypatch) -> 
         return None
 
     monkeypatch.setattr(asyncio, "sleep", _no_sleep)
-    provider = StubProvider([
-        LLMResponse(content="503 server error", finish_reason="error"),
-        LLMResponse(content="503 server error", finish_reason="error"),
-        LLMResponse(content="503 server error", finish_reason="error"),
-        LLMResponse(content="503 server error", finish_reason="error"),
-    ])
+    provider = StubProvider(
+        [
+            LLMResponse(content="503 server error", finish_reason="error"),
+            LLMResponse(content="503 server error", finish_reason="error"),
+            LLMResponse(content="503 server error", finish_reason="error"),
+            LLMResponse(content="503 server error", finish_reason="error"),
+        ]
+    )
 
     response = await provider.chat_with_retry(messages=[{"role": "user", "content": "hi"}])
 

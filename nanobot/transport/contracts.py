@@ -131,7 +131,9 @@ class TransportOutboundEvent(BaseModel):
             event_type=event_type,
             session_id=session_id if isinstance(session_id, str) else None,
             turn_id=metadata.get("turn_id") if isinstance(metadata.get("turn_id"), str) else None,
-            trace_id=metadata.get("trace_id") if isinstance(metadata.get("trace_id"), str) else None,
+            trace_id=metadata.get("trace_id")
+            if isinstance(metadata.get("trace_id"), str)
+            else None,
             seq=metadata.get("seq") if isinstance(metadata.get("seq"), int) else None,
             payload=payload,
             metadata=metadata,

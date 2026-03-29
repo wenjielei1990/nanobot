@@ -42,10 +42,9 @@ class _FakeSessionStore:
                             and item["text"].startswith(runtime_context_tag)
                         ):
                             continue
-                        if (
-                            item.get("type") == "image_url"
-                            and item.get("image_url", {}).get("url", "").startswith("data:image/")
-                        ):
+                        if item.get("type") == "image_url" and item.get("image_url", {}).get(
+                            "url", ""
+                        ).startswith("data:image/"):
                             filtered.append({"type": "text", "text": "[image]"})
                         else:
                             filtered.append(item)
@@ -85,13 +84,15 @@ def test_save_turn_keeps_image_placeholder_after_runtime_strip() -> None:
 
     loop._save_turn(
         session,
-        [{
-            "role": "user",
-            "content": [
-                {"type": "text", "text": runtime},
-                {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}},
-            ],
-        }],
+        [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "text", "text": runtime},
+                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}},
+                ],
+            }
+        ],
         skip=0,
     )
     assert session.messages[0]["content"] == [{"type": "text", "text": "[image]"}]

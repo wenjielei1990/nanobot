@@ -45,8 +45,16 @@ def test_session_store_contract_supports_append_history_and_reset(tmp_path: Path
     store.append_entries(
         session,
         [
-            {"role": "user", "content": "Track my insurance claim.", "timestamp": "2026-03-27T10:00:00"},
-            {"role": "assistant", "content": "I will keep that in mind.", "timestamp": "2026-03-27T10:00:01"},
+            {
+                "role": "user",
+                "content": "Track my insurance claim.",
+                "timestamp": "2026-03-27T10:00:00",
+            },
+            {
+                "role": "assistant",
+                "content": "I will keep that in mind.",
+                "timestamp": "2026-03-27T10:00:01",
+            },
         ],
     )
 
@@ -62,7 +70,9 @@ def test_session_store_contract_supports_append_history_and_reset(tmp_path: Path
     assert store.get_unconsolidated_count(reloaded) == 0
 
 
-def test_session_store_contract_persists_turn_messages_with_runtime_context_stripped(tmp_path: Path) -> None:
+def test_session_store_contract_persists_turn_messages_with_runtime_context_stripped(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     store = JsonlSessionStore(workspace)
     session = store.get_or_create("cli:direct")
@@ -75,7 +85,8 @@ def test_session_store_contract_persists_turn_messages_with_runtime_context_stri
                 "content": [
                     {
                         "type": "text",
-                        "text": DefaultContextAssembler._RUNTIME_CONTEXT_TAG + "\nCurrent Time: now (UTC)",
+                        "text": DefaultContextAssembler._RUNTIME_CONTEXT_TAG
+                        + "\nCurrent Time: now (UTC)",
                     },
                     {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}},
                 ],
@@ -91,7 +102,9 @@ def test_session_store_contract_persists_turn_messages_with_runtime_context_stri
 
 
 @pytest.mark.asyncio
-async def test_memory_backend_contract_consolidates_from_consolidation_state(tmp_path: Path) -> None:
+async def test_memory_backend_contract_consolidates_from_consolidation_state(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     backend = FileMemoryBackend(workspace)
     provider = _FakeConsolidationProvider()
@@ -133,7 +146,10 @@ def test_memory_query_planner_contract_uses_l1_history_before_expanding_scope() 
         user_text="Do you remember the insurance claim details?",
         l1_history=[
             {"role": "user", "content": "Let's discuss the insurance claim details for my dad."},
-            {"role": "assistant", "content": "Sure, the insurance claim needs the policy number and receipts."},
+            {
+                "role": "assistant",
+                "content": "Sure, the insurance claim needs the policy number and receipts.",
+            },
         ],
     )
     unresolved = planner.plan(
@@ -151,7 +167,9 @@ def test_memory_query_planner_contract_uses_l1_history_before_expanding_scope() 
 
 
 def test_default_memory_query_planner_contract_is_plain_passthrough() -> None:
-    planner = DefaultMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=2, metadata={"source": "default"}))
+    planner = DefaultMemoryQueryPlanner(
+        MemoryQuery(mode="l2_only", top_k=2, metadata={"source": "default"})
+    )
 
     query = planner.plan(
         session_key="cli:direct",

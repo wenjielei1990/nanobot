@@ -86,11 +86,41 @@ class HeuristicMemoryQueryPlanner(DefaultMemoryQueryPlanner):
 
     _TERM_PATTERN = re.compile(r"[a-z0-9]{4,}|[\u4e00-\u9fff]{2,}")
     _STOP_TERMS = {
-        "remember", "recall", "history", "past", "before", "earlier", "previously",
-        "mentioned", "discussed", "talked", "about", "what", "said", "last", "week",
-        "month", "time", "still", "plan", "project", "issue", "thing",
-        "记得", "之前", "上次", "上周", "上个月", "以前", "提过", "说过", "聊过", "讨论过",
-        "那个", "那次", "那件事",
+        "remember",
+        "recall",
+        "history",
+        "past",
+        "before",
+        "earlier",
+        "previously",
+        "mentioned",
+        "discussed",
+        "talked",
+        "about",
+        "what",
+        "said",
+        "last",
+        "week",
+        "month",
+        "time",
+        "still",
+        "plan",
+        "project",
+        "issue",
+        "thing",
+        "记得",
+        "之前",
+        "上次",
+        "上周",
+        "上个月",
+        "以前",
+        "提过",
+        "说过",
+        "聊过",
+        "讨论过",
+        "那个",
+        "那次",
+        "那件事",
     }
 
     @classmethod
@@ -120,14 +150,15 @@ class HeuristicMemoryQueryPlanner(DefaultMemoryQueryPlanner):
     def _extract_terms(cls, text: str) -> set[str]:
         normalized = cls._normalize(text)
         return {
-            term for term in cls._TERM_PATTERN.findall(normalized)
-            if term not in cls._STOP_TERMS
+            term for term in cls._TERM_PATTERN.findall(normalized) if term not in cls._STOP_TERMS
         }
 
     @classmethod
     def _recent_history_text(cls, l1_history: list[dict[str, object]], *, limit: int = 8) -> str:
         recent = l1_history[-limit:]
-        return cls._normalize(" ".join(cls._content_to_text(item.get("content")) for item in recent))
+        return cls._normalize(
+            " ".join(cls._content_to_text(item.get("content")) for item in recent)
+        )
 
     def plan(
         self,

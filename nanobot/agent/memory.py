@@ -144,24 +144,32 @@ class FileMemoryBackend:
         if archive_all:
             old_messages = consolidation_state.messages
             keep_count = 0
-            logger.info("Memory consolidation (archive_all): {} messages", len(consolidation_state.messages))
+            logger.info(
+                "Memory consolidation (archive_all): {} messages", len(consolidation_state.messages)
+            )
         else:
             keep_count = memory_window // 2
             if len(consolidation_state.messages) <= keep_count:
                 return True
             if len(consolidation_state.messages) - consolidation_state.last_consolidated <= 0:
                 return True
-            old_messages = consolidation_state.messages[consolidation_state.last_consolidated:-keep_count]
+            old_messages = consolidation_state.messages[
+                consolidation_state.last_consolidated : -keep_count
+            ]
             if not old_messages:
                 return True
-            logger.info("Memory consolidation: {} to consolidate, {} keep", len(old_messages), keep_count)
+            logger.info(
+                "Memory consolidation: {} to consolidate, {} keep", len(old_messages), keep_count
+            )
 
         lines = []
         for m in old_messages:
             if not m.get("content"):
                 continue
             tools = f" [tools: {', '.join(m['tools_used'])}]" if m.get("tools_used") else ""
-            lines.append(f"[{m.get('timestamp', '?')[:16]}] {m['role'].upper()}{tools}: {m['content']}")
+            lines.append(
+                f"[{m.get('timestamp', '?')[:16]}] {m['role'].upper()}{tools}: {m['content']}"
+            )
 
         current_memory = self.read_long_term()
         prompt = f"""Process this conversation and call the save_memory tool with your consolidation.
@@ -176,7 +184,10 @@ class FileMemoryBackend:
             forced = {"type": "function", "function": {"name": "save_memory"}}
             response = await provider.chat_with_retry(
                 messages=[
-                    {"role": "system", "content": "You are a memory consolidation agent. Call the save_memory tool with your consolidation of the conversation."},
+                    {
+                        "role": "system",
+                        "content": "You are a memory consolidation agent. Call the save_memory tool with your consolidation of the conversation.",
+                    },
                     {"role": "user", "content": prompt},
                 ],
                 tools=_SAVE_MEMORY_TOOL,
@@ -188,7 +199,10 @@ class FileMemoryBackend:
                 logger.warning("Forced tool_choice unsupported, retrying with auto")
                 response = await provider.chat_with_retry(
                     messages=[
-                        {"role": "system", "content": "You are a memory consolidation agent. Call the save_memory tool with your consolidation of the conversation."},
+                        {
+                            "role": "system",
+                            "content": "You are a memory consolidation agent. Call the save_memory tool with your consolidation of the conversation.",
+                        },
                         {"role": "user", "content": prompt},
                     ],
                     tools=_SAVE_MEMORY_TOOL,
@@ -213,7 +227,9 @@ class FileMemoryBackend:
             update = args["memory_update"]
 
             if entry is None or update is None:
-                logger.warning("Memory consolidation: save_memory payload contains null required fields")
+                logger.warning(
+                    "Memory consolidation: save_memory payload contains null required fields"
+                )
                 return False
 
             entry_text = _ensure_text(entry).strip()

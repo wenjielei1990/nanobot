@@ -14,6 +14,7 @@ def get_config_path() -> Path:
 def get_data_dir() -> Path:
     """Get the nanobot data directory."""
     from nanobot.utils.helpers import get_data_path
+
     return get_data_path()
 
 
@@ -75,8 +76,5 @@ def _migrate_config(data: dict) -> dict:
         for k in removed:
             channels.pop(k, None)
         if removed:
-            print(
-                "Info: Ignored deprecated channels config keys: "
-                + ", ".join(sorted(removed))
-            )
+            print("Info: Ignored deprecated channels config keys: " + ", ".join(sorted(removed)))
     return data

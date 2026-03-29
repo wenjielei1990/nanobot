@@ -7,6 +7,7 @@ from nanobot.bus.events import InboundMessage, OutboundMessage
 if TYPE_CHECKING:
     from nanobot.agent.loop import AgentLoop
 
+
 class CommandDispatcher:
     """Handles parsing and executing system commands (e.g. /stop, /new, /help)."""
 
@@ -17,7 +18,7 @@ class CommandDispatcher:
         """
         Check if the message is a system command. If it is, execute it entirely within
         this method.
-        
+
         Returns:
             Tuple[bool, OutboundMessage | None]:
                 bool: True if the message was handled as a command, False if it was passed through.
@@ -33,7 +34,9 @@ class CommandDispatcher:
             total = await self._loop.cancel_session(msg.session_key)
             out_content = f"⏹ Stopped {total} task(s)." if total else "No active task to stop."
             return True, OutboundMessage(
-                channel=msg.channel, chat_id=msg.chat_id, content=out_content,
+                channel=msg.channel,
+                chat_id=msg.chat_id,
+                content=out_content,
             )
 
         if cmd == "/new":
@@ -42,9 +45,11 @@ class CommandDispatcher:
                 out_content = "New session started."
             else:
                 out_content = "Memory archival failed, session not cleared. Please try again."
-            
+
             return True, OutboundMessage(
-                channel=msg.channel, chat_id=msg.chat_id, content=out_content,
+                channel=msg.channel,
+                chat_id=msg.chat_id,
+                content=out_content,
             )
 
         if cmd == "/help":
@@ -55,7 +60,9 @@ class CommandDispatcher:
                 "/help — Show available commands"
             )
             return True, OutboundMessage(
-                channel=msg.channel, chat_id=msg.chat_id, content=out_content,
+                channel=msg.channel,
+                chat_id=msg.chat_id,
+                content=out_content,
             )
 
         # Let unknown commands fall through to be processed by LLM.

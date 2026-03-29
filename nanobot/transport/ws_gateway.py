@@ -116,7 +116,9 @@ class WebSocketGateway:
         if event.event_type == "session.start":
             if not event.session_id:
                 await self._send_error(
-                    websocket, code="missing_session", message="session_id is required for session.start"
+                    websocket,
+                    code="missing_session",
+                    message="session_id is required for session.start",
                 )
                 return
             self._bind_session(websocket, event.session_id)

@@ -9,7 +9,13 @@ from nanobot.agent import FileMemoryBackend
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import ConsolidationState, LLMOptions, MemoryCapabilities, MemoryItem, MemoryQuery
+from nanobot.core.contracts import (
+    ConsolidationState,
+    LLMOptions,
+    MemoryCapabilities,
+    MemoryItem,
+    MemoryQuery,
+)
 from nanobot.providers.base import LLMResponse
 from nanobot.session.manager import JsonlSessionStore, Session
 
@@ -33,14 +39,16 @@ class FakeSessionStore:
 
     def snapshot_unconsolidated(self, session):
         snapshot = Session(key=session.key)
-        snapshot.messages = list(session.messages[session.last_consolidated:])
+        snapshot.messages = list(session.messages[session.last_consolidated :])
         return snapshot
 
-    def build_consolidation_state(self, session, *, archive_all: bool = False) -> ConsolidationState:
+    def build_consolidation_state(
+        self, session, *, archive_all: bool = False
+    ) -> ConsolidationState:
         if archive_all:
             return ConsolidationState(
                 key=session.key,
-                messages=list(session.messages[session.last_consolidated:]),
+                messages=list(session.messages[session.last_consolidated :]),
                 last_consolidated=0,
             )
         return ConsolidationState(
@@ -49,7 +57,9 @@ class FakeSessionStore:
             last_consolidated=session.last_consolidated,
         )
 
-    def apply_consolidation_result(self, session, consolidation_state, *, archive_all: bool = False) -> None:
+    def apply_consolidation_result(
+        self, session, consolidation_state, *, archive_all: bool = False
+    ) -> None:
         if not archive_all:
             session.last_consolidated = consolidation_state.last_consolidated
 
@@ -166,7 +176,9 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
         context_assembler=DefaultContextAssembler(workspace),
     )
 
-    response = await loop.process_direct("hello", session_key="cli:direct", channel="cli", chat_id="direct")
+    response = await loop.process_direct(
+        "hello", session_key="cli:direct", channel="cli", chat_id="direct"
+    )
 
     assert response == "done"
     assert len(planner.calls) == 1
@@ -200,7 +212,9 @@ async def test_agent_loop_uses_default_planner_from_memory_query(tmp_path: Path)
         context_assembler=DefaultContextAssembler(workspace),
     )
 
-    response = await loop.process_direct("hello", session_key="cli:direct", channel="cli", chat_id="direct")
+    response = await loop.process_direct(
+        "hello", session_key="cli:direct", channel="cli", chat_id="direct"
+    )
 
     assert response == "done"
     assert len(memory_backend.context_calls) == 1
@@ -244,7 +258,9 @@ def test_agent_loop_exposes_modular_core_primary_fields(tmp_path: Path) -> None:
     provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
     bus = MessageBus()
 
-    loop = AgentLoop(bus=bus, provider=provider, workspace=workspace, llm_options=LLMOptions(model="test-model"))
+    loop = AgentLoop(
+        bus=bus, provider=provider, workspace=workspace, llm_options=LLMOptions(model="test-model")
+    )
 
     assert isinstance(loop.session_store, JsonlSessionStore)
     assert isinstance(loop.context_assembler, DefaultContextAssembler)

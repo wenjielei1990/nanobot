@@ -5,7 +5,9 @@ from nanobot.core.contracts import MemoryQuery
 
 
 def test_default_memory_query_planner_returns_configured_query_for_normal_turn() -> None:
-    planner = DefaultMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=3, metadata={"source": "default"}))
+    planner = DefaultMemoryQueryPlanner(
+        MemoryQuery(mode="l2_only", top_k=3, metadata={"source": "default"})
+    )
 
     query = planner.plan(
         session_key="cli:direct",
@@ -19,7 +21,9 @@ def test_default_memory_query_planner_returns_configured_query_for_normal_turn()
 
 
 def test_default_memory_query_planner_preserves_explicit_l2_l3_default() -> None:
-    planner = DefaultMemoryQueryPlanner(MemoryQuery(mode="l2_l3", top_k=2, metadata={"source": "compat"}))
+    planner = DefaultMemoryQueryPlanner(
+        MemoryQuery(mode="l2_l3", top_k=2, metadata={"source": "compat"})
+    )
 
     query = planner.plan(
         session_key="cli:direct",
@@ -68,7 +72,10 @@ def test_heuristic_memory_query_planner_keeps_l2_only_when_recent_history_matche
         user_text="Do you remember the insurance claim details?",
         l1_history=[
             {"role": "user", "content": "Let's discuss the insurance claim details for my dad."},
-            {"role": "assistant", "content": "Sure, the insurance claim needs the policy number and receipts."},
+            {
+                "role": "assistant",
+                "content": "Sure, the insurance claim needs the policy number and receipts.",
+            },
         ],
     )
 

@@ -29,7 +29,9 @@ class MemoryCoordinator:
 
         self._consolidating: set[str] = set()
         self._consolidation_tasks: set[asyncio.Task] = set()
-        self._consolidation_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = weakref.WeakValueDictionary()
+        self._consolidation_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
 
     async def _consolidate_memory(self, session: Any, archive_all: bool = False) -> bool:
         """Delegate to the configured memory backend. Returns True on success."""
@@ -41,7 +43,8 @@ class MemoryCoordinator:
             consolidation_state,
             self.provider,
             self.model,
-            archive_all=archive_all, memory_window=self.memory_window,
+            archive_all=archive_all,
+            memory_window=self.memory_window,
         )
         if result:
             self.session_store.apply_consolidation_result(
@@ -56,7 +59,7 @@ class MemoryCoordinator:
         unconsolidated = self.session_store.get_unconsolidated_count(session)
         session_key_value = self.session_store.get_key(session)
 
-        if (unconsolidated >= self.memory_window and session_key_value not in self._consolidating):
+        if unconsolidated >= self.memory_window and session_key_value not in self._consolidating:
             self._consolidating.add(session_key_value)
             lock = self._consolidation_locks.setdefault(session_key_value, asyncio.Lock())
 

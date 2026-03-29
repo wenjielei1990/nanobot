@@ -25,7 +25,12 @@ def build_default_tools(
 ) -> ToolRegistry:
     """Build and configure the default set of tools for the agent."""
     from nanobot.agent.tools.cron import CronTool
-    from nanobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
+    from nanobot.agent.tools.filesystem import (
+        EditFileTool,
+        ListDirTool,
+        ReadFileTool,
+        WriteFileTool,
+    )
     from nanobot.agent.tools.message import MessageTool
     from nanobot.agent.tools.shell import ExecTool
     from nanobot.agent.tools.spawn import SpawnTool
@@ -43,12 +48,14 @@ def build_default_tools(
         registry.register(cls(workspace=workspace, allowed_dir=allowed_dir))
 
     # Shell tool
-    registry.register(ExecTool(
-        working_dir=str(workspace),
-        timeout=exec_config.timeout,
-        restrict_to_workspace=restrict_to_workspace,
-        path_append=exec_config.path_append,
-    ))
+    registry.register(
+        ExecTool(
+            working_dir=str(workspace),
+            timeout=exec_config.timeout,
+            restrict_to_workspace=restrict_to_workspace,
+            path_append=exec_config.path_append,
+        )
+    )
 
     # Web tools
     registry.register(WebSearchTool(api_key=brave_api_key, proxy=web_proxy))
