@@ -7,6 +7,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_message_id
+
 
 def _make_runner():
     """Create a minimal AgentRunner wrapping a mocked AgentLoop."""
@@ -161,6 +163,62 @@ class TestDispatch:
         assert order[0].startswith("start-")
         assert order[1].startswith("start-")
 
+    @pytest.mark.asyncio
+    async def test_process_direct_serializes_same_session(self):
+        """process_direct should use the same per-session locking model as _dispatch."""
+        from nanobot.bus.events import OutboundMessage
+
+        runner, bus = _make_runner()
+        del bus
+        order = []
+
+        async def mock_process(m, **kwargs):
+            order.append(f"start-{m.content}")
+            await asyncio.sleep(0.05)
+            order.append(f"end-{m.content}")
+            return OutboundMessage(channel=m.channel, chat_id=m.chat_id, content=m.content)
+
+        runner._loop._process_message = mock_process
+
+        t1 = asyncio.create_task(runner.process_direct("a", session_key="cli:shared"))
+        t2 = asyncio.create_task(runner.process_direct("b", session_key="cli:shared"))
+        await asyncio.gather(t1, t2)
+
+        assert order == ["start-a", "end-a", "start-b", "end-b"]
+
+    @pytest.mark.asyncio
+    async def test_process_direct_sets_routing_context(self):
+        from nanobot.bus.events import OutboundMessage
+
+        runner, bus = _make_runner()
+        del bus
+        seen = {}
+
+        async def mock_process(m, **kwargs):
+            del kwargs
+            seen["channel"] = ctx_channel.get()
+            seen["chat_id"] = ctx_chat_id.get()
+            seen["message_id"] = ctx_message_id.get()
+            seen["session_key"] = m.session_key
+            return OutboundMessage(channel=m.channel, chat_id=m.chat_id, content="ok")
+
+        runner._loop._process_message = mock_process
+
+        response = await runner.process_direct(
+            "hello",
+            session_key="custom:session",
+            channel="ws",
+            chat_id="chat42",
+        )
+
+        assert response == "ok"
+        assert seen == {
+            "channel": "ws",
+            "chat_id": "chat42",
+            "message_id": None,
+            "session_key": "custom:session",
+        }
+
 
 class TestSubagentCancellation:
     @pytest.mark.asyncio
@@ -201,3 +259,16 @@ class TestSubagentCancellation:
         provider.get_default_model.return_value = "test-model"
         mgr = SubagentManager(provider=provider, workspace=MagicMock(), bus=bus)
         assert await mgr.cancel_by_session("nonexistent") == 0
+
+
+class TestMcpClose:
+    @pytest.mark.asyncio
+    async def test_close_mcp_delegates_to_mcp_manager(self):
+        runner, bus = _make_runner()
+        del bus
+        runner._loop.mcp_manager = MagicMock()
+        runner._loop.mcp_manager.close = AsyncMock()
+
+        await runner._loop.close_mcp()
+
+        runner._loop.mcp_manager.close.assert_awaited_once()

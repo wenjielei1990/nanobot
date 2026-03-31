@@ -104,6 +104,28 @@ class AgentRunner:
 
         task.add_done_callback(_on_done)
 
+    async def _invoke_loop_under_session_lock(
+        self,
+        msg: InboundMessage,
+        *,
+        on_progress: Callable[[str], Awaitable[None]] | None = None,
+    ) -> OutboundMessage | None:
+        """Run the cognitive engine under the per-session lock with routing context set."""
+        session_lock = self._get_session_lock(msg.session_key)
+
+        async with session_lock:
+            # Brand the current coroutine with routing context so stateless
+            # tool singletons can read them without touching shared state.
+            ctx_channel.set(msg.channel)
+            ctx_chat_id.set(msg.chat_id)
+            ctx_message_id.set(msg.metadata.get("message_id") if msg.metadata else None)
+
+            return await self._loop._process_message(
+                msg,
+                session_key=msg.session_key,
+                on_progress=on_progress,
+            )
+
     # ------------------------------------------------------------------
     # Public API
     # ------------------------------------------------------------------
@@ -169,40 +191,31 @@ class AgentRunner:
                 await self._loop.bus.publish_outbound(cm_resp)
             return
 
-        session_lock = self._get_session_lock(msg.session_key)
-
-        async with session_lock:
-            # Brand the current coroutine with routing context so stateless
-            # tool singletons can read them without touching shared state.
-            ctx_channel.set(msg.channel)
-            ctx_chat_id.set(msg.chat_id)
-            ctx_message_id.set(msg.metadata.get("message_id") if msg.metadata else None)
-
-            try:
-                response = await self._loop._process_message(msg)
-                if response is not None:
-                    await self._loop.bus.publish_outbound(response)
-                elif msg.channel == "cli":
-                    await self._loop.bus.publish_outbound(
-                        OutboundMessage(
-                            channel=msg.channel,
-                            chat_id=msg.chat_id,
-                            content="",
-                            metadata=msg.metadata or {},
-                        )
-                    )
-            except asyncio.CancelledError:
-                logger.info("Task cancelled for session {}", msg.session_key)
-                raise
-            except Exception:
-                logger.exception("Error processing message for session {}", msg.session_key)
+        try:
+            response = await self._invoke_loop_under_session_lock(msg)
+            if response is not None:
+                await self._loop.bus.publish_outbound(response)
+            elif msg.channel == "cli":
                 await self._loop.bus.publish_outbound(
                     OutboundMessage(
                         channel=msg.channel,
                         chat_id=msg.chat_id,
-                        content="Sorry, I encountered an error.",
+                        content="",
+                        metadata=msg.metadata or {},
                     )
                 )
+        except asyncio.CancelledError:
+            logger.info("Task cancelled for session {}", msg.session_key)
+            raise
+        except Exception:
+            logger.exception("Error processing message for session {}", msg.session_key)
+            await self._loop.bus.publish_outbound(
+                OutboundMessage(
+                    channel=msg.channel,
+                    chat_id=msg.chat_id,
+                    content="Sorry, I encountered an error.",
+                )
+            )
 
     async def process_direct(
         self,
@@ -220,13 +233,18 @@ class AgentRunner:
         if self._loop.mcp_manager:
             await self._loop.mcp_manager.connect()
 
-        msg = InboundMessage(channel=channel, sender_id="user", chat_id=chat_id, content=content)
+        session_key_override = None if session_key == f"{channel}:{chat_id}" else session_key
+        msg = InboundMessage(
+            channel=channel,
+            sender_id="user",
+            chat_id=chat_id,
+            content=content,
+            session_key_override=session_key_override,
+        )
 
         handled, cm_resp = await self.command_dispatcher.dispatch(msg)
         if handled:
             return cm_resp.content if cm_resp else ""
 
-        response = await self._loop._process_message(
-            msg, session_key=session_key, on_progress=on_progress
-        )
+        response = await self._invoke_loop_under_session_lock(msg, on_progress=on_progress)
         return response.content if response else ""

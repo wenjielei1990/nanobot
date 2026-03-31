@@ -228,12 +228,11 @@ class AgentLoop:
 
     async def close_mcp(self) -> None:
         """Close MCP connections."""
-        if self._mcp_stack:
+        if self.mcp_manager:
             try:
-                await self._mcp_stack.aclose()
+                await self.mcp_manager.close()
             except (RuntimeError, BaseExceptionGroup):
                 pass  # MCP SDK cancel scope cleanup is noisy but harmless
-            self._mcp_stack = None
 
     # ------------------------------------------------------------------
     # Core message processing
