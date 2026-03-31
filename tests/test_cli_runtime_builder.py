@@ -1,0 +1,94 @@
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import MagicMock, patch
+
+from nanobot.cli.commands import _build_agent_runtime
+
+
+def _make_config(tmp_path: Path):
+    defaults = SimpleNamespace(
+        model="test-model",
+        temperature=0.2,
+        max_tokens=512,
+        reasoning_effort="medium",
+        max_tool_iterations=7,
+        memory_window=42,
+        workspace=str(tmp_path),
+    )
+    web_search = SimpleNamespace(api_key="brave-key")
+    web = SimpleNamespace(search=web_search, proxy="http://proxy")
+    tools = SimpleNamespace(
+        web=web,
+        exec=SimpleNamespace(),
+        restrict_to_workspace=True,
+        mcp_servers={"demo": {"command": "echo"}},
+    )
+    return SimpleNamespace(
+        workspace_path=tmp_path,
+        agents=SimpleNamespace(defaults=defaults),
+        tools=tools,
+        channels=SimpleNamespace(),
+    )
+
+
+def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
+    config = _make_config(tmp_path)
+    provider = MagicMock(name="provider")
+    bus = MagicMock(name="bus")
+    session_store = MagicMock(name="session_store")
+    cron = MagicMock(name="cron")
+    subagents = MagicMock(name="subagents")
+    tools = MagicMock(name="tools")
+    mcp_manager = MagicMock(name="mcp_manager")
+    agent_loop = MagicMock(name="agent_loop")
+    runner = MagicMock(name="runner")
+
+    with (
+        patch("nanobot.cli.commands._make_provider", return_value=provider),
+        patch("nanobot.bus.queue.MessageBus", return_value=bus),
+        patch("nanobot.session.manager.JsonlSessionStore", return_value=session_store),
+        patch("nanobot.cron.service.CronService", return_value=cron),
+        patch("nanobot.agent.subagent.SubagentManager", return_value=subagents) as mock_subagents,
+        patch("nanobot.agent.tools.factory.build_default_tools", return_value=tools) as mock_tools,
+        patch("nanobot.agent.tools.mcp.McpManager", return_value=mcp_manager) as mock_mcp,
+        patch("nanobot.agent.loop.AgentLoop", return_value=agent_loop) as mock_loop,
+        patch("nanobot.agent.runner.AgentRunner", return_value=runner) as mock_runner,
+    ):
+        bundle = _build_agent_runtime(config, cron_store_path=tmp_path / "cron" / "jobs.json")
+
+    assert bundle.bus is bus
+    assert bundle.provider is provider
+    assert bundle.session_store is session_store
+    assert bundle.cron is cron
+    assert bundle.subagents is subagents
+    assert bundle.tools is tools
+    assert bundle.mcp_manager is mcp_manager
+    assert bundle.agent_loop is agent_loop
+    assert bundle.runner is runner
+
+    subagent_kwargs = mock_subagents.call_args.kwargs
+    assert subagent_kwargs["provider"] is provider
+    assert subagent_kwargs["bus"] is bus
+    assert subagent_kwargs["workspace"] == tmp_path
+
+    tool_kwargs = mock_tools.call_args.kwargs
+    assert tool_kwargs["bus"] is bus
+    assert tool_kwargs["subagents"] is subagents
+    assert tool_kwargs["cron_service"] is cron
+
+    mock_mcp.assert_called_once_with(config.tools.mcp_servers, tools)
+
+    loop_kwargs = mock_loop.call_args.kwargs
+    assert loop_kwargs["bus"] is bus
+    assert loop_kwargs["provider"] is provider
+    assert loop_kwargs["workspace"] == tmp_path
+    assert loop_kwargs["session_store"] is session_store
+    assert loop_kwargs["tools"] is tools
+    assert loop_kwargs["subagents"] is subagents
+    assert loop_kwargs["mcp_manager"] is mcp_manager
+    assert loop_kwargs["channels_config"] is config.channels
+    assert loop_kwargs["max_iterations"] == config.agents.defaults.max_tool_iterations
+    assert loop_kwargs["memory_window"] == config.agents.defaults.memory_window
+    assert loop_kwargs["llm_options"].model == config.agents.defaults.model
+
+    mock_runner.assert_called_once_with(agent_loop)

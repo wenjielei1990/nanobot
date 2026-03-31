@@ -5,7 +5,9 @@ import os
 import select
 import signal
 import sys
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 
 # Force UTF-8 encoding for Windows console
 if sys.platform == "win32":
@@ -40,6 +42,21 @@ app = typer.Typer(
 
 console = Console()
 EXIT_COMMANDS = {"exit", "quit", "/exit", "/quit", ":q"}
+
+
+@dataclass
+class _AgentRuntimeBundle:
+    """Concrete runtime components assembled for CLI and serve entrypoints."""
+
+    bus: Any
+    provider: Any
+    session_store: Any
+    cron: Any
+    subagents: Any
+    tools: Any
+    mcp_manager: Any
+    agent_loop: Any
+    runner: Any
 
 # ---------------------------------------------------------------------------
 # CLI input: prompt_toolkit for editing, paste, history, and display
@@ -265,6 +282,90 @@ def _make_provider(config: Config):
     )
 
 
+def _make_llm_options(config: Config):
+    """Build shared LLM options from config defaults."""
+    from nanobot.core.contracts import LLMOptions
+
+    return LLMOptions(
+        model=config.agents.defaults.model,
+        temperature=config.agents.defaults.temperature,
+        max_tokens=config.agents.defaults.max_tokens,
+        reasoning_effort=config.agents.defaults.reasoning_effort,
+    )
+
+
+def _build_agent_runtime(
+    config: Config,
+    *,
+    cron_store_path: Path | None = None,
+) -> _AgentRuntimeBundle:
+    """Assemble the default runtime stack shared by CLI and serve."""
+    from nanobot.agent.loop import AgentLoop
+    from nanobot.agent.runner import AgentRunner
+    from nanobot.agent.subagent import SubagentManager
+    from nanobot.agent.tools.factory import build_default_tools
+    from nanobot.agent.tools.mcp import McpManager
+    from nanobot.bus.queue import MessageBus
+    from nanobot.cron.service import CronService
+    from nanobot.session.manager import JsonlSessionStore
+
+    bus = MessageBus()
+    provider = _make_provider(config)
+    llm_options = _make_llm_options(config)
+    session_store = JsonlSessionStore(config.workspace_path)
+    cron = CronService(cron_store_path or config.workspace_path / "cron" / "jobs.json")
+
+    subagents = SubagentManager(
+        provider=provider,
+        workspace=config.workspace_path,
+        bus=bus,
+        llm_options=llm_options,
+        brave_api_key=config.tools.web.search.api_key or None,
+        web_proxy=config.tools.web.proxy or None,
+        exec_config=config.tools.exec,
+        restrict_to_workspace=config.tools.restrict_to_workspace,
+    )
+
+    tools = build_default_tools(
+        workspace=config.workspace_path,
+        bus=bus,
+        subagents=subagents,
+        restrict_to_workspace=config.tools.restrict_to_workspace,
+        exec_config=config.tools.exec,
+        brave_api_key=config.tools.web.search.api_key or None,
+        web_proxy=config.tools.web.proxy or None,
+        cron_service=cron,
+    )
+
+    mcp_manager = McpManager(config.tools.mcp_servers, tools)
+    agent_loop = AgentLoop(
+        bus=bus,
+        provider=provider,
+        workspace=config.workspace_path,
+        llm_options=llm_options,
+        max_iterations=config.agents.defaults.max_tool_iterations,
+        memory_window=config.agents.defaults.memory_window,
+        session_store=session_store,
+        channels_config=config.channels,
+        tools=tools,
+        subagents=subagents,
+        mcp_manager=mcp_manager,
+    )
+    runner = AgentRunner(agent_loop)
+
+    return _AgentRuntimeBundle(
+        bus=bus,
+        provider=provider,
+        session_store=session_store,
+        cron=cron,
+        subagents=subagents,
+        tools=tools,
+        mcp_manager=mcp_manager,
+        agent_loop=agent_loop,
+        runner=runner,
+    )
+
+
 # ============================================================================
 # Gateway / Server
 # ============================================================================
@@ -299,15 +400,10 @@ def serve(
 ):
     """Start WebSocket server for local/debug transport integration."""
     from nanobot.agent.context_vars import ctx_msg_sent_in_turn
-    from nanobot.agent.loop import AgentLoop
-    from nanobot.agent.runner import AgentRunner
     from nanobot.agent.tools.cron import CronTool
     from nanobot.bus.events import OutboundMessage
-    from nanobot.bus.queue import MessageBus
     from nanobot.config.loader import load_config
-    from nanobot.cron.service import CronService
     from nanobot.cron.types import CronJob
-    from nanobot.session.manager import JsonlSessionStore
     from nanobot.transport.ws_gateway import WebSocketGateway
 
     if verbose:
@@ -323,65 +419,15 @@ def serve(
     console.print(f"{__logo__} Starting WebSocket server at ws://{host}:{port}...")
     sync_workspace_templates(cfg.workspace_path)
 
-    bus = MessageBus()
-    provider = _make_provider(cfg)
-    session_store = JsonlSessionStore(cfg.workspace_path)
-    cron_store_path = cfg.workspace_path / "cron" / "jobs.json"
-    cron = CronService(cron_store_path)
-
-    from nanobot.agent.subagent import SubagentManager
-    from nanobot.agent.tools.factory import build_default_tools
-    from nanobot.agent.tools.mcp import McpManager
-    from nanobot.core.contracts import LLMOptions
-
-    subagents = SubagentManager(
-        provider=provider,
-        workspace=cfg.workspace_path,
-        bus=bus,
-        llm_options=LLMOptions(
-            model=cfg.agents.defaults.model,
-            temperature=cfg.agents.defaults.temperature,
-            max_tokens=cfg.agents.defaults.max_tokens,
-            reasoning_effort=cfg.agents.defaults.reasoning_effort,
-        ),
-        brave_api_key=cfg.tools.web.search.api_key or None,
-        web_proxy=cfg.tools.web.proxy or None,
-        exec_config=cfg.tools.exec,
-        restrict_to_workspace=cfg.tools.restrict_to_workspace,
+    runtime = _build_agent_runtime(
+        cfg,
+        cron_store_path=cfg.workspace_path / "cron" / "jobs.json",
     )
-
-    tools = build_default_tools(
-        workspace=cfg.workspace_path,
-        bus=bus,
-        subagents=subagents,
-        restrict_to_workspace=cfg.tools.restrict_to_workspace,
-        exec_config=cfg.tools.exec,
-        brave_api_key=cfg.tools.web.search.api_key or None,
-        web_proxy=cfg.tools.web.proxy or None,
-        cron_service=cron,
-    )
-
-    mcp_manager = McpManager(cfg.tools.mcp_servers, tools)
-
-    agent_loop = AgentLoop(
-        bus=bus,
-        provider=provider,
-        workspace=cfg.workspace_path,
-        llm_options=LLMOptions(
-            model=cfg.agents.defaults.model,
-            temperature=cfg.agents.defaults.temperature,
-            max_tokens=cfg.agents.defaults.max_tokens,
-            reasoning_effort=cfg.agents.defaults.reasoning_effort,
-        ),
-        max_iterations=cfg.agents.defaults.max_tool_iterations,
-        memory_window=cfg.agents.defaults.memory_window,
-        session_store=session_store,
-        channels_config=cfg.channels,
-        tools=tools,
-        subagents=subagents,
-        mcp_manager=mcp_manager,
-    )
-    runner = AgentRunner(agent_loop)
+    bus = runtime.bus
+    cron = runtime.cron
+    agent_loop = runtime.agent_loop
+    runner = runtime.runner
+    mcp_manager = runtime.mcp_manager
 
     async def on_cron_job(job: CronJob) -> str | None:
         reminder_note = (
@@ -456,79 +502,23 @@ def agent(
     """Interact with the agent directly."""
     from loguru import logger
 
-    from nanobot.agent.loop import AgentLoop
-    from nanobot.agent.runner import AgentRunner
-    from nanobot.bus.queue import MessageBus
     from nanobot.config.loader import get_data_dir, load_config
-    from nanobot.cron.service import CronService
 
     config = load_config()
     sync_workspace_templates(config.workspace_path)
-
-    bus = MessageBus()
-    provider = _make_provider(config)
-
-    # Create cron service for tool usage (no callback needed for CLI unless running)
-    cron_store_path = get_data_dir() / "cron" / "jobs.json"
-    cron = CronService(cron_store_path)
 
     if logs:
         logger.enable("nanobot")
     else:
         logger.disable("nanobot")
 
-    from nanobot.agent.subagent import SubagentManager
-    from nanobot.agent.tools.factory import build_default_tools
-    from nanobot.agent.tools.mcp import McpManager
-    from nanobot.core.contracts import LLMOptions
-
-    subagents = SubagentManager(
-        provider=provider,
-        workspace=config.workspace_path,
-        bus=bus,
-        llm_options=LLMOptions(
-            model=config.agents.defaults.model,
-            temperature=config.agents.defaults.temperature,
-            max_tokens=config.agents.defaults.max_tokens,
-            reasoning_effort=config.agents.defaults.reasoning_effort,
-        ),
-        brave_api_key=config.tools.web.search.api_key or None,
-        web_proxy=config.tools.web.proxy or None,
-        exec_config=config.tools.exec,
-        restrict_to_workspace=config.tools.restrict_to_workspace,
+    runtime = _build_agent_runtime(
+        config,
+        cron_store_path=get_data_dir() / "cron" / "jobs.json",
     )
-
-    tools = build_default_tools(
-        workspace=config.workspace_path,
-        bus=bus,
-        subagents=subagents,
-        restrict_to_workspace=config.tools.restrict_to_workspace,
-        exec_config=config.tools.exec,
-        brave_api_key=config.tools.web.search.api_key or None,
-        web_proxy=config.tools.web.proxy or None,
-        cron_service=cron,
-    )
-
-    mcp_manager = McpManager(config.tools.mcp_servers, tools)
-
-    agent_loop = AgentLoop(
-        bus=bus,
-        provider=provider,
-        workspace=config.workspace_path,
-        llm_options=LLMOptions(
-            model=config.agents.defaults.model,
-            temperature=config.agents.defaults.temperature,
-            max_tokens=config.agents.defaults.max_tokens,
-            reasoning_effort=config.agents.defaults.reasoning_effort,
-        ),
-        max_iterations=config.agents.defaults.max_tool_iterations,
-        memory_window=config.agents.defaults.memory_window,
-        channels_config=config.channels,
-        tools=tools,
-        subagents=subagents,
-        mcp_manager=mcp_manager,
-    )
-    runner = AgentRunner(agent_loop)
+    bus = runtime.bus
+    runner = runtime.runner
+    mcp_manager = runtime.mcp_manager
 
     # Show spinner when logs are off (no output to miss); skip when logs are on
     def _thinking_ctx():
