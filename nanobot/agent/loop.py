@@ -352,7 +352,7 @@ class AgentLoop:
             tool_result_max_chars=self._TOOL_RESULT_MAX_CHARS,
         )
 
-    async def process_direct(
+    async def _process_direct_for_tests(
         self,
         content: str,
         session_key: str = "cli:direct",
@@ -360,11 +360,10 @@ class AgentLoop:
         chat_id: str = "direct",
         on_progress: Callable[[str], Awaitable[None]] | None = None,
     ) -> str:
-        """Process a message directly, bypassing bus and command dispatch.
+        """Test-only helper that bypasses runner dispatch and session locking.
 
-        This is a convenience entry-point for tests and simple integrations.
-        For full dispatch with session locking and command routing, use
-        ``AgentRunner.process_direct()`` instead.
+        External callers should use ``AgentRunner.process_direct()`` instead so
+        command routing, session locking, and routing context are applied.
         """
         msg = InboundMessage(channel=channel, sender_id="user", chat_id=chat_id, content=content)
         response = await self._process_message(

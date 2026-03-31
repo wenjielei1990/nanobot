@@ -176,7 +176,7 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
         context_assembler=DefaultContextAssembler(workspace),
     )
 
-    response = await loop.process_direct(
+    response = await loop._process_direct_for_tests(
         "hello", session_key="cli:direct", channel="cli", chat_id="direct"
     )
 
@@ -212,7 +212,7 @@ async def test_agent_loop_uses_default_planner_from_memory_query(tmp_path: Path)
         context_assembler=DefaultContextAssembler(workspace),
     )
 
-    response = await loop.process_direct(
+    response = await loop._process_direct_for_tests(
         "hello", session_key="cli:direct", channel="cli", chat_id="direct"
     )
 
