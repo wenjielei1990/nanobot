@@ -1,4 +1,4 @@
-"""Tests for /stop task cancellation."""
+"""Tests for /stop task cancellation and dispatch."""
 
 from __future__ import annotations
 
@@ -8,9 +8,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 
-def _make_loop():
-    """Create a minimal AgentLoop with mocked dependencies."""
+def _make_runner():
+    """Create a minimal AgentRunner wrapping a mocked AgentLoop."""
     from nanobot.agent.loop import AgentLoop
+    from nanobot.agent.runner import AgentRunner
     from nanobot.bus.queue import MessageBus
     from nanobot.core.contracts import LLMOptions
 
@@ -32,7 +33,8 @@ def _make_loop():
             workspace=workspace,
             llm_options=LLMOptions(model="test-model"),
         )
-    return loop, bus
+    runner = AgentRunner(loop)
+    return runner, bus
 
 
 class TestHandleStop:
@@ -40,9 +42,9 @@ class TestHandleStop:
     async def test_stop_no_active_task(self):
         from nanobot.bus.events import InboundMessage
 
-        loop, bus = _make_loop()
+        runner, bus = _make_runner()
         msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="/stop")
-        await loop._dispatch(msg)
+        await runner._dispatch(msg)
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
         assert "No active task" in out.content
 
@@ -50,7 +52,7 @@ class TestHandleStop:
     async def test_stop_cancels_active_task(self):
         from nanobot.bus.events import InboundMessage
 
-        loop, bus = _make_loop()
+        runner, bus = _make_runner()
         cancelled = asyncio.Event()
 
         async def slow_task():
@@ -62,10 +64,10 @@ class TestHandleStop:
 
         task = asyncio.create_task(slow_task())
         await asyncio.sleep(0)
-        loop._active_tasks["test:c1"] = [task]
+        runner._active_tasks["test:c1"] = [task]
 
         msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="/stop")
-        await loop._dispatch(msg)
+        await runner._dispatch(msg)
 
         assert cancelled.is_set()
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
@@ -75,7 +77,7 @@ class TestHandleStop:
     async def test_stop_cancels_multiple_tasks(self):
         from nanobot.bus.events import InboundMessage
 
-        loop, bus = _make_loop()
+        runner, bus = _make_runner()
         events = [asyncio.Event(), asyncio.Event()]
 
         async def slow(idx):
@@ -87,10 +89,10 @@ class TestHandleStop:
 
         tasks = [asyncio.create_task(slow(i)) for i in range(2)]
         await asyncio.sleep(0)
-        loop._active_tasks["test:c1"] = tasks
+        runner._active_tasks["test:c1"] = tasks
 
         msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="/stop")
-        await loop._dispatch(msg)
+        await runner._dispatch(msg)
 
         assert all(e.is_set() for e in events)
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
@@ -102,20 +104,21 @@ class TestDispatch:
     async def test_dispatch_processes_and_publishes(self):
         from nanobot.bus.events import InboundMessage, OutboundMessage
 
-        loop, bus = _make_loop()
+        runner, bus = _make_runner()
         msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="hello")
-        loop._process_message = AsyncMock(
+        runner._loop._process_message = AsyncMock(
             return_value=OutboundMessage(channel="test", chat_id="c1", content="hi")
         )
-        await loop._dispatch(msg)
+        await runner._dispatch(msg)
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
         assert out.content == "hi"
 
     @pytest.mark.asyncio
-    async def test_processing_lock_serializes(self):
+    async def test_session_lock_serializes(self):
+        """Messages to the same session are serialized by the per-session lock."""
         from nanobot.bus.events import InboundMessage, OutboundMessage
 
-        loop, bus = _make_loop()
+        runner, bus = _make_runner()
         order = []
 
         async def mock_process(m, **kwargs):
@@ -124,14 +127,39 @@ class TestDispatch:
             order.append(f"end-{m.content}")
             return OutboundMessage(channel="test", chat_id="c1", content=m.content)
 
-        loop._process_message = mock_process
+        runner._loop._process_message = mock_process
         msg1 = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="a")
         msg2 = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="b")
 
-        t1 = asyncio.create_task(loop._dispatch(msg1))
-        t2 = asyncio.create_task(loop._dispatch(msg2))
+        t1 = asyncio.create_task(runner._dispatch(msg1))
+        t2 = asyncio.create_task(runner._dispatch(msg2))
         await asyncio.gather(t1, t2)
         assert order == ["start-a", "end-a", "start-b", "end-b"]
+
+    @pytest.mark.asyncio
+    async def test_different_sessions_run_concurrently(self):
+        """Messages to different sessions are NOT serialized — they run concurrently."""
+        from nanobot.bus.events import InboundMessage, OutboundMessage
+
+        runner, bus = _make_runner()
+        order = []
+
+        async def mock_process(m, **kwargs):
+            order.append(f"start-{m.content}")
+            await asyncio.sleep(0.05)
+            order.append(f"end-{m.content}")
+            return OutboundMessage(channel=m.channel, chat_id=m.chat_id, content=m.content)
+
+        runner._loop._process_message = mock_process
+        msg1 = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="a")
+        msg2 = InboundMessage(channel="test", sender_id="u2", chat_id="c2", content="b")
+
+        t1 = asyncio.create_task(runner._dispatch(msg1))
+        t2 = asyncio.create_task(runner._dispatch(msg2))
+        await asyncio.gather(t1, t2)
+        # Both should have started before either ended (concurrent execution)
+        assert order[0].startswith("start-")
+        assert order[1].startswith("start-")
 
 
 class TestSubagentCancellation:

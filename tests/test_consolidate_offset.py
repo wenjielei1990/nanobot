@@ -539,6 +539,7 @@ class TestConsolidationDeduplicationGuard:
     ) -> None:
         """/new command does not run consolidation concurrently with in-flight consolidation."""
         from nanobot.agent.loop import AgentLoop
+        from nanobot.agent.runner import AgentRunner
         from nanobot.bus.events import InboundMessage
         from nanobot.bus.queue import MessageBus
         from nanobot.providers.base import LLMResponse
@@ -553,6 +554,7 @@ class TestConsolidationDeduplicationGuard:
             llm_options=LLMOptions(model="test-model"),
             memory_window=10,
         )
+        runner = AgentRunner(loop)
 
         loop.provider.chat_with_retry = AsyncMock(
             return_value=LLMResponse(content="ok", tool_calls=[])
@@ -583,7 +585,7 @@ class TestConsolidationDeduplicationGuard:
         await loop._process_message(msg)
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
-        await loop.command_dispatcher.dispatch(new_msg)
+        await runner.command_dispatcher.dispatch(new_msg)
         await asyncio.sleep(0.1)
 
         assert consolidation_calls == 2, (
@@ -650,6 +652,7 @@ class TestConsolidationDeduplicationGuard:
     ) -> None:
         """/new waits for in-flight consolidation and archives before clear."""
         from nanobot.agent.loop import AgentLoop
+        from nanobot.agent.runner import AgentRunner
         from nanobot.bus.events import InboundMessage
         from nanobot.bus.queue import MessageBus
         from nanobot.providers.base import LLMResponse
@@ -664,6 +667,7 @@ class TestConsolidationDeduplicationGuard:
             llm_options=LLMOptions(model="test-model"),
             memory_window=10,
         )
+        runner = AgentRunner(loop)
 
         loop.provider.chat_with_retry = AsyncMock(
             return_value=LLMResponse(content="ok", tool_calls=[])
@@ -696,7 +700,7 @@ class TestConsolidationDeduplicationGuard:
         await started.wait()
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
-        pending_new = asyncio.create_task(loop.command_dispatcher.dispatch(new_msg))
+        pending_new = asyncio.create_task(runner.command_dispatcher.dispatch(new_msg))
 
         await asyncio.sleep(0.02)
         assert not pending_new.done(), "/new should wait while consolidation is in-flight"
@@ -715,6 +719,7 @@ class TestConsolidationDeduplicationGuard:
     async def test_new_does_not_clear_session_when_archive_fails(self, tmp_path: Path) -> None:
         """/new must keep session data if archive step reports failure."""
         from nanobot.agent.loop import AgentLoop
+        from nanobot.agent.runner import AgentRunner
         from nanobot.bus.events import InboundMessage
         from nanobot.bus.queue import MessageBus
         from nanobot.providers.base import LLMResponse
@@ -729,6 +734,7 @@ class TestConsolidationDeduplicationGuard:
             llm_options=LLMOptions(model="test-model"),
             memory_window=10,
         )
+        runner = AgentRunner(loop)
 
         loop.provider.chat_with_retry = AsyncMock(
             return_value=LLMResponse(content="ok", tool_calls=[])
@@ -750,7 +756,7 @@ class TestConsolidationDeduplicationGuard:
         loop.memory_coordinator._consolidate_memory = _failing_consolidate  # type: ignore[method-assign]
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
-        handled, response = await loop.command_dispatcher.dispatch(new_msg)
+        handled, response = await runner.command_dispatcher.dispatch(new_msg)
 
         assert response is not None
         assert "failed" in response.content.lower()
@@ -765,6 +771,7 @@ class TestConsolidationDeduplicationGuard:
     ) -> None:
         """/new should archive only messages not yet consolidated by prior task."""
         from nanobot.agent.loop import AgentLoop
+        from nanobot.agent.runner import AgentRunner
         from nanobot.bus.events import InboundMessage
         from nanobot.bus.queue import MessageBus
         from nanobot.providers.base import LLMResponse
@@ -779,6 +786,7 @@ class TestConsolidationDeduplicationGuard:
             llm_options=LLMOptions(model="test-model"),
             memory_window=10,
         )
+        runner = AgentRunner(loop)
 
         loop.provider.chat_with_retry = AsyncMock(
             return_value=LLMResponse(content="ok", tool_calls=[])
@@ -813,7 +821,7 @@ class TestConsolidationDeduplicationGuard:
         await started.wait()
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
-        pending_new = asyncio.create_task(loop.command_dispatcher.dispatch(new_msg))
+        pending_new = asyncio.create_task(runner.command_dispatcher.dispatch(new_msg))
         await asyncio.sleep(0.02)
         assert not pending_new.done()
 
@@ -832,6 +840,7 @@ class TestConsolidationDeduplicationGuard:
     async def test_new_clears_session_and_responds(self, tmp_path: Path) -> None:
         """/new clears session and returns confirmation."""
         from nanobot.agent.loop import AgentLoop
+        from nanobot.agent.runner import AgentRunner
         from nanobot.bus.events import InboundMessage
         from nanobot.bus.queue import MessageBus
         from nanobot.providers.base import LLMResponse
@@ -846,6 +855,7 @@ class TestConsolidationDeduplicationGuard:
             llm_options=LLMOptions(model="test-model"),
             memory_window=10,
         )
+        runner = AgentRunner(loop)
         loop.provider.chat = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
         loop.tools.get_definitions = MagicMock(return_value=[])
 
@@ -861,7 +871,7 @@ class TestConsolidationDeduplicationGuard:
         loop.memory_coordinator._consolidate_memory = _ok_consolidate  # type: ignore[method-assign]
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
-        handled, response = await loop.command_dispatcher.dispatch(new_msg)
+        handled, response = await runner.command_dispatcher.dispatch(new_msg)
 
         assert response is not None
         assert "new session started" in response.content.lower()

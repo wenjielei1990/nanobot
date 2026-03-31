@@ -5,14 +5,14 @@ from typing import TYPE_CHECKING, Tuple
 from nanobot.bus.events import InboundMessage, OutboundMessage
 
 if TYPE_CHECKING:
-    from nanobot.agent.loop import AgentLoop
+    from nanobot.agent.runner import AgentRunner
 
 
 class CommandDispatcher:
     """Handles parsing and executing system commands (e.g. /stop, /new, /help)."""
 
-    def __init__(self, agent_loop: "AgentLoop"):
-        self._loop = agent_loop
+    def __init__(self, runner: "AgentRunner"):
+        self._runner = runner
 
     async def dispatch(self, msg: InboundMessage) -> Tuple[bool, OutboundMessage | None]:
         """
@@ -31,7 +31,7 @@ class CommandDispatcher:
         cmd = content.lower()
 
         if cmd == "/stop":
-            total = await self._loop.cancel_session(msg.session_key)
+            total = await self._runner.cancel_session(msg.session_key)
             out_content = f"⏹ Stopped {total} task(s)." if total else "No active task to stop."
             return True, OutboundMessage(
                 channel=msg.channel,
@@ -40,7 +40,7 @@ class CommandDispatcher:
             )
 
         if cmd == "/new":
-            success = await self._loop.reset_session(msg.session_key)
+            success = await self._runner.reset_session(msg.session_key)
             if success:
                 out_content = "New session started."
             else:

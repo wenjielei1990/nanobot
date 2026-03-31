@@ -299,6 +299,7 @@ def serve(
 ):
     """Start WebSocket server for local/debug transport integration."""
     from nanobot.agent.loop import AgentLoop
+    from nanobot.agent.runner import AgentRunner
     from nanobot.agent.tools.cron import CronTool
     from nanobot.agent.tools.message import MessageTool
     from nanobot.bus.events import OutboundMessage
@@ -362,7 +363,7 @@ def serve(
 
     mcp_manager = McpManager(cfg.tools.mcp_servers, tools)
 
-    agent = AgentLoop(
+    agent_loop = AgentLoop(
         bus=bus,
         provider=provider,
         workspace=cfg.workspace_path,
@@ -380,6 +381,7 @@ def serve(
         subagents=subagents,
         mcp_manager=mcp_manager,
     )
+    runner = AgentRunner(agent_loop)
 
     async def on_cron_job(job: CronJob) -> str | None:
         reminder_note = (
@@ -388,12 +390,12 @@ def serve(
             f"Scheduled instruction: {job.payload.message}"
         )
 
-        cron_tool = agent.tools.get("cron")
+        cron_tool = agent_loop.tools.get("cron")
         cron_token = None
         if isinstance(cron_tool, CronTool):
             cron_token = cron_tool.set_cron_context(True)
         try:
-            response = await agent.process_direct(
+            response = await runner.process_direct(
                 reminder_note,
                 session_key=f"cron:{job.id}",
                 channel=job.payload.channel or "ws",
@@ -403,7 +405,7 @@ def serve(
             if isinstance(cron_tool, CronTool) and cron_token is not None:
                 cron_tool.reset_cron_context(cron_token)
 
-        message_tool = agent.tools.get("message")
+        message_tool = agent_loop.tools.get("message")
         if isinstance(message_tool, MessageTool) and message_tool._sent_in_turn:
             return response
 
@@ -424,14 +426,14 @@ def serve(
         try:
             await cron.start()
             await ws_gateway.start()
-            await agent.run()
+            await runner.run()
         except KeyboardInterrupt:
             console.print("\nShutting down...")
         finally:
             await mcp_manager.close()
             cron.stop()
             await ws_gateway.stop()
-            agent.stop()
+            runner.stop()
 
     asyncio.run(run())
 
@@ -456,6 +458,7 @@ def agent(
     from loguru import logger
 
     from nanobot.agent.loop import AgentLoop
+    from nanobot.agent.runner import AgentRunner
     from nanobot.bus.queue import MessageBus
     from nanobot.config.loader import get_data_dir, load_config
     from nanobot.cron.service import CronService
@@ -526,6 +529,7 @@ def agent(
         subagents=subagents,
         mcp_manager=mcp_manager,
     )
+    runner = AgentRunner(agent_loop)
 
     # Show spinner when logs are off (no output to miss); skip when logs are on
     def _thinking_ctx():
@@ -537,7 +541,7 @@ def agent(
         return console.status("[dim]nanobot is thinking...[/dim]", spinner="dots")
 
     async def _cli_progress(content: str, *, tool_hint: bool = False) -> None:
-        ch = agent_loop.channels_config
+        ch = runner.channels_config
         if ch and tool_hint and not ch.send_tool_hints:
             return
         if ch and not tool_hint and not ch.send_progress:
@@ -548,7 +552,7 @@ def agent(
         # Single message mode — direct call, no bus needed
         async def run_once():
             with _thinking_ctx():
-                response = await agent_loop.process_direct(
+                response = await runner.process_direct(
                     message, session_id, on_progress=_cli_progress
                 )
             _print_agent_response(response, render_markdown=markdown)
@@ -586,7 +590,7 @@ def agent(
             signal.signal(signal.SIGPIPE, signal.SIG_IGN)
 
         async def run_interactive():
-            bus_task = asyncio.create_task(agent_loop.run())
+            bus_task = asyncio.create_task(runner.run())
             turn_done = asyncio.Event()
             turn_done.set()
             turn_response: list[str] = []
@@ -597,7 +601,7 @@ def agent(
                         msg = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
                         if msg.metadata.get("_progress"):
                             is_tool_hint = msg.metadata.get("_tool_hint", False)
-                            ch = agent_loop.channels_config
+                            ch = runner.channels_config
                             if ch and is_tool_hint and not ch.send_tool_hints:
                                 pass
                             elif ch and not is_tool_hint and not ch.send_progress:
@@ -658,7 +662,7 @@ def agent(
                         console.print("\nGoodbye!")
                         break
             finally:
-                agent_loop.stop()
+                runner.stop()
                 outbound_task.cancel()
                 await asyncio.gather(bus_task, outbound_task, return_exceptions=True)
                 await mcp_manager.close()

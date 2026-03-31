@@ -4,10 +4,12 @@ from nanobot.agent.context import ContextBuilder, DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
 from nanobot.agent.memory import FileMemoryBackend, MemoryStore
 from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner, HeuristicMemoryQueryPlanner
+from nanobot.agent.runner import AgentRunner
 from nanobot.agent.skills import SkillsLoader
 
 __all__ = [
     "AgentLoop",
+    "AgentRunner",
     "ContextBuilder",
     "DefaultContextAssembler",
     "DefaultMemoryQueryPlanner",

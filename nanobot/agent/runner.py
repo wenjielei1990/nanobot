@@ -1,0 +1,232 @@
+"""AgentRunner: the outer concurrency gateway that owns AgentLoop.
+
+Responsibilities
+----------------
+* Consume inbound messages from the bus and dispatch them as asyncio Tasks.
+* Enforce **per-session** ordering via a lock pool (one ``asyncio.Lock`` per
+  ``session_key``) instead of the old global ``_processing_lock``.
+* Set ``context_vars`` (channel, chat_id, message_id) inside each session lock
+  so that stateless tool singletons read the correct routing context without
+  any shared-state mutation.
+* Track every in-flight task and cancel them all (including subagents) on
+  ``stop()`` or on ``cancel_session()``.
+
+External callers (CLI, serve) should instantiate AgentRunner and call
+``runner.run()`` / ``runner.process_direct()``.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import weakref
+from typing import Awaitable, Callable
+
+from loguru import logger
+
+from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_message_id
+from nanobot.agent.dispatcher import CommandDispatcher
+from nanobot.agent.loop import AgentLoop
+from nanobot.bus.events import InboundMessage, OutboundMessage
+
+
+class AgentRunner:
+    """Concurrency gateway: per-session locking, context injection, task tracking.
+
+    This is the **outer** layer — it owns an ``AgentLoop`` and is the entry
+    point for external callers.
+
+    Parameters
+    ----------
+    agent_loop:
+        The core cognitive engine.  ``AgentRunner`` calls
+        ``agent_loop._process_message`` after acquiring the per-session lock.
+    """
+
+    def __init__(self, agent_loop: "AgentLoop") -> None:
+        self._loop = agent_loop
+        self._running = False
+
+        # Per-session lock pool.  WeakValueDictionary automatically evicts
+        # entries when a lock is no longer referenced anywhere else, keeping
+        # memory bounded even with many short-lived sessions.
+        self._session_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
+            weakref.WeakValueDictionary()
+        )
+
+        # Active-task registry: session_key -> list of running asyncio.Tasks.
+        # Used for /stop cancellation and graceful shutdown.
+        self._active_tasks: dict[str, list[asyncio.Task]] = {}
+
+        self.command_dispatcher = CommandDispatcher(self)
+
+    # ------------------------------------------------------------------
+    # Convenience accessors — expose commonly-needed loop attributes so
+    # callers don't have to reach through _loop.
+    # ------------------------------------------------------------------
+
+    @property
+    def agent_loop(self) -> "AgentLoop":
+        """The inner cognitive engine."""
+        return self._loop
+
+    @property
+    def bus(self):
+        return self._loop.bus
+
+    @property
+    def channels_config(self):
+        return self._loop.channels_config
+
+    @property
+    def tools(self):
+        return self._loop.tools
+
+    # ------------------------------------------------------------------
+    # Internal helpers
+    # ------------------------------------------------------------------
+
+    def _get_session_lock(self, session_key: str) -> asyncio.Lock:
+        """Return the lock for *session_key*, creating one if needed."""
+        lock = self._session_locks.get(session_key)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._session_locks[session_key] = lock
+        return lock
+
+    def _track_task(self, session_key: str, task: asyncio.Task) -> None:
+        """Register *task* under *session_key* and auto-remove when done."""
+        self._active_tasks.setdefault(session_key, []).append(task)
+
+        def _on_done(t: asyncio.Task, k: str = session_key) -> None:
+            bucket = self._active_tasks.get(k, [])
+            if t in bucket:
+                bucket.remove(t)
+
+        task.add_done_callback(_on_done)
+
+    # ------------------------------------------------------------------
+    # Public API
+    # ------------------------------------------------------------------
+
+    async def run(self) -> None:
+        """Consume the inbound bus and dispatch messages until ``stop()``."""
+        self._running = True
+
+        if self._loop.mcp_manager:
+            await self._loop.mcp_manager.connect()
+
+        logger.info("AgentRunner started")
+
+        while self._running:
+            try:
+                msg = await asyncio.wait_for(self._loop.bus.consume_inbound(), timeout=1.0)
+            except asyncio.TimeoutError:
+                continue
+            except Exception as exc:
+                logger.warning("Error consuming inbound message: {}, continuing…", exc)
+                continue
+
+            task = asyncio.create_task(self._dispatch(msg))
+            self._track_task(msg.session_key, task)
+
+    def stop(self) -> None:
+        """Signal the run-loop to exit and cancel every in-flight task."""
+        self._running = False
+        logger.info("AgentRunner stopping — cancelling all active tasks")
+
+        for session_key, tasks in list(self._active_tasks.items()):
+            for task in tasks:
+                if not task.done():
+                    task.cancel()
+        self._active_tasks.clear()
+
+    async def cancel_session(self, session_key: str) -> int:
+        """Cancel all active tasks and subagents for *session_key*.
+
+        Returns the total number of cancelled items.
+        """
+        tasks = self._active_tasks.pop(session_key, [])
+        cancelled = sum(1 for t in tasks if not t.done() and t.cancel())
+        for t in tasks:
+            try:
+                await t
+            except (asyncio.CancelledError, Exception):
+                pass
+
+        sub_cancelled = await self._loop.subagents.cancel_by_session(session_key)
+        return cancelled + sub_cancelled
+
+    async def reset_session(self, session_key: str) -> bool:
+        """Delegate session reset (consolidate & clear) to AgentLoop."""
+        return await self._loop.reset_session(session_key)
+
+    async def _dispatch(self, msg: InboundMessage) -> None:
+        """Handle *msg*: run command shortcuts or call the cognitive engine."""
+        # Fast-path: system commands (/stop, /new, /help …)
+        handled, cm_resp = await self.command_dispatcher.dispatch(msg)
+        if handled:
+            if cm_resp:
+                await self._loop.bus.publish_outbound(cm_resp)
+            return
+
+        session_lock = self._get_session_lock(msg.session_key)
+
+        async with session_lock:
+            # Brand the current coroutine with routing context so stateless
+            # tool singletons can read them without touching shared state.
+            ctx_channel.set(msg.channel)
+            ctx_chat_id.set(msg.chat_id)
+            ctx_message_id.set(msg.metadata.get("message_id") if msg.metadata else None)
+
+            try:
+                response = await self._loop._process_message(msg)
+                if response is not None:
+                    await self._loop.bus.publish_outbound(response)
+                elif msg.channel == "cli":
+                    await self._loop.bus.publish_outbound(
+                        OutboundMessage(
+                            channel=msg.channel,
+                            chat_id=msg.chat_id,
+                            content="",
+                            metadata=msg.metadata or {},
+                        )
+                    )
+            except asyncio.CancelledError:
+                logger.info("Task cancelled for session {}", msg.session_key)
+                raise
+            except Exception:
+                logger.exception("Error processing message for session {}", msg.session_key)
+                await self._loop.bus.publish_outbound(
+                    OutboundMessage(
+                        channel=msg.channel,
+                        chat_id=msg.chat_id,
+                        content="Sorry, I encountered an error.",
+                    )
+                )
+
+    async def process_direct(
+        self,
+        content: str,
+        session_key: str = "cli:direct",
+        channel: str = "cli",
+        chat_id: str = "direct",
+        on_progress: Callable[[str], Awaitable[None]] | None = None,
+    ) -> str:
+        """Process a message directly (for CLI or cron usage).
+
+        Handles MCP connection, command dispatch, and session-lock acquisition
+        before calling the cognitive engine.
+        """
+        if self._loop.mcp_manager:
+            await self._loop.mcp_manager.connect()
+
+        msg = InboundMessage(channel=channel, sender_id="user", chat_id=chat_id, content=content)
+
+        handled, cm_resp = await self.command_dispatcher.dispatch(msg)
+        if handled:
+            return cm_resp.content if cm_resp else ""
+
+        response = await self._loop._process_message(
+            msg, session_key=session_key, on_progress=on_progress
+        )
+        return response.content if response else ""

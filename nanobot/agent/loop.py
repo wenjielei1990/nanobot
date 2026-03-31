@@ -1,8 +1,17 @@
-"""Agent loop: the core processing engine."""
+"""AgentLoop: the core cognitive engine.
+
+This is the pure reasoning/orchestration layer. It knows how to:
+1. Build context with history, memory, skills
+2. Call the LLM
+3. Execute tool calls in a ReAct loop
+4. Return the final response
+
+All concurrency control, task tracking, bus consumption, and command dispatch
+live in ``AgentRunner`` (the outer gateway).
+"""
 
 from __future__ import annotations
 
-import asyncio
 import json
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
@@ -11,6 +20,7 @@ from loguru import logger
 
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.memory import FileMemoryBackend
+from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
 from nanobot.agent.subagent import SubagentManager
 from nanobot.agent.tools.message import MessageTool
@@ -33,20 +43,18 @@ if TYPE_CHECKING:
     from nanobot.agent.tools.mcp import McpManager
     from nanobot.config.schema import ChannelsConfig
 
-from nanobot.agent.dispatcher import CommandDispatcher
-from nanobot.agent.memory_coordinator import MemoryCoordinator
-
 
 class AgentLoop:
     """
-    The agent loop is the core processing engine.
+    The cognitive engine — a pure reasoning loop.
 
     It:
-    1. Receives messages from the bus
-    2. Builds context with history, memory, skills
-    3. Calls the LLM
-    4. Executes tool calls
-    5. Sends responses back
+    1. Builds context with history, memory, skills
+    2. Calls the LLM
+    3. Executes tool calls
+    4. Returns responses
+
+    For concurrency, task tracking, and bus consumption, use ``AgentRunner``.
     """
 
     _TOOL_RESULT_MAX_CHARS = 500
@@ -94,9 +102,7 @@ class AgentLoop:
             llm_options=self.llm_options,
         )
 
-        self._running = False
         self.mcp_manager = mcp_manager
-        self.command_dispatcher = CommandDispatcher(self)
 
         self.memory_coordinator = MemoryCoordinator(
             session_store=self.session_store,
@@ -105,9 +111,6 @@ class AgentLoop:
             model=self.llm_options.model,
             memory_window=self.memory_window,
         )
-
-        self._active_tasks: dict[str, list[asyncio.Task]] = {}  # session_key -> tasks
-        self._processing_lock = asyncio.Lock()
 
     def _set_tool_context(self, channel: str, chat_id: str, message_id: str | None = None) -> None:
         """Update context for all tools that need routing info."""
@@ -222,78 +225,13 @@ class AgentLoop:
 
         return final_content, tools_used, messages
 
-    async def run(self) -> None:
-        """Run the agent loop, dispatching messages as tasks to stay responsive to /stop."""
-        self._running = True
-        if self.mcp_manager:
-            await self.mcp_manager.connect()
-        logger.info("Agent loop started")
+    # ------------------------------------------------------------------
+    # Session management
+    # ------------------------------------------------------------------
 
-        while self._running:
-            try:
-                msg = await asyncio.wait_for(self.bus.consume_inbound(), timeout=1.0)
-            except asyncio.TimeoutError:
-                continue
-            except Exception as e:
-                logger.warning("Error consuming inbound message: {}, continuing...", e)
-                continue
-
-            task = asyncio.create_task(self._dispatch(msg))
-            self._active_tasks.setdefault(msg.session_key, []).append(task)
-            task.add_done_callback(
-                lambda t, k=msg.session_key: (
-                    self._active_tasks.get(k, []) and self._active_tasks[k].remove(t)
-                    if t in self._active_tasks.get(k, [])
-                    else None
-                )
-            )
-
-    async def cancel_session(self, session_key: str) -> int:
-        """Cancel all active tasks and subagents for the session."""
-        tasks = self._active_tasks.pop(session_key, [])
-        cancelled = sum(1 for t in tasks if not t.done() and t.cancel())
-        for t in tasks:
-            try:
-                await t
-            except (asyncio.CancelledError, Exception):
-                pass
-        sub_cancelled = await self.subagents.cancel_by_session(session_key)
-        return cancelled + sub_cancelled
-
-    async def _dispatch(self, msg: InboundMessage) -> None:
-        """Process a message under the global lock or handle it as a command."""
-        handled, cm_resp = await self.command_dispatcher.dispatch(msg)
-        if handled:
-            if cm_resp:
-                await self.bus.publish_outbound(cm_resp)
-            return
-
-        async with self._processing_lock:
-            try:
-                response = await self._process_message(msg)
-                if response is not None:
-                    await self.bus.publish_outbound(response)
-                elif msg.channel == "cli":
-                    await self.bus.publish_outbound(
-                        OutboundMessage(
-                            channel=msg.channel,
-                            chat_id=msg.chat_id,
-                            content="",
-                            metadata=msg.metadata or {},
-                        )
-                    )
-            except asyncio.CancelledError:
-                logger.info("Task cancelled for session {}", msg.session_key)
-                raise
-            except Exception:
-                logger.exception("Error processing message for session {}", msg.session_key)
-                await self.bus.publish_outbound(
-                    OutboundMessage(
-                        channel=msg.channel,
-                        chat_id=msg.chat_id,
-                        content="Sorry, I encountered an error.",
-                    )
-                )
+    async def reset_session(self, session_key: str) -> bool:
+        """Consolidate (archive) and clear all session history."""
+        return await self.memory_coordinator.reset_and_archive(session_key)
 
     async def close_mcp(self) -> None:
         """Close MCP connections."""
@@ -304,14 +242,9 @@ class AgentLoop:
                 pass  # MCP SDK cancel scope cleanup is noisy but harmless
             self._mcp_stack = None
 
-    def stop(self) -> None:
-        """Stop the agent loop."""
-        self._running = False
-        logger.info("Agent loop stopping")
-
-    async def reset_session(self, session_key: str) -> bool:
-        """Consolidate (archive) and clear all session history."""
-        return await self.memory_coordinator.reset_and_archive(session_key)
+    # ------------------------------------------------------------------
+    # Core message processing
+    # ------------------------------------------------------------------
 
     async def _process_message(
         self,
@@ -438,15 +371,13 @@ class AgentLoop:
         chat_id: str = "direct",
         on_progress: Callable[[str], Awaitable[None]] | None = None,
     ) -> str:
-        """Process a message directly (for CLI or cron usage)."""
-        if self.mcp_manager:
-            await self.mcp_manager.connect()
+        """Process a message directly, bypassing bus and command dispatch.
+
+        This is a convenience entry-point for tests and simple integrations.
+        For full dispatch with session locking and command routing, use
+        ``AgentRunner.process_direct()`` instead.
+        """
         msg = InboundMessage(channel=channel, sender_id="user", chat_id=chat_id, content=content)
-
-        handled, cm_resp = await self.command_dispatcher.dispatch(msg)
-        if handled:
-            return cm_resp.content if cm_resp else ""
-
         response = await self._process_message(
             msg, session_key=session_key, on_progress=on_progress
         )
