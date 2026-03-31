@@ -32,6 +32,7 @@ class MemoryCoordinator:
         self._consolidation_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
             weakref.WeakValueDictionary()
         )
+        self._stopping = False
 
     async def _consolidate_memory(self, session: Any, archive_all: bool = False) -> bool:
         """Delegate to the configured memory backend. Returns True on success."""
@@ -56,6 +57,9 @@ class MemoryCoordinator:
 
     def maybe_trigger(self, session: Any) -> None:
         """Trigger an asynchronous memory consolidation if the session needs it."""
+        if self._stopping:
+            return
+
         unconsolidated = self.session_store.get_unconsolidated_count(session)
         session_key_value = self.session_store.get_key(session)
 
@@ -75,6 +79,20 @@ class MemoryCoordinator:
 
             _task = asyncio.create_task(_consolidate_and_unlock())
             self._consolidation_tasks.add(_task)
+
+    def stop(self) -> None:
+        """Stop scheduling new consolidation work and cancel in-flight tasks."""
+        self._stopping = True
+        for task in list(self._consolidation_tasks):
+            if not task.done():
+                task.cancel()
+
+    async def close(self) -> None:
+        """Drain or cancel in-flight consolidation work during shutdown."""
+        self.stop()
+        tasks = list(self._consolidation_tasks)
+        if tasks:
+            await asyncio.gather(*tasks, return_exceptions=True)
 
     async def reset_and_archive(self, session_key: str) -> bool:
         """Wait for locks, firmly consolidate the remaining context, and clear the session."""

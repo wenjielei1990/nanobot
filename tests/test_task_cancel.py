@@ -40,6 +40,15 @@ def _make_runner():
 
 
 class TestHandleStop:
+    def test_stop_stops_memory_coordinator(self):
+        runner, bus = _make_runner()
+        del bus
+        runner._loop.memory_coordinator.stop = MagicMock()
+
+        runner.stop()
+
+        runner._loop.memory_coordinator.stop.assert_called_once_with()
+
     @pytest.mark.asyncio
     async def test_stop_no_active_task(self):
         from nanobot.bus.events import InboundMessage
@@ -99,6 +108,16 @@ class TestHandleStop:
         assert all(e.is_set() for e in events)
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
         assert "2 task" in out.content
+
+    @pytest.mark.asyncio
+    async def test_close_waits_for_memory_coordinator(self):
+        runner, bus = _make_runner()
+        del bus
+        runner._loop.memory_coordinator.close = AsyncMock()
+
+        await runner.close()
+
+        runner._loop.memory_coordinator.close.assert_awaited_once_with()
 
 
 class TestDispatch:

@@ -155,12 +155,18 @@ class AgentRunner:
         """Signal the run-loop to exit and cancel every in-flight task."""
         self._running = False
         logger.info("AgentRunner stopping — cancelling all active tasks")
+        self._loop.memory_coordinator.stop()
 
         for session_key, tasks in list(self._active_tasks.items()):
             for task in tasks:
                 if not task.done():
                     task.cancel()
         self._active_tasks.clear()
+
+    async def close(self) -> None:
+        """Stop the runner and wait for background coordinator tasks to settle."""
+        self.stop()
+        await self._loop.memory_coordinator.close()
 
     async def cancel_session(self, session_key: str) -> int:
         """Cancel all active tasks and subagents for *session_key*.

@@ -429,10 +429,10 @@ def serve(
         except KeyboardInterrupt:
             console.print("\nShutting down...")
         finally:
-            await mcp_manager.close()
             cron.stop()
+            await runner.close()
+            await mcp_manager.close()
             await ws_gateway.stop()
-            runner.stop()
 
     asyncio.run(run())
 
@@ -555,6 +555,7 @@ def agent(
                     message, session_id, on_progress=_cli_progress
                 )
             _print_agent_response(response, render_markdown=markdown)
+            await runner.close()
             await mcp_manager.close()
 
         asyncio.run(run_once())
@@ -661,7 +662,7 @@ def agent(
                         console.print("\nGoodbye!")
                         break
             finally:
-                runner.stop()
+                await runner.close()
                 outbound_task.cancel()
                 await asyncio.gather(bus_task, outbound_task, return_exceptions=True)
                 await mcp_manager.close()

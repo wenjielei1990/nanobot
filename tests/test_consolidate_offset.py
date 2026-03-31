@@ -647,6 +647,61 @@ class TestConsolidationDeduplicationGuard:
         )
 
     @pytest.mark.asyncio
+    async def test_memory_coordinator_close_cancels_inflight_tasks(self, tmp_path: Path) -> None:
+        """Coordinator shutdown should cancel and drain in-flight consolidation tasks."""
+        from nanobot.agent.loop import AgentLoop
+        from nanobot.bus.events import InboundMessage
+        from nanobot.bus.queue import MessageBus
+        from nanobot.providers.base import LLMResponse
+
+        bus = MessageBus()
+        provider = MagicMock()
+        provider.get_default_model.return_value = "test-model"
+        loop = AgentLoop(
+            bus=bus,
+            provider=provider,
+            workspace=tmp_path,
+            llm_options=LLMOptions(model="test-model"),
+            memory_window=10,
+        )
+
+        loop.provider.chat_with_retry = AsyncMock(
+            return_value=LLMResponse(content="ok", tool_calls=[])
+        )
+        loop.tools.get_definitions = MagicMock(return_value=[])
+
+        session = loop.session_store.get_or_create("cli:test")
+        for i in range(15):
+            session.add_message("user", f"msg{i}")
+            session.add_message("assistant", f"resp{i}")
+        loop.session_store.save(session)
+
+        started = asyncio.Event()
+        cancelled = asyncio.Event()
+
+        async def _slow_consolidate(_session, archive_all: bool = False) -> None:
+            del archive_all
+            started.set()
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        loop.memory_coordinator._consolidate_memory = _slow_consolidate  # type: ignore[method-assign]
+
+        msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
+        await loop._process_message(msg)
+
+        await started.wait()
+        await loop.memory_coordinator.close()
+
+        assert cancelled.is_set(), "Expected shutdown to cancel in-flight consolidation work"
+        assert len(loop.memory_coordinator._consolidation_tasks) == 0, (
+            "Coordinator should drain task references during close"
+        )
+
+    @pytest.mark.asyncio
     async def test_new_waits_for_inflight_consolidation_and_preserves_messages(
         self, tmp_path: Path
     ) -> None:

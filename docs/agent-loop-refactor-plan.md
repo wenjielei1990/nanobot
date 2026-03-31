@@ -64,6 +64,22 @@ Target File: `nanobot/agent/loop.py`
   * **现状：** `AgentLoop` 内部拥有如 `_tool_hint` 这种纯粹拼凑 `web_search("query...")` 样式的 UI 字符串处理器。
   * **目标：** 将前端格式化任务剥离出推理内核，转移给 `MessageBus` 发送前的装饰器或是专门的 `utils.formatting` 处理。
 
+### 2.7 当前阶段新增收尾任务 (Current Follow-up Tasks)
+在主干重构基本完成后，当前更值得推进的是一批“小而关键”的生命周期与边界收尾任务：
+
+* **MemoryCoordinator 生命周期补完：**
+  * **现状：** `MemoryCoordinator` 已经托管后台 consolidation task，但缺少明确的 `shutdown/cancel` 入口；`AgentRunner.stop()` 只能取消前台消息任务，无法统一收口后台 consolidation 协程。
+  * **目标：** 为 `MemoryCoordinator` 增加清晰的 `stop()/close()` 语义，并接入 CLI/serve 的退出路径，避免后台 task 泄漏。
+* **`AgentRunner.process_direct()` 的使用边界收紧：**
+  * **现状：** 外部仍可直接调用 `AgentLoop.process_direct()` 风格的旧入口，容易绕开 `AgentRunner` 的完整调度语义。
+  * **目标：** 进一步强调并统一 `AgentRunner.process_direct()` 作为唯一的 direct entrypoint，必要时逐步将 loop 侧旧入口降级为内部/测试用途。
+* **CLI completion signal 显式化：**
+  * **现状：** 交互式 CLI 目前通过发布一个空 `OutboundMessage` 来表示“本轮已结束但没有正文输出”，这是 transport-specific 的隐式约定。
+  * **目标：** 未来引入显式 completion/no-op 语义，避免继续依赖 `channel == "cli"` 的特殊分支。
+* **CLI / serve runtime wiring 去重：**
+  * **现状：** `nanobot agent` 与 `nanobot serve` 中存在大段重复的 runtime 组装代码（provider、tools、subagents、mcp_manager、runner）。
+  * **目标：** 抽取统一的 runtime builder / factory，减少初始化路径漂移。
+
 ## 3. 预期收益与验收
 
 **完成后预期的架构表现：**
@@ -90,6 +106,14 @@ Target File: `nanobot/agent/loop.py`
 **第三阶段：深水区并发机制重构 (难度最高，收益最大)**
 * **Step 5: [2.4] 并发控制与任务调度 (Concurrency / Session Locks)**
   * **原因：** 把最难的并发控制留到最后。因为只有当你完成了 Step 1 (解决工具注入) 和 Step 3 (剥离了系统特殊消息) 时，你才能轻松且放心地将 Tool 改为“无状态传参 (Stateless)”，从而大胆地把全局互斥锁 `_processing_lock` 拆分为多会话级的 `Session_Lock`，并彻底外置任务管理池。如果在代码一团乱麻的时候改并发，非常容易引起难以复现的时序 Bug。
+
+**第四阶段：运行时生命周期收尾 (低风险，高稳定性收益)**
+* **Step 6: [2.7] MemoryCoordinator 生命周期补完**
+  * **原因：** 这是当前最直接影响稳定退出和后台 task 管理的问题，收益高、改动面相对可控。
+* **Step 7: [2.7] CLI completion signal 显式化**
+  * **原因：** 在 runner/loop 边界基本稳定后，再清理 transport-specific completion 约定更安全。
+* **Step 8: [2.7] Runtime wiring 去重**
+  * **原因：** 当主要组件边界稳定后，再抽统一 builder/factory 更容易避免反复返工。
 
 ---
 
