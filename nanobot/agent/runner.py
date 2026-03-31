@@ -104,6 +104,17 @@ class AgentRunner:
 
         task.add_done_callback(_on_done)
 
+    def _build_completion_message(self, msg: InboundMessage) -> OutboundMessage:
+        """Build an explicit completion signal for transports that need turn-finalization."""
+        metadata = dict(msg.metadata or {})
+        metadata["_completion"] = True
+        return OutboundMessage(
+            channel=msg.channel,
+            chat_id=msg.chat_id,
+            content="",
+            metadata=metadata,
+        )
+
     async def _invoke_loop_under_session_lock(
         self,
         msg: InboundMessage,
@@ -201,15 +212,8 @@ class AgentRunner:
             response = await self._invoke_loop_under_session_lock(msg)
             if response is not None:
                 await self._loop.bus.publish_outbound(response)
-            elif msg.channel == "cli":
-                await self._loop.bus.publish_outbound(
-                    OutboundMessage(
-                        channel=msg.channel,
-                        chat_id=msg.chat_id,
-                        content="",
-                        metadata=msg.metadata or {},
-                    )
-                )
+            else:
+                await self._loop.bus.publish_outbound(self._build_completion_message(msg))
         except asyncio.CancelledError:
             logger.info("Task cancelled for session {}", msg.session_key)
             raise

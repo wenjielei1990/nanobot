@@ -18,6 +18,7 @@ OutboundEventType = Literal[
     "message.accepted",
     "assistant.delta",
     "assistant.final",
+    "turn.complete",
     "progress",
     "error",
     "pong",
@@ -112,6 +113,8 @@ class TransportOutboundEvent(BaseModel):
         event_type: OutboundEventType
         if metadata.get("_progress"):
             event_type = "progress"
+        elif metadata.get("_completion"):
+            event_type = "turn.complete"
         else:
             event_type = "assistant.final"
 

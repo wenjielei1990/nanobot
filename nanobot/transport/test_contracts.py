@@ -72,3 +72,17 @@ def test_outbound_final_maps_to_assistant_final_event() -> None:
     assert event.event_type == "assistant.final"
     assert event.session_id == "chat-1"
     assert event.payload["text"] == "done"
+
+
+def test_outbound_completion_maps_to_turn_complete_event() -> None:
+    msg = OutboundMessage(
+        channel="ws",
+        chat_id="chat-1",
+        content="",
+        metadata={"_completion": True, "session_id": "ws:chat-1", "turn_id": "turn-1"},
+    )
+
+    event = TransportOutboundEvent.from_bus_message(msg)
+    assert event.event_type == "turn.complete"
+    assert event.session_id == "ws:chat-1"
+    assert event.turn_id == "turn-1"

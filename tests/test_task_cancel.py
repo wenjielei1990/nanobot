@@ -135,6 +135,20 @@ class TestDispatch:
         assert out.content == "hi"
 
     @pytest.mark.asyncio
+    async def test_dispatch_emits_explicit_completion_when_response_suppressed(self):
+        from nanobot.bus.events import InboundMessage
+
+        runner, bus = _make_runner()
+        msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="hello")
+        runner._loop._process_message = AsyncMock(return_value=None)
+
+        await runner._dispatch(msg)
+        out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
+
+        assert out.content == ""
+        assert out.metadata.get("_completion") is True
+
+    @pytest.mark.asyncio
     async def test_session_lock_serializes(self):
         """Messages to the same session are serialized by the per-session lock."""
         from nanobot.bus.events import InboundMessage, OutboundMessage

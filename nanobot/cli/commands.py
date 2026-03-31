@@ -598,6 +598,9 @@ def agent(
                                 pass
                             else:
                                 console.print(f"  [dim]↳ {msg.content}[/dim]")
+                        elif msg.metadata.get("_completion"):
+                            if not turn_done.is_set():
+                                turn_done.set()
                         elif not turn_done.is_set():
                             if msg.content:
                                 turn_response.append(msg.content)
