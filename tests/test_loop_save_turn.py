@@ -1,6 +1,6 @@
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
-from nanobot.session.manager import Session
+from nanobot.session.session import Session
 
 
 class _FakeSessionStore:

@@ -7,7 +7,8 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from nanobot.core.contracts import LLMOptions
-from nanobot.session.manager import JsonlSessionStore, Session
+from nanobot.session.jsonl_session_store import JsonlSessionStore
+from nanobot.session.session import Session
 
 # Test constants
 MEMORY_WINDOW = 50

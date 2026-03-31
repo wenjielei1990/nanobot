@@ -36,7 +36,7 @@ from nanobot.core.contracts import (
     SessionStore,
 )
 from nanobot.providers.base import LLMProvider
-from nanobot.session.manager import JsonlSessionStore
+from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.utils.formatting import format_tool_hint, strip_think
 
 if TYPE_CHECKING:

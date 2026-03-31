@@ -9,7 +9,7 @@ from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner, HeuristicMemoryQueryPlanner
 from nanobot.core.contracts import ConsolidationState, MemoryItem, MemoryQuery
 from nanobot.providers.base import LLMResponse, ToolCallRequest
-from nanobot.session.manager import JsonlSessionStore
+from nanobot.session.jsonl_session_store import JsonlSessionStore
 
 
 class _FakeConsolidationProvider:

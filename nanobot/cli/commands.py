@@ -307,7 +307,7 @@ def _build_agent_runtime(
     from nanobot.agent.tools.mcp import McpManager
     from nanobot.bus.queue import MessageBus
     from nanobot.cron.service import CronService
-    from nanobot.session.manager import JsonlSessionStore
+    from nanobot.session.jsonl_session_store import JsonlSessionStore
 
     bus = MessageBus()
     provider = _make_provider(config)

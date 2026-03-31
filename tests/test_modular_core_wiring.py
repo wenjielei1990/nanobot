@@ -17,7 +17,8 @@ from nanobot.core.contracts import (
     MemoryQuery,
 )
 from nanobot.providers.base import LLMResponse
-from nanobot.session.manager import JsonlSessionStore, Session
+from nanobot.session.jsonl_session_store import JsonlSessionStore
+from nanobot.session.session import Session
 
 
 class FakeSessionStore:

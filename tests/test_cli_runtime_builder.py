@@ -46,7 +46,7 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     with (
         patch("nanobot.cli.commands._make_provider", return_value=provider),
         patch("nanobot.bus.queue.MessageBus", return_value=bus),
-        patch("nanobot.session.manager.JsonlSessionStore", return_value=session_store),
+        patch("nanobot.session.jsonl_session_store.JsonlSessionStore", return_value=session_store),
         patch("nanobot.cron.service.CronService", return_value=cron),
         patch("nanobot.agent.subagent.SubagentManager", return_value=subagents) as mock_subagents,
         patch("nanobot.agent.tools.factory.build_default_tools", return_value=tools) as mock_tools,
