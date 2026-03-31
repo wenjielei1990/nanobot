@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_msg_sent_in_turn
 from nanobot.agent.loop import AgentLoop
 from nanobot.agent.tools.factory import build_default_tools
 from nanobot.agent.tools.message import MessageTool
@@ -36,6 +37,11 @@ class TestMessageToolSuppressLogic:
     @pytest.mark.asyncio
     async def test_suppress_when_sent_to_same_target(self, tmp_path: Path) -> None:
         loop = _make_loop(tmp_path)
+        # Set ContextVar so MessageTool knows the routing context
+        ctx_channel.set("feishu")
+        ctx_chat_id.set("chat123")
+        ctx_msg_sent_in_turn.set(False)
+
         tool_call = ToolCallRequest(
             id="call1",
             name="message",
@@ -64,6 +70,11 @@ class TestMessageToolSuppressLogic:
     @pytest.mark.asyncio
     async def test_not_suppress_when_sent_to_different_target(self, tmp_path: Path) -> None:
         loop = _make_loop(tmp_path)
+        # Set ContextVar — message will be sent to a different target
+        ctx_channel.set("feishu")
+        ctx_chat_id.set("chat123")
+        ctx_msg_sent_in_turn.set(False)
+
         tool_call = ToolCallRequest(
             id="call1",
             name="message",
@@ -100,6 +111,8 @@ class TestMessageToolSuppressLogic:
     @pytest.mark.asyncio
     async def test_not_suppress_when_no_message_tool_used(self, tmp_path: Path) -> None:
         loop = _make_loop(tmp_path)
+        ctx_msg_sent_in_turn.set(False)
+
         loop.provider.chat_with_retry = AsyncMock(
             return_value=LLMResponse(content="Hello!", tool_calls=[])
         )
@@ -113,15 +126,15 @@ class TestMessageToolSuppressLogic:
 
 
 class TestMessageToolTurnTracking:
-    def test_sent_in_turn_tracks_same_target(self) -> None:
-        tool = MessageTool()
-        tool.set_context("feishu", "chat1")
-        assert not tool._sent_in_turn
-        tool._sent_in_turn = True
-        assert tool._sent_in_turn
+    def test_sent_in_turn_uses_contextvar(self) -> None:
+        """ctx_msg_sent_in_turn tracks whether message tool sent to same target."""
+        ctx_msg_sent_in_turn.set(False)
+        assert not ctx_msg_sent_in_turn.get()
+        ctx_msg_sent_in_turn.set(True)
+        assert ctx_msg_sent_in_turn.get()
 
-    def test_start_turn_resets(self) -> None:
-        tool = MessageTool()
-        tool._sent_in_turn = True
-        tool.start_turn()
-        assert not tool._sent_in_turn
+    def test_reset_via_contextvar(self) -> None:
+        """Resetting ctx_msg_sent_in_turn works like start_turn() used to."""
+        ctx_msg_sent_in_turn.set(True)
+        ctx_msg_sent_in_turn.set(False)
+        assert not ctx_msg_sent_in_turn.get()

@@ -298,10 +298,10 @@ def serve(
     verbose: bool = typer.Option(False, "--verbose", help="Verbose output"),
 ):
     """Start WebSocket server for local/debug transport integration."""
+    from nanobot.agent.context_vars import ctx_msg_sent_in_turn
     from nanobot.agent.loop import AgentLoop
     from nanobot.agent.runner import AgentRunner
     from nanobot.agent.tools.cron import CronTool
-    from nanobot.agent.tools.message import MessageTool
     from nanobot.bus.events import OutboundMessage
     from nanobot.bus.queue import MessageBus
     from nanobot.config.loader import load_config
@@ -405,8 +405,7 @@ def serve(
             if isinstance(cron_tool, CronTool) and cron_token is not None:
                 cron_tool.reset_cron_context(cron_token)
 
-        message_tool = agent_loop.tools.get("message")
-        if isinstance(message_tool, MessageTool) and message_tool._sent_in_turn:
+        if ctx_msg_sent_in_turn.get():
             return response
 
         if job.payload.deliver and job.payload.to and response:

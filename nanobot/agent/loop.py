@@ -19,11 +19,11 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from loguru import logger
 
 from nanobot.agent.context import DefaultContextAssembler
+from nanobot.agent.context_vars import ctx_msg_sent_in_turn
 from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
 from nanobot.agent.subagent import SubagentManager
-from nanobot.agent.tools.message import MessageTool
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
@@ -111,13 +111,6 @@ class AgentLoop:
             model=self.llm_options.model,
             memory_window=self.memory_window,
         )
-
-    def _set_tool_context(self, channel: str, chat_id: str, message_id: str | None = None) -> None:
-        """Update context for all tools that need routing info."""
-        for name in ("message", "spawn", "cron"):
-            if tool := self.tools.get(name):
-                if hasattr(tool, "set_context"):
-                    tool.set_context(channel, chat_id, *([message_id] if name == "message" else []))
 
     def _plan_memory_query(
         self,
@@ -278,12 +271,9 @@ class AgentLoop:
         if not is_system:
             self.memory_coordinator.maybe_trigger(session)
 
-        self._set_tool_context(channel, chat_id, msg.metadata.get("message_id"))
-
+        # Reset per-turn tracking via ContextVar (stateless tools read this)
         if not is_system:
-            if message_tool := self.tools.get("message"):
-                if isinstance(message_tool, MessageTool):
-                    message_tool.start_turn()
+            ctx_msg_sent_in_turn.set(False)
 
         history = self.session_store.get_history(session, max_messages=self.memory_window)
         memory_query = self._plan_memory_query(
@@ -341,7 +331,7 @@ class AgentLoop:
                 content=final_content or "Background task completed.",
             )
 
-        if (mt := self.tools.get("message")) and isinstance(mt, MessageTool) and mt._sent_in_turn:
+        if ctx_msg_sent_in_turn.get():
             return None
 
         preview = final_content[:120] + "..." if len(final_content) > 120 else final_content
