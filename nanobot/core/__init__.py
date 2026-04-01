@@ -11,6 +11,7 @@ from nanobot.core.contracts import (
     SessionStore,
 )
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
+from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 
 __all__ = [
     "ContextAssembler",
@@ -21,6 +22,8 @@ __all__ = [
     "MemoryItem",
     "MemoryQuery",
     "MemoryQueryPlanner",
+    "RuntimeEvent",
+    "RuntimeEventNormalizer",
     "RuntimeMessage",
     "SessionStore",
 ]

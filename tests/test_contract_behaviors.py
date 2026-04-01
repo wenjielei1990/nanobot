@@ -189,13 +189,13 @@ def test_context_assembler_contract_only_uses_external_memory_inputs(tmp_path: P
     (workspace / "memory" / "MEMORY.md").write_text("file-memory sentinel", encoding="utf-8")
 
     assembler = DefaultContextAssembler(workspace)
-    messages = assembler.build_messages(
+    messages = assembler.build_runtime_messages(
         history=[],
         current_message="hello",
         external_memory=[MemoryItem(text="## Long-term Memory\nexternal sentinel")],
     )
 
-    system_prompt = messages[0]["content"]
+    system_prompt = messages[0].content
     assert "external sentinel" in system_prompt
     assert "file-memory sentinel" not in system_prompt
 

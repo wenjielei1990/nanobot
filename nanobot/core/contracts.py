@@ -165,17 +165,6 @@ class ContextAssembler(Protocol):
         external_memory: list[MemoryItem] | None = None,
     ) -> list[RuntimeMessage]: ...
 
-    def build_messages(
-        self,
-        history: list[dict[str, Any]],
-        current_message: str,
-        skill_names: list[str] | None = None,
-        media: list[str] | None = None,
-        channel: str | None = None,
-        chat_id: str | None = None,
-        external_memory: list[MemoryItem] | None = None,
-    ) -> list[dict[str, Any]]: ...
-
     def add_runtime_tool_result(
         self,
         messages: list[RuntimeMessage],
@@ -183,14 +172,6 @@ class ContextAssembler(Protocol):
         tool_name: str,
         result: str,
     ) -> list[RuntimeMessage]: ...
-
-    def add_tool_result(
-        self,
-        messages: list[dict[str, Any]],
-        tool_call_id: str,
-        tool_name: str,
-        result: str,
-    ) -> list[dict[str, Any]]: ...
 
     def add_runtime_assistant_message(
         self,
@@ -200,12 +181,3 @@ class ContextAssembler(Protocol):
         reasoning_content: str | None = None,
         thinking_blocks: list[dict] | None = None,
     ) -> list[RuntimeMessage]: ...
-
-    def add_assistant_message(
-        self,
-        messages: list[dict[str, Any]],
-        content: str | None,
-        tool_calls: list[dict[str, Any]] | None = None,
-        reasoning_content: str | None = None,
-        thinking_blocks: list[dict] | None = None,
-    ) -> list[dict[str, Any]]: ...

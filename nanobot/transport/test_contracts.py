@@ -86,3 +86,16 @@ def test_outbound_completion_maps_to_turn_complete_event() -> None:
     assert event.event_type == "turn.complete"
     assert event.session_id == "ws:chat-1"
     assert event.turn_id == "turn-1"
+
+
+def test_outbound_runtime_event_type_takes_precedence() -> None:
+    msg = OutboundMessage(
+        channel="ws",
+        chat_id="chat-1",
+        content="oops",
+        metadata={"_runtime_event_type": "error", "_progress": True},
+    )
+
+    event = TransportOutboundEvent.from_bus_message(msg)
+    assert event.event_type == "error"
+    assert event.payload["text"] == "oops"

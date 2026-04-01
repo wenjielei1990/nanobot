@@ -147,6 +147,7 @@ class TestDispatch:
 
         assert out.content == ""
         assert out.metadata.get("_completion") is True
+        assert out.metadata.get("_runtime_event_type") == "turn.complete"
 
     @pytest.mark.asyncio
     async def test_session_lock_serializes(self):

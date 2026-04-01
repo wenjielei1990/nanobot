@@ -132,13 +132,13 @@ def test_context_assembler_accepts_external_memory_override(tmp_path: Path) -> N
     (workspace / "memory" / "MEMORY.md").write_text("from file", encoding="utf-8")
 
     builder = DefaultContextAssembler(workspace)
-    messages = builder.build_messages(
+    messages = builder.build_runtime_messages(
         history=[],
         current_message="hello",
         external_memory=[MemoryItem(text="## Long-term Memory\nfrom adapter")],
     )
 
-    system_prompt = messages[0]["content"]
+    system_prompt = messages[0].content
     assert "from adapter" in system_prompt
     assert "from file" not in system_prompt
 

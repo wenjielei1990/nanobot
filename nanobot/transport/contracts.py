@@ -9,6 +9,7 @@ from uuid import uuid4
 from pydantic import BaseModel, ConfigDict, Field
 
 from nanobot.bus.events import InboundMessage, OutboundMessage
+from nanobot.core.runtime_events import RuntimeEventNormalizer
 
 PROTOCOL_VERSION = "1.0"
 
@@ -109,25 +110,20 @@ class TransportOutboundEvent(BaseModel):
     @classmethod
     def from_bus_message(cls, msg: OutboundMessage) -> "TransportOutboundEvent":
         """Map internal outbound message into transport event."""
-        metadata = dict(msg.metadata or {})
-        event_type: OutboundEventType
-        if metadata.get("_progress"):
-            event_type = "progress"
-        elif metadata.get("_completion"):
-            event_type = "turn.complete"
-        else:
-            event_type = "assistant.final"
+        runtime_event = RuntimeEventNormalizer.from_outbound_message(msg)
+        metadata = dict(runtime_event.metadata or {})
+        event_type: OutboundEventType = runtime_event.event_type
 
         session_id = metadata.get("session_id")
-        if not isinstance(session_id, str) and msg.channel == "ws":
-            session_id = msg.chat_id
+        if not isinstance(session_id, str) and runtime_event.channel == "ws":
+            session_id = runtime_event.chat_id
 
         payload = {
-            "text": msg.content,
-            "channel": msg.channel,
-            "chat_id": msg.chat_id,
-            "reply_to": msg.reply_to,
-            "media": list(msg.media or []),
+            "text": runtime_event.content,
+            "channel": runtime_event.channel,
+            "chat_id": runtime_event.chat_id,
+            "reply_to": runtime_event.reply_to,
+            "media": list(runtime_event.media or []),
         }
 
         return cls(

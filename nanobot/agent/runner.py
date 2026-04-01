@@ -27,6 +27,7 @@ from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_message_id
 from nanobot.agent.dispatcher import CommandDispatcher
 from nanobot.agent.loop import AgentLoop
 from nanobot.bus.events import InboundMessage, OutboundMessage
+from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 
 
 class AgentRunner:
@@ -106,13 +107,14 @@ class AgentRunner:
 
     def _build_completion_message(self, msg: InboundMessage) -> OutboundMessage:
         """Build an explicit completion signal for transports that need turn-finalization."""
-        metadata = dict(msg.metadata or {})
-        metadata["_completion"] = True
-        return OutboundMessage(
-            channel=msg.channel,
-            chat_id=msg.chat_id,
-            content="",
-            metadata=metadata,
+        return RuntimeEventNormalizer.to_outbound_message(
+            RuntimeEvent(
+                event_type="turn.complete",
+                channel=msg.channel,
+                chat_id=msg.chat_id,
+                content="",
+                metadata=dict(msg.metadata or {}),
+            )
         )
 
     async def _invoke_loop_under_session_lock(
@@ -220,10 +222,13 @@ class AgentRunner:
         except Exception:
             logger.exception("Error processing message for session {}", msg.session_key)
             await self._loop.bus.publish_outbound(
-                OutboundMessage(
-                    channel=msg.channel,
-                    chat_id=msg.chat_id,
-                    content="Sorry, I encountered an error.",
+                RuntimeEventNormalizer.to_outbound_message(
+                    RuntimeEvent(
+                        event_type="error",
+                        channel=msg.channel,
+                        chat_id=msg.chat_id,
+                        content="Sorry, I encountered an error.",
+                    )
                 )
             )
 

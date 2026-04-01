@@ -44,19 +44,19 @@ def test_runtime_context_is_separate_untrusted_user_message(tmp_path) -> None:
     workspace = _make_workspace(tmp_path)
     builder = DefaultContextAssembler(workspace)
 
-    messages = builder.build_messages(
+    messages = builder.build_runtime_messages(
         history=[],
         current_message="Return exactly: OK",
         channel="cli",
         chat_id="direct",
     )
 
-    assert messages[0]["role"] == "system"
-    assert "## Current Session" not in messages[0]["content"]
+    assert messages[0].role == "system"
+    assert "## Current Session" not in messages[0].content
 
     # Runtime context is now merged with user message into a single message
-    assert messages[-1]["role"] == "user"
-    user_content = messages[-1]["content"]
+    assert messages[-1].role == "user"
+    user_content = messages[-1].content
     assert isinstance(user_content, str)
     assert DefaultContextAssembler._RUNTIME_CONTEXT_TAG in user_content
     assert "Current Time:" in user_content

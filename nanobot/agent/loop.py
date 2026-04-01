@@ -35,6 +35,7 @@ from nanobot.core.contracts import (
     MemoryQueryPlanner,
     SessionStore,
 )
+from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.providers.base import LLMProvider
 from nanobot.session.jsonl_session_store import JsonlSessionStore
@@ -304,14 +305,16 @@ class AgentLoop:
                 return  # System messages operate silently
 
             meta = dict(msg.metadata or {})
-            meta["_progress"] = True
             meta["_tool_hint"] = tool_hint
             await self.bus.publish_outbound(
-                OutboundMessage(
-                    channel=channel,
-                    chat_id=chat_id,
-                    content=content,
-                    metadata=meta,
+                RuntimeEventNormalizer.to_outbound_message(
+                    RuntimeEvent(
+                        event_type="progress",
+                        channel=channel,
+                        chat_id=chat_id,
+                        content=content,
+                        metadata=meta,
+                    )
                 )
             )
 
@@ -327,10 +330,13 @@ class AgentLoop:
         self.session_store.save(session)
 
         if is_system:
-            return OutboundMessage(
-                channel=channel,
-                chat_id=chat_id,
-                content=final_content or "Background task completed.",
+            return RuntimeEventNormalizer.to_outbound_message(
+                RuntimeEvent(
+                    event_type="assistant.final",
+                    channel=channel,
+                    chat_id=chat_id,
+                    content=final_content or "Background task completed.",
+                )
             )
 
         if ctx_msg_sent_in_turn.get():
@@ -338,11 +344,14 @@ class AgentLoop:
 
         preview = final_content[:120] + "..." if len(final_content) > 120 else final_content
         logger.info("Response to {}:{}: {}", channel, msg.sender_id, preview)
-        return OutboundMessage(
-            channel=channel,
-            chat_id=chat_id,
-            content=final_content,
-            metadata=msg.metadata or {},
+        return RuntimeEventNormalizer.to_outbound_message(
+            RuntimeEvent(
+                event_type="assistant.final",
+                channel=channel,
+                chat_id=chat_id,
+                content=final_content,
+                metadata=msg.metadata or {},
+            )
         )
 
     def _save_turn(self, session: Any, messages: list[dict], skip: int) -> None:

@@ -134,6 +134,74 @@
 - optional tool result linkage
 - optional media
 
+### 2.5 `RuntimeMessage` 与 `RuntimeEvent` 的区分
+
+随着 transport 也开始接入内部 canonical layer，需要明确区分两类对象：
+
+#### `RuntimeMessage`
+
+表示：
+
+- conversation state
+- prompt 内容
+- tool result
+- session 持久化消息
+- memory / consolidation 可能消费的消息
+
+典型例子：
+
+- user message
+- assistant message
+- tool result
+- system message
+
+一句话：
+
+**`RuntimeMessage` 是内部对话内容对象。**
+
+#### `RuntimeEvent`
+
+表示：
+
+- runtime 对外发出的信号
+- transport / UI / client 关心的输出事件
+- 不一定属于 conversation state
+
+典型例子：
+
+- `assistant.final`
+- `progress`
+- `turn.complete`
+- `error`
+
+一句话：
+
+**`RuntimeEvent` 是内部运行时事件对象。**
+
+#### 为什么不能合并成一个
+
+有些东西明显是事件而不是对话内容，例如：
+
+- `progress`
+- `turn.complete`
+
+它们不应该：
+
+- 进入 prompt
+- 进入 session transcript
+- 进入 memory consolidation
+
+反过来，`user/assistant/tool` message 又明显属于 conversation state，而不只是 transport 信号。
+
+因此：
+
+- `RuntimeMessage` 解决“内部到底有什么对话消息”
+- `RuntimeEvent` 解决“runtime 对外到底发出了什么事件”
+
+一句话：
+
+**message 是内容，event 是信号。**
+
 ### 3. Provider Layer
 
 保留 provider 最终仍然接收 provider-safe 的 message dict。
@@ -237,6 +305,28 @@ class RuntimeMessage:
 - `from_inbound_message(...)`
 - `to_outbound_message(...)`
 
+### 3.5 Transport / Event Layer
+
+如果 transport 也接入 canonical layer，推荐再引入：
+
+- `RuntimeEvent`
+- `RuntimeEventNormalizer`
+
+职责：
+
+- 将 runtime canonical event 渲染为当前 `OutboundMessage`
+- 再由 transport 层将 `OutboundMessage` 映射为 `TransportOutboundEvent`
+
+推荐路径：
+
+- `RuntimeEvent`
+  ->
+- `OutboundMessage`
+  ->
+- `TransportOutboundEvent`
+
+而不是让 transport 长期直接从 `OutboundMessage.metadata` 猜全部运行时语义。
+
 ## 和现有模块的关系
 
 ### `InboundMessage` / `OutboundMessage`
@@ -250,6 +340,14 @@ class RuntimeMessage:
 不是：
 
 - runtime canonical message
+
+如果后续 transport 升级，则它们更适合作为：
+
+- transport / bus envelope
+
+而不是：
+
+- runtime canonical event
 
 ### `DefaultContextAssembler`
 
@@ -274,6 +372,17 @@ provider 层继续吃 dict，但：
 - dict 不再由调用点自由拼装
 - 而由统一 normalizer 生成
 
+### `RuntimeEventNormalizer`
+
+后续如果 transport 接入 canonical layer，则：
+
+- `AgentRunner`
+- `AgentLoop` 的 progress/final/error/completion
+- `CommandDispatcher`
+- transport mapping
+
+都应优先走 `RuntimeEventNormalizer`
+
 ## 第一阶段修改方案
 
 推荐第一阶段只做这些：
@@ -297,7 +406,7 @@ provider 层继续吃 dict，但：
 
 1. `ContextAssembler` 改为显式输出 runtime message
 2. transport mapping 也统一走 normalizer
-3. 明确 system/progress/completion 等 runtime event 形态
+3. 明确 system/progress/completion/error 等 runtime event 形态
 4. 视复杂度决定是否拆成多个 RuntimeMessage 子类
 
 ## 风险与取舍

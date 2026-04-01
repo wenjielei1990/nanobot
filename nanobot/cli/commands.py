@@ -586,28 +586,32 @@ def agent(
             turn_response: list[str] = []
 
             async def _consume_outbound():
+                from nanobot.core.runtime_events import RuntimeEventNormalizer
+
                 while True:
                     try:
                         msg = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
-                        if msg.metadata.get("_progress"):
-                            is_tool_hint = msg.metadata.get("_tool_hint", False)
+                        runtime_event = RuntimeEventNormalizer.from_outbound_message(msg)
+                        metadata = runtime_event.metadata
+                        if runtime_event.event_type == "progress":
+                            is_tool_hint = metadata.get("_tool_hint", False)
                             ch = runner.channels_config
                             if ch and is_tool_hint and not ch.send_tool_hints:
                                 pass
                             elif ch and not is_tool_hint and not ch.send_progress:
                                 pass
                             else:
-                                console.print(f"  [dim]↳ {msg.content}[/dim]")
-                        elif msg.metadata.get("_completion"):
+                                console.print(f"  [dim]↳ {runtime_event.content}[/dim]")
+                        elif runtime_event.event_type == "turn.complete":
                             if not turn_done.is_set():
                                 turn_done.set()
                         elif not turn_done.is_set():
-                            if msg.content:
-                                turn_response.append(msg.content)
+                            if runtime_event.content:
+                                turn_response.append(runtime_event.content)
                             turn_done.set()
-                        elif msg.content:
+                        elif runtime_event.content:
                             console.print()
-                            _print_agent_response(msg.content, render_markdown=markdown)
+                            _print_agent_response(runtime_event.content, render_markdown=markdown)
                     except asyncio.TimeoutError:
                         continue
                     except asyncio.CancelledError:
