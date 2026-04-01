@@ -35,6 +35,7 @@ from nanobot.core.contracts import (
     MemoryQueryPlanner,
     SessionStore,
 )
+from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.providers.base import LLMProvider
 from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.utils.formatting import format_tool_hint, strip_think
@@ -128,9 +129,9 @@ class AgentLoop:
 
     async def _run_agent_loop(
         self,
-        initial_messages: list[dict],
+        initial_messages: list[RuntimeMessage],
         on_progress: Callable[..., Awaitable[None]] | None = None,
-    ) -> tuple[str | None, list[str], list[dict]]:
+    ) -> tuple[str | None, list[str], list[RuntimeMessage]]:
         """Run the agent iteration loop. Returns (final_content, tools_used, messages)."""
         messages = initial_messages
         iteration = 0
@@ -140,8 +141,10 @@ class AgentLoop:
         while iteration < self.max_iterations:
             iteration += 1
 
+            provider_messages = MessageNormalizer.to_provider_messages(messages)
+
             response = await self.provider.chat_with_retry(
-                messages=messages,
+                messages=provider_messages,
                 tools=self.tools.get_definitions(),
                 model=self.llm_options.model,
                 temperature=self.llm_options.temperature,
@@ -176,7 +179,7 @@ class AgentLoop:
                     }
                     for tc in response.tool_calls
                 ]
-                messages = self.context_assembler.add_assistant_message(
+                messages = self.context_assembler.add_runtime_assistant_message(
                     messages,
                     response.content,
                     tool_call_dicts,
@@ -189,7 +192,7 @@ class AgentLoop:
                     args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
                     logger.info("Tool call: {}({})", tool_call.name, args_str[:200])
                     result = await self.tools.execute(tool_call.name, tool_call.arguments)
-                    messages = self.context_assembler.add_tool_result(
+                    messages = self.context_assembler.add_runtime_tool_result(
                         messages, tool_call.id, tool_call.name, result
                     )
             else:
@@ -200,7 +203,7 @@ class AgentLoop:
                     logger.error("LLM returned error: {}", (clean or "")[:200])
                     final_content = clean or "Sorry, I encountered an error calling the AI model."
                     break
-                messages = self.context_assembler.add_assistant_message(
+                messages = self.context_assembler.add_runtime_assistant_message(
                     messages,
                     clean,
                     reasoning_content=response.reasoning_content,
@@ -287,7 +290,7 @@ class AgentLoop:
             query=memory_query,
         )
 
-        initial_messages = self.context_assembler.build_messages(
+        initial_messages = self.context_assembler.build_runtime_messages(
             history=history,
             current_message=msg.content,
             media=msg.media if msg.media else None,
@@ -320,7 +323,7 @@ class AgentLoop:
         if final_content is None and not is_system:
             final_content = "I've completed processing but have no response to give."
 
-        self._save_turn(session, all_msgs, 1 + len(history))
+        self._save_turn(session, MessageNormalizer.to_message_dicts(all_msgs), 1 + len(history))
         self.session_store.save(session)
 
         if is_system:

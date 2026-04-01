@@ -8,6 +8,7 @@ from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner, HeuristicMemoryQueryPlanner
 from nanobot.core.contracts import ConsolidationState, MemoryItem, MemoryQuery
+from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.providers.base import LLMResponse, ToolCallRequest
 from nanobot.session.jsonl_session_store import JsonlSessionStore
 
@@ -197,3 +198,19 @@ def test_context_assembler_contract_only_uses_external_memory_inputs(tmp_path: P
     system_prompt = messages[0]["content"]
     assert "external sentinel" in system_prompt
     assert "file-memory sentinel" not in system_prompt
+
+
+def test_context_assembler_contract_builds_runtime_messages(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    assembler = DefaultContextAssembler(workspace)
+
+    messages = assembler.build_runtime_messages(
+        history=[{"role": "assistant", "content": "previous"}],
+        current_message="hello",
+        channel="cli",
+        chat_id="direct",
+    )
+
+    assert isinstance(messages[0], RuntimeMessage)
+    assert messages[0].role == "system"
+    assert messages[-1].role == "user"

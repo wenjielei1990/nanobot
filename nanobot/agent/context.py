@@ -12,6 +12,7 @@ from typing import Any
 
 from nanobot.agent.skills import SkillsLoader
 from nanobot.core.contracts import MemoryItem
+from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.utils.helpers import detect_image_mime
 
 
@@ -117,7 +118,7 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
 
         return "\n\n".join(parts) if parts else ""
 
-    def build_messages(
+    def build_runtime_messages(
         self,
         history: list[dict[str, Any]],
         current_message: str,
@@ -126,8 +127,8 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         channel: str | None = None,
         chat_id: str | None = None,
         external_memory: list[MemoryItem] | None = None,
-    ) -> list[dict[str, Any]]:
-        """Build the complete message list for an LLM call."""
+    ) -> list[RuntimeMessage]:
+        """Build runtime messages for an LLM call."""
         runtime_ctx = self._build_runtime_context(channel, chat_id)
         user_content = self._build_user_content(current_message, media)
 
@@ -139,10 +140,36 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
             merged = [{"type": "text", "text": runtime_ctx}] + user_content
 
         return [
-            {"role": "system", "content": self.build_system_prompt(skill_names, external_memory)},
-            *history,
-            {"role": "user", "content": merged},
+            RuntimeMessage(
+                role="system",
+                content=self.build_system_prompt(skill_names, external_memory),
+            ),
+            *MessageNormalizer.from_message_dicts(history),
+            RuntimeMessage(role="user", content=merged),
         ]
+
+    def build_messages(
+        self,
+        history: list[dict[str, Any]],
+        current_message: str,
+        skill_names: list[str] | None = None,
+        media: list[str] | None = None,
+        channel: str | None = None,
+        chat_id: str | None = None,
+        external_memory: list[MemoryItem] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Backward-compatible dict-based message assembly."""
+        return MessageNormalizer.to_message_dicts(
+            self.build_runtime_messages(
+                history=history,
+                current_message=current_message,
+                skill_names=skill_names,
+                media=media,
+                channel=channel,
+                chat_id=chat_id,
+                external_memory=external_memory,
+            )
+        )
 
     def _build_user_content(self, text: str, media: list[str] | None) -> str | list[dict[str, Any]]:
         """Build user message content with optional base64-encoded images."""
@@ -166,6 +193,24 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
             return text
         return images + [{"type": "text", "text": text}]
 
+    def add_runtime_tool_result(
+        self,
+        messages: list[RuntimeMessage],
+        tool_call_id: str,
+        tool_name: str,
+        result: str,
+    ) -> list[RuntimeMessage]:
+        """Add a tool result to runtime messages."""
+        messages.append(
+            RuntimeMessage(
+                role="tool",
+                content=result,
+                tool_call_id=tool_call_id,
+                name=tool_name,
+            )
+        )
+        return messages
+
     def add_tool_result(
         self,
         messages: list[dict[str, Any]],
@@ -173,9 +218,31 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         tool_name: str,
         result: str,
     ) -> list[dict[str, Any]]:
-        """Add a tool result to the message list."""
+        """Backward-compatible dict-based tool result append."""
+        runtime_messages = MessageNormalizer.from_message_dicts(messages)
+        return MessageNormalizer.to_message_dicts(
+            self.add_runtime_tool_result(runtime_messages, tool_call_id, tool_name, result)
+        )
+
+    def add_runtime_assistant_message(
+        self,
+        messages: list[RuntimeMessage],
+        content: str | None,
+        tool_calls: list[dict[str, Any]] | None = None,
+        reasoning_content: str | None = None,
+        thinking_blocks: list[dict] | None = None,
+    ) -> list[RuntimeMessage]:
+        """Add an assistant message to runtime messages."""
         messages.append(
-            {"role": "tool", "tool_call_id": tool_call_id, "name": tool_name, "content": result}
+            RuntimeMessage(
+                role="assistant",
+                content=content,
+                tool_calls=[dict(tool_call) for tool_call in tool_calls] if tool_calls else [],
+                reasoning_content=reasoning_content,
+                thinking_blocks=[dict(block) for block in thinking_blocks]
+                if thinking_blocks
+                else None,
+            )
         )
         return messages
 
@@ -187,16 +254,17 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         reasoning_content: str | None = None,
         thinking_blocks: list[dict] | None = None,
     ) -> list[dict[str, Any]]:
-        """Add an assistant message to the message list."""
-        msg: dict[str, Any] = {"role": "assistant", "content": content}
-        if tool_calls:
-            msg["tool_calls"] = tool_calls
-        if reasoning_content is not None:
-            msg["reasoning_content"] = reasoning_content
-        if thinking_blocks:
-            msg["thinking_blocks"] = thinking_blocks
-        messages.append(msg)
-        return messages
+        """Backward-compatible dict-based assistant append."""
+        runtime_messages = MessageNormalizer.from_message_dicts(messages)
+        return MessageNormalizer.to_message_dicts(
+            self.add_runtime_assistant_message(
+                runtime_messages,
+                content,
+                tool_calls=tool_calls,
+                reasoning_content=reasoning_content,
+                thinking_blocks=thinking_blocks,
+            )
+        )
 
 
 class ContextBuilder(DefaultContextAssembler):

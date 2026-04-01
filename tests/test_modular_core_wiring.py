@@ -16,6 +16,7 @@ from nanobot.core.contracts import (
     MemoryItem,
     MemoryQuery,
 )
+from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.providers.base import LLMResponse
 from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.session.session import Session
@@ -220,6 +221,37 @@ async def test_agent_loop_uses_default_planner_from_memory_query(tmp_path: Path)
     assert response == "done"
     assert len(memory_backend.context_calls) == 1
     assert memory_backend.context_calls[0]["query"] == memory_query
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_normalizes_runtime_messages_before_provider_call(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    bus = MessageBus()
+
+    loop = AgentLoop(
+        bus=bus,
+        provider=provider,
+        workspace=workspace,
+        llm_options=LLMOptions(model="test-model"),
+    )
+
+    _, _, messages = await loop._run_agent_loop(
+        [
+            RuntimeMessage(
+                role="user",
+                content="hello",
+                timestamp="2026-04-01T12:00:00",
+                metadata={"trace_id": "trace-1"},
+            )
+        ]
+    )
+
+    assert messages[-1].content == "done"
+    sent_messages = provider.chat_with_retry.await_args.kwargs["messages"]
+    assert sent_messages == [{"role": "user", "content": "hello"}]
 
 
 @pytest.mark.asyncio
