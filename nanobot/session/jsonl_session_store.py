@@ -4,26 +4,35 @@ import json
 import shutil
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 from loguru import logger
 
-from nanobot.core.contracts import ConsolidationState
+from nanobot.core.contracts import ConsolidationState, TranscriptStore
 from nanobot.core.runtime_messages import MessageNormalizer
+from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 from nanobot.session.session import Session
 from nanobot.utils.helpers import ensure_dir, safe_filename
 
 
 class JsonlSessionStore:
     """
-    Default JSONL-backed session store.
+    Default JSONL-backed active session checkpoint store.
 
-    Sessions are stored as JSONL files in the sessions directory.
+    Active session checkpoints are stored as JSONL files in the sessions directory.
+    Full exact history is delegated to the configured transcript store.
     """
 
-    def __init__(self, workspace: Path):
+    def __init__(
+        self,
+        workspace: Path,
+        *,
+        transcript_store: TranscriptStore | None = None,
+    ):
         self.workspace = workspace
         self.sessions_dir = ensure_dir(self.workspace / "sessions")
         self.legacy_sessions_dir = Path.home() / ".nanobot" / "sessions"
+        self.transcript_store = transcript_store or JsonlTranscriptStore(self.workspace)
         self._cache: dict[str, Session] = {}
 
     def _get_session_path(self, key: str) -> Path:
@@ -68,8 +77,26 @@ class JsonlSessionStore:
         """Return the number of messages not yet consolidated into external memory."""
         return len(session.messages) - session.last_consolidated
 
+    def _sync_transcript_through_active_tail(self, session: Session) -> None:
+        """
+        Ensure the transcript contains the current active session messages.
+
+        This keeps transcript completeness independent from compact timing and
+        lets older sessions be backfilled lazily the first time they are touched.
+        """
+        synced_count = max(0, min(session.transcript_synced_count, len(session.messages)))
+        if synced_count >= len(session.messages):
+            session.transcript_synced_count = len(session.messages)
+            return
+
+        missing_entries = list(session.messages[synced_count:])
+        if missing_entries:
+            self.transcript_store.append_entries(session.key, missing_entries)
+        session.transcript_synced_count = len(session.messages)
+
     def snapshot_unconsolidated(self, session: Session) -> Session:
         """Clone the unconsolidated slice of a session for archival/consolidation work."""
+        self._sync_transcript_through_active_tail(session)
         snapshot = Session(key=session.key)
         snapshot.messages = list(session.messages[session.last_consolidated :])
         return snapshot
@@ -101,13 +128,72 @@ class JsonlSessionStore:
         archive_all: bool = False,
     ) -> None:
         """Apply consolidation cursor changes back onto the session handle."""
-        if not archive_all:
-            session.last_consolidated = consolidation_state.last_consolidated
+        if archive_all:
+            return
+
+        session.last_consolidated = consolidation_state.last_consolidated
+        if self.compact_consolidated(session):
+            self.save(session)
+
+    def compact_consolidated(self, session: Session) -> bool:
+        """Physically drop already-consolidated prefix messages from active session state."""
+        consolidated_count = max(0, min(session.last_consolidated, len(session.messages)))
+        if consolidated_count <= 0:
+            return False
+
+        self._sync_transcript_through_active_tail(session)
+        session.messages = list(session.messages[consolidated_count:])
+        session.last_consolidated = 0
+        session.transcript_synced_count = min(
+            session.transcript_synced_count - consolidated_count,
+            len(session.messages),
+        )
+        session.updated_at = datetime.now()
+        return True
 
     def append_entries(self, session: Session, entries: list[dict[str, object]]) -> None:
         """Append normalized session entries through the session-store interface."""
+        if not entries:
+            return
+
+        self._sync_transcript_through_active_tail(session)
+        accepted_only = max(0, min(session.accepted_transcript_only_count, len(entries)))
+        if accepted_only < len(entries):
+            self.transcript_store.append_entries(session.key, entries[accepted_only:])
         session.messages.extend(entries)
+        session.transcript_synced_count = len(session.messages)
+        session.accepted_transcript_only_count = 0
         session.updated_at = datetime.now()
+
+    def record_accepted_user_message(
+        self,
+        session: Session,
+        *,
+        content: str,
+        media: list[str],
+        timestamp: Any,
+    ) -> None:
+        """Eagerly record an accepted user message into transcript before the turn finishes."""
+        self._sync_transcript_through_active_tail(session)
+
+        entry_content: str | list[dict[str, Any]] = content
+        if media:
+            content_blocks: list[dict[str, Any]] = []
+            if content:
+                content_blocks.append({"type": "text", "text": content})
+            content_blocks.extend(
+                {"type": "image_url", "image_url": {"url": item}}
+                for item in media
+            )
+            entry_content = content_blocks
+
+        transcript_entry = {
+            "role": "user",
+            "content": entry_content,
+            "timestamp": timestamp.isoformat() if isinstance(timestamp, datetime) else str(timestamp),
+        }
+        self.transcript_store.append_entries(session.key, [transcript_entry])
+        session.accepted_transcript_only_count += 1
 
     def persist_turn_messages(
         self,
@@ -148,6 +234,7 @@ class JsonlSessionStore:
             metadata = {}
             created_at = None
             last_consolidated = 0
+            transcript_synced_count = 0
 
             with open(path, encoding="utf-8") as f:
                 for line in f:
@@ -165,6 +252,7 @@ class JsonlSessionStore:
                             else None
                         )
                         last_consolidated = data.get("last_consolidated", 0)
+                        transcript_synced_count = data.get("transcript_synced_count", 0)
                     else:
                         messages.append(data)
 
@@ -174,6 +262,7 @@ class JsonlSessionStore:
                 created_at=created_at or datetime.now(),
                 metadata=metadata,
                 last_consolidated=last_consolidated,
+                transcript_synced_count=transcript_synced_count,
             )
         except Exception as e:
             logger.warning("Failed to load session {}: {}", key, e)
@@ -191,6 +280,7 @@ class JsonlSessionStore:
                 "updated_at": session.updated_at.isoformat(),
                 "metadata": session.metadata,
                 "last_consolidated": session.last_consolidated,
+                "transcript_synced_count": session.transcript_synced_count,
             }
             f.write(json.dumps(metadata_line, ensure_ascii=False) + "\n")
             for msg in session.messages:

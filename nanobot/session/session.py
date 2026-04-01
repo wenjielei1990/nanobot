@@ -10,11 +10,11 @@ class Session:
     """
     A conversation session.
 
-    Stores messages in JSONL format for easy reading and persistence.
+    Stores the active session state used for L1 history and persistence.
 
-    Important: Messages are append-only for LLM cache efficiency.
-    The consolidation process writes summaries to MEMORY.md/HISTORY.md
-    but does NOT modify the messages list or get_history() output.
+    During normal turns, new messages append to ``messages``.
+    After successful consolidation, older consolidated prefixes may be
+    physically compacted away so the active session stays bounded.
     """
 
     key: str  # channel:chat_id
@@ -22,7 +22,9 @@ class Session:
     created_at: datetime = field(default_factory=datetime.now)
     updated_at: datetime = field(default_factory=datetime.now)
     metadata: dict[str, Any] = field(default_factory=dict)
-    last_consolidated: int = 0  # Number of messages already consolidated to files
+    last_consolidated: int = 0  # Number of active messages already consolidated
+    transcript_synced_count: int = 0  # Number of active messages durably appended to transcript
+    accepted_transcript_only_count: int = 0  # Accepted user entries written to transcript only
 
     def add_message(self, role: str, content: str, **kwargs: Any) -> None:
         """Add a message to the session."""
@@ -53,4 +55,6 @@ class Session:
         """Clear all messages and reset session to initial state."""
         self.messages = []
         self.last_consolidated = 0
+        self.transcript_synced_count = 0
+        self.accepted_transcript_only_count = 0
         self.updated_at = datetime.now()

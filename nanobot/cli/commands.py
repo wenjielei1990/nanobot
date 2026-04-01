@@ -308,11 +308,16 @@ def _build_agent_runtime(
     from nanobot.bus.queue import MessageBus
     from nanobot.cron.service import CronService
     from nanobot.session.jsonl_session_store import JsonlSessionStore
+    from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 
     bus = MessageBus()
     provider = _make_provider(config)
     llm_options = _make_llm_options(config)
-    session_store = JsonlSessionStore(config.workspace_path)
+    transcript_store = JsonlTranscriptStore(config.workspace_path)
+    session_store = JsonlSessionStore(
+        config.workspace_path,
+        transcript_store=transcript_store,
+    )
     cron = CronService(cron_store_path or config.workspace_path / "cron" / "jobs.json")
 
     subagents = SubagentManager(

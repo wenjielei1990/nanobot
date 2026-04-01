@@ -33,12 +33,6 @@ class RuntimeEventNormalizer:
         """Render a runtime event into the current bus OutboundMessage shape."""
         metadata = dict(event.metadata)
         metadata["_runtime_event_type"] = event.event_type
-        if event.event_type == "progress":
-            metadata["_progress"] = True
-        elif event.event_type == "turn.complete":
-            metadata["_completion"] = True
-        elif event.event_type == "error":
-            metadata["_error"] = True
         return OutboundMessage(
             channel=event.channel,
             chat_id=event.chat_id,
@@ -55,12 +49,6 @@ class RuntimeEventNormalizer:
         raw_type = metadata.get("_runtime_event_type")
         if isinstance(raw_type, str) and raw_type in _RUNTIME_EVENT_TYPES:
             event_type: RuntimeEventType = raw_type  # type: ignore[assignment]
-        elif metadata.get("_progress"):
-            event_type = "progress"
-        elif metadata.get("_completion"):
-            event_type = "turn.complete"
-        elif metadata.get("_error"):
-            event_type = "error"
         else:
             event_type = "assistant.final"
         return RuntimeEvent(

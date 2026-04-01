@@ -9,6 +9,7 @@ from nanobot.core.contracts import (
     MemoryQuery,
     MemoryQueryPlanner,
     SessionStore,
+    TranscriptStore,
 )
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
@@ -26,4 +27,5 @@ __all__ = [
     "RuntimeEventNormalizer",
     "RuntimeMessage",
     "SessionStore",
+    "TranscriptStore",
 ]

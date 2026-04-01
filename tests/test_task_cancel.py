@@ -146,8 +146,8 @@ class TestDispatch:
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
 
         assert out.content == ""
-        assert out.metadata.get("_completion") is True
         assert out.metadata.get("_runtime_event_type") == "turn.complete"
+        assert "_completion" not in out.metadata
 
     @pytest.mark.asyncio
     async def test_session_lock_serializes(self):

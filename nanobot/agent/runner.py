@@ -131,6 +131,15 @@ class AgentRunner:
             # tool singletons can read them without touching shared state.
             ctx_channel.set(msg.channel)
             ctx_chat_id.set(msg.chat_id)
+            if msg.channel != "system":
+                session = self._loop.session_store.get_or_create(msg.session_key)
+                self._loop.session_store.record_accepted_user_message(
+                    session,
+                    content=msg.content,
+                    media=list(msg.media),
+                    timestamp=msg.timestamp,
+                )
+
             ctx_message_id.set(msg.metadata.get("message_id") if msg.metadata else None)
 
             return await self._loop._process_message(

@@ -88,6 +88,15 @@ class SessionStore(Protocol):
 
     def append_entries(self, session: Any, entries: list[dict[str, Any]]) -> None: ...
 
+    def record_accepted_user_message(
+        self,
+        session: Any,
+        *,
+        content: str,
+        media: list[str],
+        timestamp: Any,
+    ) -> None: ...
+
     def persist_turn_messages(
         self,
         session: Any,
@@ -105,6 +114,14 @@ class SessionStore(Protocol):
     def invalidate(self, key: str) -> None: ...
 
     def reset(self, session: Any) -> None: ...
+
+
+class TranscriptStore(Protocol):
+    """Exact-history transcript persistence contract."""
+
+    def append_entries(self, key: str, entries: list[dict[str, Any]]) -> None: ...
+
+    def read_entries(self, key: str) -> list[dict[str, Any]]: ...
 
 
 class MemoryBackend(Protocol):
