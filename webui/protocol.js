@@ -1,0 +1,64 @@
+export const DEFAULT_WS_URL = "ws://127.0.0.1:18791";
+
+export function randomId(prefix = "") {
+  const value =
+    typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+  return prefix ? `${prefix}${value}` : value;
+}
+
+export function makeSessionStart(sessionId) {
+  return {
+    event_type: "session.start",
+    session_id: sessionId,
+    payload: {},
+  };
+}
+
+export function makeUserMessage({ sessionId, text, media = [], turnId, traceId }) {
+  return {
+    event_type: "user.message",
+    session_id: sessionId,
+    turn_id: turnId,
+    trace_id: traceId,
+    payload: {
+      text,
+      sender_id: "browser-user",
+      channel: "ws",
+      chat_id: sessionId,
+      media,
+    },
+    metadata: {
+      source: "local-web-ui",
+    },
+  };
+}
+
+export function parseEvent(raw) {
+  const event = typeof raw === "string" ? JSON.parse(raw) : raw;
+  return {
+    eventType: event.event_type,
+    sessionId: event.session_id || null,
+    turnId: event.turn_id || null,
+    traceId: event.trace_id || null,
+    seq: typeof event.seq === "number" ? event.seq : null,
+    payload: event.payload || {},
+    metadata: event.metadata || {},
+    raw: event,
+  };
+}
+
+export function isTurnTerminal(event) {
+  return event.eventType === "assistant.final" || event.eventType === "turn.complete";
+}
+
+export function extractText(event) {
+  return typeof event.payload?.text === "string" ? event.payload.text : "";
+}
+
+export function extractMedia(event) {
+  return Array.isArray(event.payload?.media)
+    ? event.payload.media.filter((item) => typeof item === "string")
+    : [];
+}

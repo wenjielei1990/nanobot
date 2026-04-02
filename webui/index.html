@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>nanobot local debug UI</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="shell">
+      <aside class="sidebar">
+        <div class="brand">
+          <div class="brand-mark">nb</div>
+          <div>
+            <h1>nanobot</h1>
+            <p>Local debug UI</p>
+          </div>
+        </div>
+
+        <section class="panel">
+          <label class="field-label" for="ws-url">WS URL</label>
+          <div class="row">
+            <input id="ws-url" class="text-input" type="text" />
+            <button id="connect-btn" class="button">Connect</button>
+          </div>
+          <p id="connection-state" class="status disconnected">Disconnected</p>
+        </section>
+
+        <section class="panel">
+          <div class="panel-header">
+            <h2>Chats</h2>
+            <button id="new-chat-btn" class="button button-subtle">New Chat</button>
+          </div>
+          <div id="chat-list" class="chat-list"></div>
+        </section>
+      </aside>
+
+      <main class="main">
+        <header class="main-header">
+          <div>
+            <p class="eyebrow">Active Session</p>
+            <h2 id="active-chat-title">No chat selected</h2>
+          </div>
+          <div id="active-chat-meta" class="main-meta"></div>
+        </header>
+
+        <section id="transcript" class="transcript" aria-live="polite"></section>
+
+        <section class="composer">
+          <div id="attachment-preview" class="attachment-preview hidden"></div>
+          <textarea
+            id="composer-input"
+            class="composer-input"
+            rows="4"
+            placeholder="Type a message for nanobot..."
+          ></textarea>
+          <div class="composer-actions">
+            <label class="button button-subtle file-button" for="image-input">
+              Attach image
+            </label>
+            <input id="image-input" type="file" accept="image/*" hidden />
+            <div class="spacer"></div>
+            <button id="send-btn" class="button button-primary">Send</button>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <template id="message-template">
+      <article class="message">
+        <div class="message-meta"></div>
+        <div class="message-body"></div>
+      </article>
+    </template>
+
+    <script type="module" src="./app.js"></script>
+  </body>
+</html>

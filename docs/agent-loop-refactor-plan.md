@@ -80,6 +80,38 @@ Target File: `nanobot/agent/loop.py`
   * **现状：** `nanobot agent` 与 `nanobot serve` 中存在大段重复的 runtime 组装代码（provider、tools、subagents、mcp_manager、runner）。
   * **目标：** 抽取统一的 runtime builder / factory，减少初始化路径漂移。
 
+### 2.8 下一阶段能力化任务 (Next-Phase Runtime Tasks)
+在当前这轮 runner / loop / session / transcript 重构基本收口后，后续更值得投入的将不再是“继续拆主干”，而是补齐框架闭环与可观测性：
+
+* **Transcript-backed recovery：**
+  * **现状：** 目前 `TranscriptStore` 已经成为完整原始历史的精确日志，`SessionStore` 则收敛成 active checkpoint；但在 checkpoint 丢失、过旧、或中途崩溃时，系统还缺少一个从 transcript 重建 active session 的明确恢复路径。
+  * **目标：** 设计并实现 “snapshot-first, transcript-backed recovery”：
+    * 优先从 session checkpoint 恢复 active state；
+    * 在必要时回退到 transcript 重建最近 working set；
+    * 为未来的 `resume` / crash recovery 打下完整闭环。
+
+* **Preflight observability / tracing：**
+  * **现状：** `QueryPreflightPipeline` 已经被显式化，但目前它的运行结果主要停留在内部对象中，缺少统一的 trace / log / timing 观测面。
+  * **目标：** 为 preflight 各 stage 提供更清楚的观测能力，包括但不限于：
+    * stage timing
+    * history count
+    * memory query mode
+    * external memory count
+    * runtime message count
+    这样未来接入 compact hint、budget guard、retrieval fallback 时不会变成黑盒。
+
+* **Prompt 内容外置：**
+  * **现状：** `DefaultContextAssembler` 的职责边界已经比较清楚，但 prompt 的大段静态文本仍然嵌在代码中，不利于高频 prompt 调试和版本化。
+  * **目标：** 将 prompt 内容从 assembler 代码中分离出去，保留 `ContextAssembler` 只负责：
+    * section orchestration
+    * variable injection
+    * runtime context assembly
+    以便后续更容易迭代系统提示词和风格策略。
+
+* **Dispatcher 内部语义统一：**
+  * **现状：** 主干输入/输出目前已经统一到 `RuntimeRequest` / `RuntimeEvent`，但 `CommandDispatcher` 仍然直接返回 `OutboundMessage`，导致内部层和外层协议层在 command path 上仍有一处未完全对齐。
+  * **目标：** 视需要逐步让 dispatcher 也返回内部事件语义，再由 runner 统一转换到 `OutboundMessage`，从而让整条内部主路径彻底与 transport envelope 解耦。
+
 ## 3. 预期收益与验收
 
 **完成后预期的架构表现：**
