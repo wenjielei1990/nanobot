@@ -119,6 +119,14 @@ class TranscriptStore(Protocol):
         timestamp: Any,
     ) -> None: ...
 
+    def append_runtime_messages(
+        self,
+        key: str,
+        messages: list[RuntimeMessage],
+        *,
+        skip: int,
+    ) -> None: ...
+
     def append_entries(self, key: str, entries: list[dict[str, Any]]) -> None: ...
 
     def read_entries(self, key: str) -> list[dict[str, Any]]: ...

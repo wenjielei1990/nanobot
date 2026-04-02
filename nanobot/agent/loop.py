@@ -240,33 +240,6 @@ class AgentLoop:
     # ------------------------------------------------------------------
     # Core message processing
     # ------------------------------------------------------------------
-
-    def _append_transcript_entries(
-        self,
-        *,
-        session_key: str,
-        entries: list[dict[str, Any]],
-    ) -> None:
-        """Append exact transcript entries when present."""
-        if entries:
-            self.transcript_store.append_entries(session_key, entries)
-
-    def _append_turn_transcript(
-        self,
-        *,
-        session_key: str,
-        all_messages: list[RuntimeMessage],
-        history_count: int,
-        include_current_user: bool,
-    ) -> None:
-        """Append exact turn messages to transcript from runtime output."""
-        turn_messages = MessageNormalizer.to_message_dicts(all_messages)
-        skip = 1 + history_count + (0 if include_current_user else 1)
-        self._append_transcript_entries(
-            session_key=session_key,
-            entries=[dict(entry) for entry in turn_messages[skip:]],
-        )
-
     async def _process_message(
         self,
         msg: InboundMessage,
@@ -345,11 +318,10 @@ class AgentLoop:
         if final_content is None and not is_system:
             final_content = "I've completed processing but have no response to give."
 
-        self._append_turn_transcript(
-            session_key=session_key_value,
-            all_messages=all_msgs,
-            history_count=len(prepared_turn.history),
-            include_current_user=is_system,
+        self.transcript_store.append_runtime_messages(
+            session_key_value,
+            all_msgs,
+            skip=1 + len(prepared_turn.history) + (0 if is_system else 1),
         )
         self._save_turn(
             session,

@@ -7,6 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.utils.helpers import ensure_dir, safe_filename
 
 
@@ -47,6 +48,17 @@ class JsonlTranscriptStore:
             "timestamp": timestamp.isoformat() if isinstance(timestamp, datetime) else str(timestamp),
         }
         self.append_entries(key, [entry])
+
+    def append_runtime_messages(
+        self,
+        key: str,
+        messages: list[RuntimeMessage],
+        *,
+        skip: int,
+    ) -> None:
+        """Append exact transcript entries from runtime messages."""
+        entries = [dict(entry) for entry in MessageNormalizer.to_message_dicts(messages[skip:])]
+        self.append_entries(key, entries)
 
     def append_entries(self, key: str, entries: list[dict[str, Any]]) -> None:
         """Append exact transcript entries for a session."""

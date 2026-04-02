@@ -12,7 +12,7 @@ from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner, HeuristicMem
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import ConsolidationState, MemoryItem, MemoryQuery
 from nanobot.core.contracts import LLMOptions
-from nanobot.core.runtime_messages import RuntimeMessage
+from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.providers.base import LLMResponse, ToolCallRequest
 from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
@@ -50,6 +50,18 @@ class _RecordingTranscriptStore:
 
     def append_entries(self, key: str, entries: list[dict]) -> None:
         self.entries_by_key.setdefault(key, []).extend(dict(entry) for entry in entries)
+
+    def append_runtime_messages(
+        self,
+        key: str,
+        messages: list[RuntimeMessage],
+        *,
+        skip: int,
+    ) -> None:
+        self.append_entries(
+            key,
+            [dict(entry) for entry in MessageNormalizer.to_message_dicts(messages[skip:])],
+        )
 
     def read_entries(self, key: str) -> list[dict]:
         return list(self.entries_by_key.get(key, []))
