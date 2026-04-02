@@ -241,26 +241,6 @@ class AgentLoop:
     # Core message processing
     # ------------------------------------------------------------------
 
-    @staticmethod
-    def _build_raw_user_transcript_entry(msg: InboundMessage) -> dict[str, Any]:
-        """Build an exact transcript entry for the accepted inbound user message."""
-        entry_content: str | list[dict[str, Any]] = msg.content
-        if msg.media:
-            content_blocks: list[dict[str, Any]] = []
-            if msg.content:
-                content_blocks.append({"type": "text", "text": msg.content})
-            content_blocks.extend(
-                {"type": "image_url", "image_url": {"url": item}}
-                for item in msg.media
-            )
-            entry_content = content_blocks
-
-        return {
-            "role": "user",
-            "content": entry_content,
-            "timestamp": msg.timestamp.isoformat(),
-        }
-
     def _append_transcript_entries(
         self,
         *,
@@ -313,9 +293,11 @@ class AgentLoop:
             key = f"{channel}:{chat_id}"
 
         if not is_system:
-            self._append_transcript_entries(
-                session_key=key,
-                entries=[self._build_raw_user_transcript_entry(msg)],
+            self.transcript_store.append_user_message(
+                key,
+                content=msg.content,
+                media=list(msg.media),
+                timestamp=msg.timestamp,
             )
 
         session = self.session_store.get_or_create(key)

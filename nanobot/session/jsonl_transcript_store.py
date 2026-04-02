@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,6 +20,33 @@ class JsonlTranscriptStore:
     def _get_transcript_path(self, key: str) -> Path:
         safe_key = safe_filename(key.replace(":", "_"))
         return self.transcripts_dir / f"{safe_key}.jsonl"
+
+    def append_user_message(
+        self,
+        key: str,
+        *,
+        content: str,
+        media: list[str],
+        timestamp: Any,
+    ) -> None:
+        """Append an accepted raw user message to the transcript."""
+        entry_content: str | list[dict[str, Any]] = content
+        if media:
+            content_blocks: list[dict[str, Any]] = []
+            if content:
+                content_blocks.append({"type": "text", "text": content})
+            content_blocks.extend(
+                {"type": "image_url", "image_url": {"url": item}}
+                for item in media
+            )
+            entry_content = content_blocks
+
+        entry = {
+            "role": "user",
+            "content": entry_content,
+            "timestamp": timestamp.isoformat() if isinstance(timestamp, datetime) else str(timestamp),
+        }
+        self.append_entries(key, [entry])
 
     def append_entries(self, key: str, entries: list[dict[str, Any]]) -> None:
         """Append exact transcript entries for a session."""

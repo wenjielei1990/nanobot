@@ -22,6 +22,32 @@ class _RecordingTranscriptStore:
     def __init__(self) -> None:
         self.entries_by_key: dict[str, list[dict]] = {}
 
+    def append_user_message(
+        self,
+        key: str,
+        *,
+        content: str,
+        media: list[str],
+        timestamp,
+    ) -> None:
+        entry_content: str | list[dict] = content
+        if media:
+            blocks: list[dict] = []
+            if content:
+                blocks.append({"type": "text", "text": content})
+            blocks.extend({"type": "image_url", "image_url": {"url": item}} for item in media)
+            entry_content = blocks
+        self.append_entries(
+            key,
+            [
+                {
+                    "role": "user",
+                    "content": entry_content,
+                    "timestamp": str(timestamp),
+                }
+            ],
+        )
+
     def append_entries(self, key: str, entries: list[dict]) -> None:
         self.entries_by_key.setdefault(key, []).extend(dict(entry) for entry in entries)
 
@@ -90,14 +116,15 @@ def test_session_store_contract_supports_append_history_and_reset(tmp_path: Path
 def test_transcript_store_contract_appends_exact_entries(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     transcript_store = JsonlTranscriptStore(workspace)
+    transcript_store.append_user_message(
+        "cli:direct",
+        content="hello transcript",
+        media=[],
+        timestamp="2026-03-27T10:00:00",
+    )
     transcript_store.append_entries(
         "cli:direct",
         [
-            {
-                "role": "user",
-                "content": "hello transcript",
-                "timestamp": "2026-03-27T10:00:00",
-            },
             {
                 "role": "assistant",
                 "content": "hi there",

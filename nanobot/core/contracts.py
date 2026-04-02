@@ -110,6 +110,15 @@ class SessionStore(Protocol):
 class TranscriptStore(Protocol):
     """Exact-history transcript persistence contract."""
 
+    def append_user_message(
+        self,
+        key: str,
+        *,
+        content: str,
+        media: list[str],
+        timestamp: Any,
+    ) -> None: ...
+
     def append_entries(self, key: str, entries: list[dict[str, Any]]) -> None: ...
 
     def read_entries(self, key: str) -> list[dict[str, Any]]: ...
