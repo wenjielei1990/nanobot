@@ -23,6 +23,7 @@ from nanobot.agent.context_vars import ctx_msg_sent_in_turn
 from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
+from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.subagent import SubagentManager
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.events import InboundMessage
@@ -74,6 +75,7 @@ class AgentLoop:
         memory_query: MemoryQuery | None = None,
         memory_query_planner: MemoryQueryPlanner | None = None,
         context_assembler: ContextAssembler | None = None,
+        query_preflight_pipeline: QueryPreflightPipeline | None = None,
         mcp_manager: "McpManager | None" = None,
         channels_config: ChannelsConfig | None = None,
         tools: ToolRegistry | None = None,
@@ -96,6 +98,13 @@ class AgentLoop:
         self.memory_query = memory_query or getattr(
             self.memory_query_planner, "default_query", MemoryQuery()
         )
+        self.query_preflight_pipeline = query_preflight_pipeline or QueryPreflightPipeline(
+            session_store=self.session_store,
+            memory_query_planner=self.memory_query_planner,
+            memory_backend=self.memory_backend,
+            context_assembler=self.context_assembler,
+            memory_window=self.memory_window,
+        )
         self.tools = tools or ToolRegistry()
         self.subagents = subagents or SubagentManager(
             provider=provider,
@@ -112,20 +121,6 @@ class AgentLoop:
             provider=self.provider,
             model=self.llm_options.model,
             memory_window=self.memory_window,
-        )
-
-    def _plan_memory_query(
-        self,
-        *,
-        session_key: str,
-        user_text: str,
-        l1_history: list[dict[str, Any]],
-    ) -> MemoryQuery:
-        """Plan retrieval policy for the current turn."""
-        return self.memory_query_planner.plan(
-            session_key=session_key,
-            user_text=user_text,
-            l1_history=l1_history,
         )
 
     async def _run_agent_loop(
@@ -278,26 +273,12 @@ class AgentLoop:
         if not is_system:
             ctx_msg_sent_in_turn.set(False)
 
-        history = self.session_store.get_history(session, max_messages=self.memory_window)
-        memory_query = self._plan_memory_query(
+        prepared_turn = self.query_preflight_pipeline.prepare(
+            session=session,
             session_key=session_key_value,
-            user_text=msg.content,
-            l1_history=history,
-        )
-        external_memory = self.memory_backend.get_context_memory(
-            session_key=session_key_value,
-            user_text=msg.content,
-            l1_history=history,
-            query=memory_query,
-        )
-
-        initial_messages = self.context_assembler.build_runtime_messages(
-            history=history,
-            current_message=msg.content,
-            media=msg.media if msg.media else None,
             channel=channel,
             chat_id=chat_id,
-            external_memory=external_memory,
+            message=msg,
         )
 
         async def _bus_progress(content: str, *, tool_hint: bool = False) -> None:
@@ -319,14 +300,18 @@ class AgentLoop:
             )
 
         final_content, _, all_msgs = await self._run_agent_loop(
-            initial_messages,
+            prepared_turn.runtime_messages,
             on_progress=on_progress or _bus_progress,
         )
 
         if final_content is None and not is_system:
             final_content = "I've completed processing but have no response to give."
 
-        self._save_turn(session, MessageNormalizer.to_message_dicts(all_msgs), 1 + len(history))
+        self._save_turn(
+            session,
+            MessageNormalizer.to_message_dicts(all_msgs),
+            1 + len(prepared_turn.history),
+        )
         self.session_store.save(session)
 
         if is_system:
