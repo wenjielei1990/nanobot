@@ -26,7 +26,7 @@ from loguru import logger
 from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_message_id
 from nanobot.agent.dispatcher import CommandDispatcher
 from nanobot.agent.loop import AgentLoop
-from nanobot.bus.events import InboundMessage, OutboundMessage
+from nanobot.bus.events import InboundMessage
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 
 
@@ -105,16 +105,14 @@ class AgentRunner:
 
         task.add_done_callback(_on_done)
 
-    def _build_completion_message(self, msg: InboundMessage) -> OutboundMessage:
+    def _build_completion_event(self, msg: InboundMessage) -> RuntimeEvent:
         """Build an explicit completion signal for transports that need turn-finalization."""
-        return RuntimeEventNormalizer.to_outbound_message(
-            RuntimeEvent(
-                event_type="turn.complete",
-                channel=msg.channel,
-                chat_id=msg.chat_id,
-                content="",
-                metadata=dict(msg.metadata or {}),
-            )
+        return RuntimeEvent(
+            event_type="turn.complete",
+            channel=msg.channel,
+            chat_id=msg.chat_id,
+            content="",
+            metadata=dict(msg.metadata or {}),
         )
 
     async def _invoke_loop_under_session_lock(
@@ -122,7 +120,7 @@ class AgentRunner:
         msg: InboundMessage,
         *,
         on_progress: Callable[[str], Awaitable[None]] | None = None,
-    ) -> OutboundMessage | None:
+    ) -> RuntimeEvent | None:
         """Run the cognitive engine under the per-session lock with routing context set."""
         session_lock = self._get_session_lock(msg.session_key)
 
@@ -131,6 +129,8 @@ class AgentRunner:
             # tool singletons can read them without touching shared state.
             ctx_channel.set(msg.channel)
             ctx_chat_id.set(msg.chat_id)
+            ctx_message_id.set(msg.metadata.get("message_id") if msg.metadata else None)
+
             if msg.channel != "system":
                 session = self._loop.session_store.get_or_create(msg.session_key)
                 self._loop.session_store.record_accepted_user_message(
@@ -139,8 +139,6 @@ class AgentRunner:
                     media=list(msg.media),
                     timestamp=msg.timestamp,
                 )
-
-            ctx_message_id.set(msg.metadata.get("message_id") if msg.metadata else None)
 
             return await self._loop._process_message(
                 msg,
@@ -222,9 +220,13 @@ class AgentRunner:
         try:
             response = await self._invoke_loop_under_session_lock(msg)
             if response is not None:
-                await self._loop.bus.publish_outbound(response)
+                await self._loop.bus.publish_outbound(
+                    RuntimeEventNormalizer.to_outbound_message(response)
+                )
             else:
-                await self._loop.bus.publish_outbound(self._build_completion_message(msg))
+                await self._loop.bus.publish_outbound(
+                    RuntimeEventNormalizer.to_outbound_message(self._build_completion_event(msg))
+                )
         except asyncio.CancelledError:
             logger.info("Task cancelled for session {}", msg.session_key)
             raise

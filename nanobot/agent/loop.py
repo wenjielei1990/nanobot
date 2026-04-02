@@ -25,7 +25,7 @@ from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
 from nanobot.agent.subagent import SubagentManager
 from nanobot.agent.tools.registry import ToolRegistry
-from nanobot.bus.events import InboundMessage, OutboundMessage
+from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import (
     ContextAssembler,
@@ -247,7 +247,7 @@ class AgentLoop:
         msg: InboundMessage,
         session_key: str | None = None,
         on_progress: Callable[[str], Awaitable[None]] | None = None,
-    ) -> OutboundMessage | None:
+    ) -> RuntimeEvent | None:
         """Process a single inbound message and return the response."""
         is_system = msg.channel == "system"
 
@@ -330,13 +330,11 @@ class AgentLoop:
         self.session_store.save(session)
 
         if is_system:
-            return RuntimeEventNormalizer.to_outbound_message(
-                RuntimeEvent(
-                    event_type="assistant.final",
-                    channel=channel,
-                    chat_id=chat_id,
-                    content=final_content or "Background task completed.",
-                )
+            return RuntimeEvent(
+                event_type="assistant.final",
+                channel=channel,
+                chat_id=chat_id,
+                content=final_content or "Background task completed.",
             )
 
         if ctx_msg_sent_in_turn.get():
@@ -344,14 +342,12 @@ class AgentLoop:
 
         preview = final_content[:120] + "..." if len(final_content) > 120 else final_content
         logger.info("Response to {}:{}: {}", channel, msg.sender_id, preview)
-        return RuntimeEventNormalizer.to_outbound_message(
-            RuntimeEvent(
-                event_type="assistant.final",
-                channel=channel,
-                chat_id=chat_id,
-                content=final_content,
-                metadata=msg.metadata or {},
-            )
+        return RuntimeEvent(
+            event_type="assistant.final",
+            channel=channel,
+            chat_id=chat_id,
+            content=final_content,
+            metadata=msg.metadata or {},
         )
 
     def _save_turn(self, session: Any, messages: list[dict], skip: int) -> None:

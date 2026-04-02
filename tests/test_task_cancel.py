@@ -8,6 +8,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_message_id
+from nanobot.core.runtime_events import RuntimeEvent
 
 
 def _make_runner():
@@ -123,16 +124,49 @@ class TestHandleStop:
 class TestDispatch:
     @pytest.mark.asyncio
     async def test_dispatch_processes_and_publishes(self):
-        from nanobot.bus.events import InboundMessage, OutboundMessage
+        from nanobot.bus.events import InboundMessage
 
         runner, bus = _make_runner()
         msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="hello")
         runner._loop._process_message = AsyncMock(
-            return_value=OutboundMessage(channel="test", chat_id="c1", content="hi")
+            return_value=RuntimeEvent(
+                event_type="assistant.final",
+                channel="test",
+                chat_id="c1",
+                content="hi",
+            )
         )
         await runner._dispatch(msg)
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
         assert out.content == "hi"
+
+    @pytest.mark.asyncio
+    async def test_dispatch_records_accepted_user_message_before_loop(self):
+        from nanobot.bus.events import InboundMessage
+
+        runner, bus = _make_runner()
+        del bus
+        session = object()
+        runner._loop.session_store.get_or_create.return_value = session
+        runner._loop.session_store.record_accepted_user_message = MagicMock()
+        runner._loop._process_message = AsyncMock(
+            return_value=RuntimeEvent(
+                event_type="assistant.final",
+                channel="test",
+                chat_id="c1",
+                content="hi",
+            )
+        )
+        msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="hello")
+
+        await runner._dispatch(msg)
+
+        runner._loop.session_store.record_accepted_user_message.assert_called_once_with(
+            session,
+            content="hello",
+            media=[],
+            timestamp=msg.timestamp,
+        )
 
     @pytest.mark.asyncio
     async def test_dispatch_emits_explicit_completion_when_response_suppressed(self):
@@ -152,7 +186,7 @@ class TestDispatch:
     @pytest.mark.asyncio
     async def test_session_lock_serializes(self):
         """Messages to the same session are serialized by the per-session lock."""
-        from nanobot.bus.events import InboundMessage, OutboundMessage
+        from nanobot.bus.events import InboundMessage
 
         runner, bus = _make_runner()
         order = []
@@ -161,7 +195,12 @@ class TestDispatch:
             order.append(f"start-{m.content}")
             await asyncio.sleep(0.05)
             order.append(f"end-{m.content}")
-            return OutboundMessage(channel="test", chat_id="c1", content=m.content)
+            return RuntimeEvent(
+                event_type="assistant.final",
+                channel="test",
+                chat_id="c1",
+                content=m.content,
+            )
 
         runner._loop._process_message = mock_process
         msg1 = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="a")
@@ -175,7 +214,7 @@ class TestDispatch:
     @pytest.mark.asyncio
     async def test_different_sessions_run_concurrently(self):
         """Messages to different sessions are NOT serialized — they run concurrently."""
-        from nanobot.bus.events import InboundMessage, OutboundMessage
+        from nanobot.bus.events import InboundMessage
 
         runner, bus = _make_runner()
         order = []
@@ -184,7 +223,12 @@ class TestDispatch:
             order.append(f"start-{m.content}")
             await asyncio.sleep(0.05)
             order.append(f"end-{m.content}")
-            return OutboundMessage(channel=m.channel, chat_id=m.chat_id, content=m.content)
+            return RuntimeEvent(
+                event_type="assistant.final",
+                channel=m.channel,
+                chat_id=m.chat_id,
+                content=m.content,
+            )
 
         runner._loop._process_message = mock_process
         msg1 = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="a")
@@ -200,8 +244,6 @@ class TestDispatch:
     @pytest.mark.asyncio
     async def test_process_direct_serializes_same_session(self):
         """process_direct should use the same per-session locking model as _dispatch."""
-        from nanobot.bus.events import OutboundMessage
-
         runner, bus = _make_runner()
         del bus
         order = []
@@ -210,7 +252,12 @@ class TestDispatch:
             order.append(f"start-{m.content}")
             await asyncio.sleep(0.05)
             order.append(f"end-{m.content}")
-            return OutboundMessage(channel=m.channel, chat_id=m.chat_id, content=m.content)
+            return RuntimeEvent(
+                event_type="assistant.final",
+                channel=m.channel,
+                chat_id=m.chat_id,
+                content=m.content,
+            )
 
         runner._loop._process_message = mock_process
 
@@ -222,8 +269,6 @@ class TestDispatch:
 
     @pytest.mark.asyncio
     async def test_process_direct_sets_routing_context(self):
-        from nanobot.bus.events import OutboundMessage
-
         runner, bus = _make_runner()
         del bus
         seen = {}
@@ -234,7 +279,12 @@ class TestDispatch:
             seen["chat_id"] = ctx_chat_id.get()
             seen["message_id"] = ctx_message_id.get()
             seen["session_key"] = m.session_key
-            return OutboundMessage(channel=m.channel, chat_id=m.chat_id, content="ok")
+            return RuntimeEvent(
+                event_type="assistant.final",
+                channel=m.channel,
+                chat_id=m.chat_id,
+                content="ok",
+            )
 
         runner._loop._process_message = mock_process
 
