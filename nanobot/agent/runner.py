@@ -27,6 +27,7 @@ from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_message_id
 from nanobot.agent.dispatcher import CommandDispatcher
 from nanobot.agent.loop import AgentLoop
 from nanobot.bus.events import InboundMessage
+from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 
 
@@ -105,37 +106,33 @@ class AgentRunner:
 
         task.add_done_callback(_on_done)
 
-    def _build_completion_event(self, msg: InboundMessage) -> RuntimeEvent:
+    def _build_completion_event(self, request: RuntimeRequest) -> RuntimeEvent:
         """Build an explicit completion signal for transports that need turn-finalization."""
         return RuntimeEvent(
             event_type="turn.complete",
-            channel=msg.channel,
-            chat_id=msg.chat_id,
+            channel=request.channel,
+            chat_id=request.chat_id,
             content="",
-            metadata=dict(msg.metadata or {}),
+            metadata=dict(request.metadata or {}),
         )
 
     async def _invoke_loop_under_session_lock(
         self,
-        msg: InboundMessage,
+        request: RuntimeRequest,
         *,
         on_progress: Callable[[str], Awaitable[None]] | None = None,
     ) -> RuntimeEvent | None:
         """Run the cognitive engine under the per-session lock with routing context set."""
-        session_lock = self._get_session_lock(msg.session_key)
+        session_lock = self._get_session_lock(request.session_key)
 
         async with session_lock:
             # Brand the current coroutine with routing context so stateless
             # tool singletons can read them without touching shared state.
-            ctx_channel.set(msg.channel)
-            ctx_chat_id.set(msg.chat_id)
-            ctx_message_id.set(msg.metadata.get("message_id") if msg.metadata else None)
+            ctx_channel.set(request.channel)
+            ctx_chat_id.set(request.chat_id)
+            ctx_message_id.set(request.metadata.get("message_id") if request.metadata else None)
 
-            return await self._loop._process_message(
-                msg,
-                session_key=msg.session_key,
-                on_progress=on_progress,
-            )
+            return await self._loop._process_message(request, on_progress=on_progress)
 
     # ------------------------------------------------------------------
     # Public API
@@ -208,15 +205,19 @@ class AgentRunner:
                 await self._loop.bus.publish_outbound(cm_resp)
             return
 
+        request = RuntimeRequest.from_inbound(msg)
+
         try:
-            response = await self._invoke_loop_under_session_lock(msg)
+            response = await self._invoke_loop_under_session_lock(request)
             if response is not None:
                 await self._loop.bus.publish_outbound(
                     RuntimeEventNormalizer.to_outbound_message(response)
                 )
             else:
                 await self._loop.bus.publish_outbound(
-                    RuntimeEventNormalizer.to_outbound_message(self._build_completion_event(msg))
+                    RuntimeEventNormalizer.to_outbound_message(
+                        self._build_completion_event(request)
+                    )
                 )
         except asyncio.CancelledError:
             logger.info("Task cancelled for session {}", msg.session_key)
@@ -227,8 +228,8 @@ class AgentRunner:
                 RuntimeEventNormalizer.to_outbound_message(
                     RuntimeEvent(
                         event_type="error",
-                        channel=msg.channel,
-                        chat_id=msg.chat_id,
+                        channel=request.channel,
+                        chat_id=request.chat_id,
                         content="Sorry, I encountered an error.",
                     )
                 )
@@ -263,5 +264,6 @@ class AgentRunner:
         if handled:
             return cm_resp.content if cm_resp else ""
 
-        response = await self._invoke_loop_under_session_lock(msg, on_progress=on_progress)
+        request = RuntimeRequest.from_inbound(msg)
+        response = await self._invoke_loop_under_session_lock(request, on_progress=on_progress)
         return response.content if response else ""

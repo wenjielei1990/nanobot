@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from nanobot.core.contracts import LLMOptions
+from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.session.session import Session
 
@@ -526,8 +527,8 @@ class TestConsolidationDeduplicationGuard:
         loop.memory_coordinator._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
 
         msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
-        await loop._process_message(msg)
-        await loop._process_message(msg)
+        await loop._process_message(RuntimeRequest.from_inbound(msg))
+        await loop._process_message(RuntimeRequest.from_inbound(msg))
         await asyncio.sleep(0.1)
 
         assert consolidation_calls == 1, (
@@ -583,7 +584,7 @@ class TestConsolidationDeduplicationGuard:
         loop.memory_coordinator._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
 
         msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
-        await loop._process_message(msg)
+        await loop._process_message(RuntimeRequest.from_inbound(msg))
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
         await runner.command_dispatcher.dispatch(new_msg)
@@ -635,7 +636,7 @@ class TestConsolidationDeduplicationGuard:
         loop.memory_coordinator._consolidate_memory = _slow_consolidate  # type: ignore[method-assign]
 
         msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
-        await loop._process_message(msg)
+        await loop._process_message(RuntimeRequest.from_inbound(msg))
 
         await started.wait()
         assert len(loop.memory_coordinator._consolidation_tasks) == 1, (
@@ -692,7 +693,7 @@ class TestConsolidationDeduplicationGuard:
         loop.memory_coordinator._consolidate_memory = _slow_consolidate  # type: ignore[method-assign]
 
         msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
-        await loop._process_message(msg)
+        await loop._process_message(RuntimeRequest.from_inbound(msg))
 
         await started.wait()
         await loop.memory_coordinator.close()
@@ -752,7 +753,7 @@ class TestConsolidationDeduplicationGuard:
         loop.memory_coordinator._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
 
         msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
-        await loop._process_message(msg)
+        await loop._process_message(RuntimeRequest.from_inbound(msg))
         await started.wait()
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
@@ -873,7 +874,7 @@ class TestConsolidationDeduplicationGuard:
         loop.memory_coordinator._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
 
         msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
-        await loop._process_message(msg)
+        await loop._process_message(RuntimeRequest.from_inbound(msg))
         await started.wait()
 
         new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")

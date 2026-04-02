@@ -5,7 +5,6 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any
 
-from nanobot.bus.events import InboundMessage
 from nanobot.core.contracts import (
     ContextAssembler,
     MemoryBackend,
@@ -14,6 +13,7 @@ from nanobot.core.contracts import (
     MemoryQueryPlanner,
     SessionStore,
 )
+from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_messages import RuntimeMessage
 
 
@@ -22,10 +22,7 @@ class QueryPreflightInput:
     """Immutable inputs for query-time context preparation."""
 
     session: Any
-    session_key: str
-    message: InboundMessage
-    channel: str
-    chat_id: str
+    request: RuntimeRequest
     memory_window: int
 
 
@@ -75,18 +72,12 @@ class QueryPreflightPipeline:
         self,
         *,
         session: Any,
-        session_key: str,
-        message: InboundMessage,
-        channel: str,
-        chat_id: str,
+        request: RuntimeRequest,
     ) -> PreparedQueryTurn:
         """Prepare the full set of runtime inputs for a single query turn."""
         preflight_input = QueryPreflightInput(
             session=session,
-            session_key=session_key,
-            message=message,
-            channel=channel,
-            chat_id=chat_id,
+            request=request,
             memory_window=self.memory_window,
         )
         state = QueryPreflightState()
@@ -98,7 +89,7 @@ class QueryPreflightPipeline:
 
         return PreparedQueryTurn(
             session=preflight_input.session,
-            session_key=preflight_input.session_key,
+            session_key=preflight_input.request.session_key,
             history=list(state.history),
             memory_query=state.memory_query,
             external_memory=list(state.external_memory),
@@ -124,8 +115,8 @@ class QueryPreflightPipeline:
         state: QueryPreflightState,
     ) -> None:
         state.memory_query = self.memory_query_planner.plan(
-            session_key=preflight_input.session_key,
-            user_text=preflight_input.message.content,
+            session_key=preflight_input.request.session_key,
+            user_text=preflight_input.request.content,
             l1_history=state.history,
         )
         if state.memory_query is not None:
@@ -139,8 +130,8 @@ class QueryPreflightPipeline:
         state: QueryPreflightState,
     ) -> None:
         state.external_memory = self.memory_backend.get_context_memory(
-            session_key=preflight_input.session_key,
-            user_text=preflight_input.message.content,
+            session_key=preflight_input.request.session_key,
+            user_text=preflight_input.request.content,
             l1_history=state.history,
             query=state.memory_query,
         )
@@ -154,10 +145,10 @@ class QueryPreflightPipeline:
     ) -> None:
         state.runtime_messages = self.context_assembler.build_runtime_messages(
             history=state.history,
-            current_message=preflight_input.message.content,
-            media=preflight_input.message.media if preflight_input.message.media else None,
-            channel=preflight_input.channel,
-            chat_id=preflight_input.chat_id,
+            current_message=preflight_input.request.content,
+            media=preflight_input.request.media if preflight_input.request.media else None,
+            channel=preflight_input.request.channel,
+            chat_id=preflight_input.request.chat_id,
             external_memory=state.external_memory,
         )
         state.metadata["runtime_message_count"] = len(state.runtime_messages)

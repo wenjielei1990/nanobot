@@ -12,6 +12,7 @@ from nanobot.agent.tools.message import MessageTool
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import LLMOptions
+from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.providers.base import LLMResponse, ToolCallRequest
 
 
@@ -62,7 +63,7 @@ class TestMessageToolSuppressLogic:
             mt.set_send_callback(AsyncMock(side_effect=lambda m: sent.append(m)))
 
         msg = InboundMessage(channel="feishu", sender_id="user1", chat_id="chat123", content="Send")
-        result = await loop._process_message(msg)
+        result = await loop._process_message(RuntimeRequest.from_inbound(msg))
 
         assert len(sent) == 1
         assert result is None  # suppressed
@@ -101,7 +102,7 @@ class TestMessageToolSuppressLogic:
         msg = InboundMessage(
             channel="feishu", sender_id="user1", chat_id="chat123", content="Send email"
         )
-        result = await loop._process_message(msg)
+        result = await loop._process_message(RuntimeRequest.from_inbound(msg))
 
         assert len(sent) == 1
         assert sent[0].channel == "email"
@@ -119,7 +120,7 @@ class TestMessageToolSuppressLogic:
         loop.tools.get_definitions = MagicMock(return_value=[])
 
         msg = InboundMessage(channel="feishu", sender_id="user1", chat_id="chat123", content="Hi")
-        result = await loop._process_message(msg)
+        result = await loop._process_message(RuntimeRequest.from_inbound(msg))
 
         assert result is not None
         assert "Hello" in result.content

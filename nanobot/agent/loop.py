@@ -13,6 +13,7 @@ live in ``AgentRunner`` (the outer gateway).
 from __future__ import annotations
 
 import json
+from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
@@ -26,7 +27,6 @@ from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.subagent import SubagentManager
 from nanobot.agent.tools.registry import ToolRegistry
-from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import (
     ContextAssembler,
@@ -37,6 +37,7 @@ from nanobot.core.contracts import (
     SessionStore,
     TranscriptStore,
 )
+from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.providers.base import LLMProvider
@@ -242,35 +243,28 @@ class AgentLoop:
     # ------------------------------------------------------------------
     async def _process_message(
         self,
-        msg: InboundMessage,
-        session_key: str | None = None,
+        request: RuntimeRequest,
         on_progress: Callable[[str], Awaitable[None]] | None = None,
     ) -> RuntimeEvent | None:
         """Process a single inbound message and return the response."""
-        is_system = msg.channel == "system"
+        is_system = request.is_system
+        channel, chat_id = request.channel, request.chat_id
+        key = request.session_key
 
         if is_system:
-            channel, chat_id = (
-                msg.chat_id.split(":", 1) if ":" in msg.chat_id else ("cli", msg.chat_id)
+            logger.info("Processing system message from {}", request.sender_id)
+        else:
+            preview = (
+                request.content[:80] + "..." if len(request.content) > 80 else request.content
             )
-            logger.info("Processing system message from {}", msg.sender_id)
-        else:
-            channel, chat_id = msg.channel, msg.chat_id
-            preview = msg.content[:80] + "..." if len(msg.content) > 80 else msg.content
-            logger.info("Processing message from {}:{}: {}", channel, msg.sender_id, preview)
-
-        # Resolve session key for non-system overrides
-        if not is_system and session_key:
-            key = session_key
-        else:
-            key = f"{channel}:{chat_id}"
+            logger.info("Processing message from {}:{}: {}", channel, request.sender_id, preview)
 
         if not is_system:
             self.transcript_store.append_user_message(
                 key,
-                content=msg.content,
-                media=list(msg.media),
-                timestamp=msg.timestamp,
+                content=request.content,
+                media=list(request.media),
+                timestamp=request.timestamp,
             )
 
         session = self.session_store.get_or_create(key)
@@ -286,17 +280,14 @@ class AgentLoop:
 
         prepared_turn = self.query_preflight_pipeline.prepare(
             session=session,
-            session_key=session_key_value,
-            channel=channel,
-            chat_id=chat_id,
-            message=msg,
+            request=request,
         )
 
         async def _bus_progress(content: str, *, tool_hint: bool = False) -> None:
             if is_system:
                 return  # System messages operate silently
 
-            meta = dict(msg.metadata or {})
+            meta = dict(request.metadata or {})
             meta["_tool_hint"] = tool_hint
             await self.bus.publish_outbound(
                 RuntimeEventNormalizer.to_outbound_message(
@@ -342,13 +333,13 @@ class AgentLoop:
             return None
 
         preview = final_content[:120] + "..." if len(final_content) > 120 else final_content
-        logger.info("Response to {}:{}: {}", channel, msg.sender_id, preview)
+        logger.info("Response to {}:{}: {}", channel, request.sender_id, preview)
         return RuntimeEvent(
             event_type="assistant.final",
             channel=channel,
             chat_id=chat_id,
             content=final_content,
-            metadata=msg.metadata or {},
+            metadata=request.metadata or {},
         )
 
     def _save_turn(self, session: Any, messages: list[dict], skip: int) -> None:
@@ -374,8 +365,13 @@ class AgentLoop:
         External callers should use ``AgentRunner.process_direct()`` instead so
         command routing, session locking, and routing context are applied.
         """
-        msg = InboundMessage(channel=channel, sender_id="user", chat_id=chat_id, content=content)
-        response = await self._process_message(
-            msg, session_key=session_key, on_progress=on_progress
+        request = RuntimeRequest(
+            session_key=session_key,
+            channel=channel,
+            chat_id=chat_id,
+            sender_id="user",
+            content=content,
+            timestamp=datetime.now(),
         )
+        response = await self._process_message(request, on_progress=on_progress)
         return response.content if response else ""

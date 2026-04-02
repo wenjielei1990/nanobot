@@ -8,9 +8,9 @@ import pytest
 from nanobot.agent import PreparedQueryTurn, QueryPreflightPipeline
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
-from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import LLMOptions, MemoryItem, MemoryQuery
+from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.providers.base import LLMResponse
 from nanobot.session.session import Session
@@ -115,14 +115,18 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
         context_assembler=DefaultContextAssembler(workspace),
         memory_window=20,
     )
-    message = InboundMessage(channel="cli", sender_id="user", chat_id="direct", content="hello")
+    request = RuntimeRequest(
+        session_key="cli:direct",
+        channel="cli",
+        sender_id="user",
+        chat_id="direct",
+        content="hello",
+        timestamp=session.updated_at,
+    )
 
     prepared = pipeline.prepare(
         session=session,
-        session_key="cli:direct",
-        message=message,
-        channel="cli",
-        chat_id="direct",
+        request=request,
     )
 
     assert prepared.history == store.get_history(session, max_messages=20)
@@ -177,5 +181,5 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(tmp_path: Path)
     assert response == "done"
     assert len(pipeline.calls) == 1
     assert pipeline.calls[0]["session"] is session
-    assert pipeline.calls[0]["session_key"] == "cli:direct"
-    assert pipeline.calls[0]["message"].content == "hello"
+    assert pipeline.calls[0]["request"].session_key == "cli:direct"
+    assert pipeline.calls[0]["request"].content == "hello"
