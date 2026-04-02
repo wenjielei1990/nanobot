@@ -27,6 +27,7 @@ def _make_runner():
     with (
         patch("nanobot.agent.loop.DefaultContextAssembler"),
         patch("nanobot.agent.loop.JsonlSessionStore"),
+        patch("nanobot.agent.loop.JsonlTranscriptStore"),
         patch("nanobot.agent.loop.SubagentManager") as MockSubMgr,
     ):
         MockSubMgr.return_value.cancel_by_session = AsyncMock(return_value=0)
@@ -141,33 +142,6 @@ class TestDispatch:
         assert out.content == "hi"
 
     @pytest.mark.asyncio
-    async def test_dispatch_records_accepted_user_message_before_loop(self):
-        from nanobot.bus.events import InboundMessage
-
-        runner, bus = _make_runner()
-        del bus
-        session = object()
-        runner._loop.session_store.get_or_create.return_value = session
-        runner._loop.session_store.record_accepted_user_message = MagicMock()
-        runner._loop._process_message = AsyncMock(
-            return_value=RuntimeEvent(
-                event_type="assistant.final",
-                channel="test",
-                chat_id="c1",
-                content="hi",
-            )
-        )
-        msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="hello")
-
-        await runner._dispatch(msg)
-
-        runner._loop.session_store.record_accepted_user_message.assert_called_once_with(
-            session,
-            content="hello",
-            media=[],
-            timestamp=msg.timestamp,
-        )
-
     @pytest.mark.asyncio
     async def test_dispatch_emits_explicit_completion_when_response_suppressed(self):
         from nanobot.bus.events import InboundMessage

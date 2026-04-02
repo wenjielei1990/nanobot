@@ -35,11 +35,13 @@ from nanobot.core.contracts import (
     MemoryQuery,
     MemoryQueryPlanner,
     SessionStore,
+    TranscriptStore,
 )
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.providers.base import LLMProvider
 from nanobot.session.jsonl_session_store import JsonlSessionStore
+from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 from nanobot.utils.formatting import format_tool_hint, strip_think
 
 if TYPE_CHECKING:
@@ -75,6 +77,7 @@ class AgentLoop:
         memory_query: MemoryQuery | None = None,
         memory_query_planner: MemoryQueryPlanner | None = None,
         context_assembler: ContextAssembler | None = None,
+        transcript_store: TranscriptStore | None = None,
         query_preflight_pipeline: QueryPreflightPipeline | None = None,
         mcp_manager: "McpManager | None" = None,
         channels_config: ChannelsConfig | None = None,
@@ -95,6 +98,7 @@ class AgentLoop:
         self.memory_query_planner = memory_query_planner or DefaultMemoryQueryPlanner(memory_query)
         self.context_assembler = context_assembler or DefaultContextAssembler(workspace)
         self.session_store = session_store or JsonlSessionStore(workspace)
+        self.transcript_store = transcript_store or JsonlTranscriptStore(workspace)
         self.memory_query = memory_query or getattr(
             self.memory_query_planner, "default_query", MemoryQuery()
         )
@@ -237,6 +241,52 @@ class AgentLoop:
     # Core message processing
     # ------------------------------------------------------------------
 
+    @staticmethod
+    def _build_raw_user_transcript_entry(msg: InboundMessage) -> dict[str, Any]:
+        """Build an exact transcript entry for the accepted inbound user message."""
+        entry_content: str | list[dict[str, Any]] = msg.content
+        if msg.media:
+            content_blocks: list[dict[str, Any]] = []
+            if msg.content:
+                content_blocks.append({"type": "text", "text": msg.content})
+            content_blocks.extend(
+                {"type": "image_url", "image_url": {"url": item}}
+                for item in msg.media
+            )
+            entry_content = content_blocks
+
+        return {
+            "role": "user",
+            "content": entry_content,
+            "timestamp": msg.timestamp.isoformat(),
+        }
+
+    def _append_transcript_entries(
+        self,
+        *,
+        session_key: str,
+        entries: list[dict[str, Any]],
+    ) -> None:
+        """Append exact transcript entries when present."""
+        if entries:
+            self.transcript_store.append_entries(session_key, entries)
+
+    def _append_turn_transcript(
+        self,
+        *,
+        session_key: str,
+        all_messages: list[RuntimeMessage],
+        history_count: int,
+        include_current_user: bool,
+    ) -> None:
+        """Append exact turn messages to transcript from runtime output."""
+        turn_messages = MessageNormalizer.to_message_dicts(all_messages)
+        skip = 1 + history_count + (0 if include_current_user else 1)
+        self._append_transcript_entries(
+            session_key=session_key,
+            entries=[dict(entry) for entry in turn_messages[skip:]],
+        )
+
     async def _process_message(
         self,
         msg: InboundMessage,
@@ -261,6 +311,12 @@ class AgentLoop:
             key = session_key
         else:
             key = f"{channel}:{chat_id}"
+
+        if not is_system:
+            self._append_transcript_entries(
+                session_key=key,
+                entries=[self._build_raw_user_transcript_entry(msg)],
+            )
 
         session = self.session_store.get_or_create(key)
         session_key_value = self.session_store.get_key(session)
@@ -307,6 +363,12 @@ class AgentLoop:
         if final_content is None and not is_system:
             final_content = "I've completed processing but have no response to give."
 
+        self._append_turn_transcript(
+            session_key=session_key_value,
+            all_messages=all_msgs,
+            history_count=len(prepared_turn.history),
+            include_current_user=is_system,
+        )
         self._save_turn(
             session,
             MessageNormalizer.to_message_dicts(all_msgs),

@@ -36,6 +36,7 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     provider = MagicMock(name="provider")
     bus = MagicMock(name="bus")
     session_store = MagicMock(name="session_store")
+    transcript_store = MagicMock(name="transcript_store")
     cron = MagicMock(name="cron")
     subagents = MagicMock(name="subagents")
     tools = MagicMock(name="tools")
@@ -46,6 +47,10 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     with (
         patch("nanobot.cli.commands._make_provider", return_value=provider),
         patch("nanobot.bus.queue.MessageBus", return_value=bus),
+        patch(
+            "nanobot.session.jsonl_transcript_store.JsonlTranscriptStore",
+            return_value=transcript_store,
+        ),
         patch("nanobot.session.jsonl_session_store.JsonlSessionStore", return_value=session_store),
         patch("nanobot.cron.service.CronService", return_value=cron),
         patch("nanobot.agent.subagent.SubagentManager", return_value=subagents) as mock_subagents,
@@ -83,6 +88,7 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     assert loop_kwargs["provider"] is provider
     assert loop_kwargs["workspace"] == tmp_path
     assert loop_kwargs["session_store"] is session_store
+    assert loop_kwargs["transcript_store"] is transcript_store
     assert loop_kwargs["tools"] is tools
     assert loop_kwargs["subagents"] is subagents
     assert loop_kwargs["mcp_manager"] is mcp_manager

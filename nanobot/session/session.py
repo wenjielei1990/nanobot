@@ -23,8 +23,6 @@ class Session:
     updated_at: datetime = field(default_factory=datetime.now)
     metadata: dict[str, Any] = field(default_factory=dict)
     last_consolidated: int = 0  # Number of active messages already consolidated
-    transcript_synced_count: int = 0  # Number of active messages durably appended to transcript
-    accepted_transcript_only_count: int = 0  # Accepted user entries written to transcript only
 
     def add_message(self, role: str, content: str, **kwargs: Any) -> None:
         """Add a message to the session."""
@@ -55,6 +53,4 @@ class Session:
         """Clear all messages and reset session to initial state."""
         self.messages = []
         self.last_consolidated = 0
-        self.transcript_synced_count = 0
-        self.accepted_transcript_only_count = 0
         self.updated_at = datetime.now()

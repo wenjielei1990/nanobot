@@ -1,16 +1,21 @@
 from __future__ import annotations
 
 from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from nanobot.agent.loop import AgentLoop
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner, HeuristicMemoryQueryPlanner
+from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import ConsolidationState, MemoryItem, MemoryQuery
+from nanobot.core.contracts import LLMOptions
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.providers.base import LLMResponse, ToolCallRequest
 from nanobot.session.jsonl_session_store import JsonlSessionStore
+from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 
 
 class _RecordingTranscriptStore:
@@ -74,11 +79,6 @@ def test_session_store_contract_supports_append_history_and_reset(tmp_path: Path
     assert [entry["role"] for entry in history] == ["user", "assistant"]
     assert history[0]["content"] == "Track my insurance claim."
     assert store.get_unconsolidated_count(session) == 2
-    transcript_entries = store.transcript_store.read_entries(key)
-    assert [entry["content"] for entry in transcript_entries] == [
-        "Track my insurance claim.",
-        "I will keep that in mind.",
-    ]
 
     store.reset(session)
 
@@ -87,25 +87,27 @@ def test_session_store_contract_supports_append_history_and_reset(tmp_path: Path
     assert store.get_unconsolidated_count(reloaded) == 0
 
 
-def test_session_store_contract_allows_injected_transcript_store(tmp_path: Path) -> None:
+def test_transcript_store_contract_appends_exact_entries(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
-    transcript_store = _RecordingTranscriptStore()
-    store = JsonlSessionStore(workspace, transcript_store=transcript_store)
-    session = store.get_or_create("cli:direct")
-
-    store.append_entries(
-        session,
+    transcript_store = JsonlTranscriptStore(workspace)
+    transcript_store.append_entries(
+        "cli:direct",
         [
             {
                 "role": "user",
                 "content": "hello transcript",
                 "timestamp": "2026-03-27T10:00:00",
-            }
+            },
+            {
+                "role": "assistant",
+                "content": "hi there",
+            },
         ],
     )
 
     assert [entry["content"] for entry in transcript_store.read_entries("cli:direct")] == [
-        "hello transcript"
+        "hello transcript",
+        "hi there",
     ]
 
 
@@ -136,10 +138,6 @@ def test_session_store_contract_physically_compacts_after_consolidation(tmp_path
     assert len(session.messages) == 25
     assert session.messages[0]["content"] == "msg35"
     assert session.messages[-1]["content"] == "msg59"
-    transcript_entries = store.transcript_store.read_entries("cli:direct")
-    assert len(transcript_entries) == 60
-    assert transcript_entries[0]["content"] == "msg0"
-    assert transcript_entries[-1]["content"] == "msg59"
 
     store.invalidate("cli:direct")
     reloaded = store.get_or_create("cli:direct")
@@ -182,7 +180,7 @@ def test_session_store_contract_preserves_history_view_across_physical_compactio
     assert history_before == history_after
 
 
-def test_session_store_contract_archive_all_writes_full_tail_to_transcript(tmp_path: Path) -> None:
+def test_session_store_contract_archive_all_does_not_mutate_active_state(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     store = JsonlSessionStore(workspace)
     session = store.get_or_create("cli:direct")
@@ -206,13 +204,8 @@ def test_session_store_contract_archive_all_writes_full_tail_to_transcript(tmp_p
     )
     store.apply_consolidation_result(snapshot, state, archive_all=True)
 
-    transcript_entries = store.transcript_store.read_entries("cli:direct")
-    assert [entry["content"] for entry in transcript_entries] == [
-        "tail0",
-        "tail1",
-        "tail2",
-        "tail3",
-    ]
+    assert [entry["content"] for entry in snapshot.messages] == ["tail0", "tail1", "tail2", "tail3"]
+    assert snapshot.last_consolidated == 0
 
 
 def test_session_store_contract_persists_turn_messages_with_runtime_context_stripped(
@@ -244,82 +237,43 @@ def test_session_store_contract_persists_turn_messages_with_runtime_context_stri
 
     history = store.get_history(session, max_messages=10)
     assert history == [{"role": "user", "content": [{"type": "text", "text": "[image]"}]}]
-    transcript_entries = store.transcript_store.read_entries("cli:direct")
-    assert len(transcript_entries) == 1
-    assert transcript_entries[0]["role"] == "user"
-    assert transcript_entries[0]["content"] == [{"type": "text", "text": "[image]"}]
-    assert "timestamp" in transcript_entries[0]
+ 
 
-
-def test_session_store_contract_backfills_existing_active_history_before_new_transcript_append(
+@pytest.mark.asyncio
+async def test_agent_loop_records_exact_transcript_separately_from_session_checkpoint(
     tmp_path: Path,
 ) -> None:
     workspace = _make_workspace(tmp_path)
-    store = JsonlSessionStore(workspace)
-    session = store.get_or_create("cli:direct")
-
-    session.messages = [
-        {
-            "role": "user",
-            "content": "older-turn",
-            "timestamp": "2026-03-27T09:00:00",
-        }
-    ]
-    session.transcript_synced_count = 0
-    store.save(session)
-    store.invalidate("cli:direct")
-
-    reloaded = store.get_or_create("cli:direct")
-    store.append_entries(
-        reloaded,
-        [
-            {
-                "role": "assistant",
-                "content": "new-turn",
-                "timestamp": "2026-03-27T09:00:01",
-            }
-        ],
+    session_store = JsonlSessionStore(workspace)
+    transcript_store = _RecordingTranscriptStore()
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    loop = AgentLoop(
+        bus=MessageBus(),
+        provider=provider,
+        workspace=workspace,
+        llm_options=LLMOptions(model="test-model"),
+        session_store=session_store,
+        transcript_store=transcript_store,
     )
 
-    transcript_entries = store.transcript_store.read_entries("cli:direct")
-    assert [entry["content"] for entry in transcript_entries] == ["older-turn", "new-turn"]
-
-
-def test_session_store_contract_does_not_duplicate_eagerly_recorded_user_message(
-    tmp_path: Path,
-) -> None:
-    workspace = _make_workspace(tmp_path)
-    store = JsonlSessionStore(workspace)
-    session = store.get_or_create("cli:direct")
-
-    store.record_accepted_user_message(
-        session,
-        content="hello",
-        media=[],
-        timestamp="2026-03-27T09:00:00",
-    )
-    store.append_entries(
-        session,
-        [
-            {
-                "role": "user",
-                "content": "hello",
-                "timestamp": "2026-03-27T09:00:00",
-            },
-            {
-                "role": "assistant",
-                "content": "hi there",
-                "timestamp": "2026-03-27T09:00:01",
-            },
-        ],
+    response = await loop._process_direct_for_tests(
+        "hello", session_key="cli:direct", channel="cli", chat_id="direct"
     )
 
-    transcript_entries = store.transcript_store.read_entries("cli:direct")
+    assert response == "done"
+    transcript_entries = transcript_store.read_entries("cli:direct")
     assert [(entry["role"], entry["content"]) for entry in transcript_entries] == [
         ("user", "hello"),
-        ("assistant", "hi there"),
+        ("assistant", "done"),
     ]
-    assert session.accepted_transcript_only_count == 0
+    session = session_store.get_or_create("cli:direct")
+    history = session_store.get_history(session, max_messages=10)
+    assert [(entry["role"], entry["content"]) for entry in history] == [
+        ("user", "hello"),
+        ("assistant", "done"),
+    ]
 
 
 @pytest.mark.asyncio

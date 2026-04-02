@@ -131,15 +131,6 @@ class AgentRunner:
             ctx_chat_id.set(msg.chat_id)
             ctx_message_id.set(msg.metadata.get("message_id") if msg.metadata else None)
 
-            if msg.channel != "system":
-                session = self._loop.session_store.get_or_create(msg.session_key)
-                self._loop.session_store.record_accepted_user_message(
-                    session,
-                    content=msg.content,
-                    media=list(msg.media),
-                    timestamp=msg.timestamp,
-                )
-
             return await self._loop._process_message(
                 msg,
                 session_key=msg.session_key,

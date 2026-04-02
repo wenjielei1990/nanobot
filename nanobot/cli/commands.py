@@ -314,10 +314,7 @@ def _build_agent_runtime(
     provider = _make_provider(config)
     llm_options = _make_llm_options(config)
     transcript_store = JsonlTranscriptStore(config.workspace_path)
-    session_store = JsonlSessionStore(
-        config.workspace_path,
-        transcript_store=transcript_store,
-    )
+    session_store = JsonlSessionStore(config.workspace_path)
     cron = CronService(cron_store_path or config.workspace_path / "cron" / "jobs.json")
 
     subagents = SubagentManager(
@@ -351,6 +348,7 @@ def _build_agent_runtime(
         max_iterations=config.agents.defaults.max_tool_iterations,
         memory_window=config.agents.defaults.memory_window,
         session_store=session_store,
+        transcript_store=transcript_store,
         channels_config=config.channels,
         tools=tools,
         subagents=subagents,
