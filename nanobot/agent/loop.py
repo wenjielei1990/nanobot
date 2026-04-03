@@ -19,12 +19,12 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from loguru import logger
 
-from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.context_vars import ctx_msg_sent_in_turn
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.subagent import SubagentManager
 from nanobot.agent.tools.registry import ToolRegistry
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import (
     ContextAssembler,
@@ -57,8 +57,6 @@ class AgentLoop:
     For concurrency, task tracking, and bus consumption, use ``AgentRunner``.
     """
 
-    _TOOL_RESULT_MAX_CHARS = 500
-
     def __init__(
         self,
         bus: MessageBus,
@@ -71,6 +69,7 @@ class AgentLoop:
         tools: ToolRegistry,
         subagents: SubagentManager,
         memory_coordinator: MemoryCoordinator,
+        turn_persistence_pipeline: TurnPersistencePipeline,
         *,
         max_iterations: int = 40,
         mcp_manager: "McpManager | None" = None,
@@ -89,6 +88,7 @@ class AgentLoop:
         self.subagents = subagents
         self.mcp_manager = mcp_manager
         self.memory_coordinator = memory_coordinator
+        self.turn_persistence_pipeline = turn_persistence_pipeline
 
     async def _run_agent_loop(
         self,
@@ -308,17 +308,14 @@ class AgentLoop:
         if final_content is None and not is_system:
             final_content = "I've completed processing but have no response to give."
 
-        self.transcript_store.append_runtime_messages(
-            session_key_value,
-            all_msgs,
-            skip=1 + len(prepared_turn.history) + (0 if is_system else 1),
+        self.turn_persistence_pipeline.persist_completed_turn(
+            session_key=session_key_value,
+            session=session,
+            request=request,
+            history_count=len(prepared_turn.history),
+            all_runtime_messages=all_msgs,
+            is_system=is_system,
         )
-        self._save_turn(
-            session,
-            MessageNormalizer.to_message_dicts(all_msgs),
-            1 + len(prepared_turn.history),
-        )
-        self.session_store.save(session)
 
         if is_system:
             return RuntimeEvent(
@@ -339,16 +336,6 @@ class AgentLoop:
             chat_id=chat_id,
             content=final_content,
             metadata=request.metadata or {},
-        )
-
-    def _save_turn(self, session: Any, messages: list[dict], skip: int) -> None:
-        """Delegate turn persistence to the configured session store."""
-        self.session_store.persist_turn_messages(
-            session,
-            messages,
-            skip=skip,
-            runtime_context_tag=DefaultContextAssembler._RUNTIME_CONTEXT_TAG,
-            tool_result_max_chars=self._TOOL_RESULT_MAX_CHARS,
         )
 
     async def _process_direct_for_tests(

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -11,6 +12,7 @@ from nanobot.agent.loop import AgentLoop
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import (
@@ -102,6 +104,7 @@ class FakeMemoryBackend:
     def __init__(self, items: list[MemoryItem] | None = None) -> None:
         self.items = items or []
         self.context_calls: list[dict] = []
+        self.ingest_calls: list[dict] = []
         self.consolidate = AsyncMock(return_value=True)
 
     def capabilities(self) -> MemoryCapabilities:
@@ -112,7 +115,7 @@ class FakeMemoryBackend:
         return list(self.items)
 
     async def ingest_turns(self, **kwargs) -> None:
-        del kwargs
+        self.ingest_calls.append(kwargs)
 
 
 class FakeMemoryQueryPlanner:
@@ -165,6 +168,13 @@ def _make_loop(
     )
     resolved_tools = tools or ToolRegistry()
     llm_options = LLMOptions(model="test-model")
+    memory_coordinator = MemoryCoordinator(
+        session_store=resolved_session_store,
+        memory_backend=resolved_memory_backend,
+        provider=provider,
+        model=llm_options.model,
+        memory_window=memory_window,
+    )
     return AgentLoop(
         bus=bus,
         provider=provider,
@@ -176,12 +186,11 @@ def _make_loop(
         query_preflight_pipeline=resolved_query_preflight_pipeline,
         tools=resolved_tools,
         subagents=_NoopSubagents(),
-        memory_coordinator=MemoryCoordinator(
+        memory_coordinator=memory_coordinator,
+        turn_persistence_pipeline=TurnPersistencePipeline(
             session_store=resolved_session_store,
-            memory_backend=resolved_memory_backend,
-            provider=provider,
-            model=llm_options.model,
-            memory_window=memory_window,
+            transcript_store=resolved_transcript_store,
+            memory_coordinator=memory_coordinator,
         ),
     )
 
@@ -279,6 +288,39 @@ async def test_agent_loop_uses_default_planner_from_injected_default_query(tmp_p
     assert response == "done"
     assert len(memory_backend.context_calls) == 1
     assert memory_backend.context_calls[0]["query"] == memory_query
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_ingests_completed_turns_into_memory_backend(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    bus = MessageBus()
+    session_store = FakeSessionStore()
+    memory_backend = FakeMemoryBackend()
+
+    loop = _make_loop(
+        workspace=workspace,
+        provider=provider,
+        bus=bus,
+        session_store=session_store,
+        memory_backend=memory_backend,
+    )
+
+    response = await loop._process_direct_for_tests(
+        "hello", session_key="cli:direct", channel="cli", chat_id="direct"
+    )
+    assert response == "done"
+
+    await asyncio.sleep(0)
+
+    assert len(memory_backend.ingest_calls) == 1
+    ingest = memory_backend.ingest_calls[0]
+    assert ingest["session_key"] == "cli:direct"
+    assert [entry["role"] for entry in ingest["turns"]] == ["user", "assistant"]
+    assert ingest["turns"][0]["content"] == "hello"
+    assert ingest["turns"][1]["content"] == "done"
 
 
 @pytest.mark.asyncio

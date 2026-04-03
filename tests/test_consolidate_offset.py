@@ -11,6 +11,7 @@ from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import LLMOptions
@@ -66,6 +67,11 @@ def _make_loop(tmp_path: Path, provider, *, memory_window: int = 100):
         tools=ToolRegistry(),
         subagents=_NoopSubagents(),
         memory_coordinator=memory_coordinator,
+        turn_persistence_pipeline=TurnPersistencePipeline(
+            session_store=session_store,
+            transcript_store=transcript_store,
+            memory_coordinator=memory_coordinator,
+        ),
     )
 
 

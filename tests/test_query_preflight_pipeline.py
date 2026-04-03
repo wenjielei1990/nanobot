@@ -9,6 +9,7 @@ from nanobot.agent import PreparedQueryTurn, QueryPreflightPipeline
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
 from nanobot.agent.memory_coordinator import MemoryCoordinator
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import LLMOptions, MemoryItem, MemoryQuery
@@ -71,6 +72,9 @@ class _FakeMemoryBackend:
         self.calls.append(kwargs)
         return list(self.items)
 
+    async def ingest_turns(self, **kwargs) -> None:
+        del kwargs
+
 
 class _FakeMemoryQueryPlanner:
     def __init__(self, query: MemoryQuery) -> None:
@@ -112,6 +116,15 @@ def _make_loop(
     query_preflight_pipeline,
 ) -> AgentLoop:
     context_assembler = DefaultContextAssembler(workspace)
+    transcript_store = JsonlTranscriptStore(workspace)
+    memory_backend = _FakeMemoryBackend()
+    memory_coordinator = MemoryCoordinator(
+        session_store=session_store,
+        memory_backend=memory_backend,
+        provider=provider,
+        model="test-model",
+        memory_window=100,
+    )
     return AgentLoop(
         bus=MessageBus(),
         provider=provider,
@@ -119,16 +132,15 @@ def _make_loop(
         max_iterations=40,
         session_store=session_store,
         context_assembler=context_assembler,
-        transcript_store=JsonlTranscriptStore(workspace),
+        transcript_store=transcript_store,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=ToolRegistry(),
         subagents=_NoopSubagents(),
-        memory_coordinator=MemoryCoordinator(
+        memory_coordinator=memory_coordinator,
+        turn_persistence_pipeline=TurnPersistencePipeline(
             session_store=session_store,
-            memory_backend=_FakeMemoryBackend(),
-            provider=provider,
-            model="test-model",
-            memory_window=100,
+            transcript_store=transcript_store,
+            memory_coordinator=memory_coordinator,
         ),
     )
 

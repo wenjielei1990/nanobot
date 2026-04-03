@@ -1,0 +1,99 @@
+"""Turn finalization persistence pipeline."""
+
+from __future__ import annotations
+
+from typing import Any
+
+from nanobot.agent.context import DefaultContextAssembler
+from nanobot.agent.memory_coordinator import MemoryCoordinator
+from nanobot.core.contracts import SessionStore, TranscriptStore
+from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
+from nanobot.core.runtime_request import RuntimeRequest
+
+
+class TurnPersistencePipeline:
+    """Persist a completed turn into transcript, session, and memory layers."""
+
+    def __init__(
+        self,
+        *,
+        session_store: SessionStore,
+        transcript_store: TranscriptStore,
+        memory_coordinator: MemoryCoordinator,
+        runtime_context_tag: str = DefaultContextAssembler._RUNTIME_CONTEXT_TAG,
+        tool_result_max_chars: int = 500,
+    ) -> None:
+        self.session_store = session_store
+        self.transcript_store = transcript_store
+        self.memory_coordinator = memory_coordinator
+        self.runtime_context_tag = runtime_context_tag
+        self.tool_result_max_chars = tool_result_max_chars
+
+    def persist_completed_turn(
+        self,
+        *,
+        session_key: str,
+        session: Any,
+        request: RuntimeRequest,
+        history_count: int,
+        all_runtime_messages: list[RuntimeMessage],
+        is_system: bool,
+    ) -> None:
+        """Persist a completed turn with the required write ordering."""
+        self.transcript_store.append_runtime_messages(
+            session_key,
+            all_runtime_messages,
+            skip=1 + history_count + (0 if is_system else 1),
+        )
+
+        all_message_dicts = MessageNormalizer.to_message_dicts(all_runtime_messages)
+        turn_skip = 1 + history_count
+        self.session_store.persist_turn_messages(
+            session,
+            all_message_dicts,
+            skip=turn_skip,
+            runtime_context_tag=self.runtime_context_tag,
+            tool_result_max_chars=self.tool_result_max_chars,
+        )
+        self.session_store.save(session)
+
+        if is_system:
+            return
+
+        self.memory_coordinator.ingest_turns(
+            session_key=session_key,
+            turns=self._build_turn_memory_ingest_entries(
+                request=request,
+                all_message_dicts=all_message_dicts,
+                turn_skip=turn_skip,
+            ),
+        )
+
+    @staticmethod
+    def _build_turn_memory_ingest_entries(
+        *,
+        request: RuntimeRequest,
+        all_message_dicts: list[dict[str, Any]],
+        turn_skip: int,
+    ) -> list[dict[str, object]]:
+        """Build exact completed-turn entries for memory ingest."""
+        user_content: object = request.content
+        if request.media:
+            content_blocks: list[dict[str, object]] = []
+            if request.content:
+                content_blocks.append({"type": "text", "text": request.content})
+            content_blocks.extend(
+                {"type": "image_url", "image_url": {"url": item}} for item in request.media
+            )
+            user_content = content_blocks
+
+        entries: list[dict[str, object]] = [
+            {
+                "role": "user",
+                "message_id": request.message_id,
+                "content": user_content,
+                "timestamp": request.timestamp.isoformat(),
+            }
+        ]
+        entries.extend(dict(entry) for entry in all_message_dicts[turn_skip + 1 :])
+        return entries

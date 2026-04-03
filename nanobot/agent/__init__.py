@@ -7,6 +7,7 @@ from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner, HeuristicMem
 from nanobot.agent.query_preflight import PreparedQueryTurn, QueryPreflightPipeline
 from nanobot.agent.runner import AgentRunner
 from nanobot.agent.skills import SkillsLoader
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
 
 __all__ = [
     "AgentLoop",
@@ -20,4 +21,5 @@ __all__ = [
     "PreparedQueryTurn",
     "QueryPreflightPipeline",
     "SkillsLoader",
+    "TurnPersistencePipeline",
 ]

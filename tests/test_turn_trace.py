@@ -9,6 +9,7 @@ import pytest
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.query_preflight import QueryPreflightPipeline
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.base import Tool
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.events import InboundMessage
@@ -73,6 +74,9 @@ class _FakeMemoryBackend:
         del kwargs
         return list(self.items)
 
+    async def ingest_turns(self, **kwargs) -> None:
+        del kwargs
+
 
 class _FakeMemoryQueryPlanner:
     def __init__(self, query: MemoryQuery) -> None:
@@ -129,6 +133,13 @@ def _make_runner():
     transcript_store = MagicMock()
     query_preflight_pipeline = MagicMock()
     memory_backend = _FakeMemoryBackend()
+    memory_coordinator = MemoryCoordinator(
+        session_store=session_store,
+        memory_backend=memory_backend,
+        provider=provider,
+        model=llm_options.model,
+        memory_window=100,
+    )
     loop = AgentLoop(
         bus=bus,
         provider=provider,
@@ -140,12 +151,11 @@ def _make_runner():
         query_preflight_pipeline=query_preflight_pipeline,
         tools=ToolRegistry(),
         subagents=_NoopSubagents(),
-        memory_coordinator=MemoryCoordinator(
+        memory_coordinator=memory_coordinator,
+        turn_persistence_pipeline=TurnPersistencePipeline(
             session_store=session_store,
-            memory_backend=memory_backend,
-            provider=provider,
-            model=llm_options.model,
-            memory_window=100,
+            transcript_store=transcript_store,
+            memory_coordinator=memory_coordinator,
         ),
     )
     runner = AgentRunner(loop)
@@ -261,6 +271,14 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
     session_store = _FakeSessionStore()
     context_assembler = DefaultContextAssembler(workspace)
     memory_backend = _FakeMemoryBackend()
+    transcript_store = MagicMock()
+    memory_coordinator = MemoryCoordinator(
+        session_store=session_store,
+        memory_backend=memory_backend,
+        provider=provider,
+        model="test-model",
+        memory_window=100,
+    )
     planner = _FakeMemoryQueryPlanner(MemoryQuery())
     request = RuntimeRequest(
         session_key="cli:direct",
@@ -280,7 +298,7 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
         max_iterations=40,
         session_store=session_store,
         context_assembler=context_assembler,
-        transcript_store=MagicMock(),
+        transcript_store=transcript_store,
         query_preflight_pipeline=QueryPreflightPipeline(
             session_store=session_store,
             memory_query_planner=planner,
@@ -290,12 +308,11 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
         ),
         tools=tools,
         subagents=MagicMock(),
-        memory_coordinator=MemoryCoordinator(
+        memory_coordinator=memory_coordinator,
+        turn_persistence_pipeline=TurnPersistencePipeline(
             session_store=session_store,
-            memory_backend=memory_backend,
-            provider=provider,
-            model="test-model",
-            memory_window=100,
+            transcript_store=transcript_store,
+            memory_coordinator=memory_coordinator,
         ),
     )
 

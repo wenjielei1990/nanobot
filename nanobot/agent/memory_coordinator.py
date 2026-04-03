@@ -29,6 +29,7 @@ class MemoryCoordinator:
 
         self._consolidating: set[str] = set()
         self._consolidation_tasks: set[asyncio.Task] = set()
+        self._ingest_tasks: set[asyncio.Task] = set()
         self._consolidation_locks: weakref.WeakValueDictionary[str, asyncio.Lock] = (
             weakref.WeakValueDictionary()
         )
@@ -80,17 +81,38 @@ class MemoryCoordinator:
             _task = asyncio.create_task(_consolidate_and_unlock())
             self._consolidation_tasks.add(_task)
 
+    def ingest_turns(self, *, session_key: str, turns: list[dict[str, object]]) -> None:
+        """Asynchronously forward completed exact turns into the memory backend."""
+        if self._stopping or not turns:
+            return
+
+        async def _ingest() -> None:
+            try:
+                await self.memory_backend.ingest_turns(session_key=session_key, turns=turns)
+            except Exception:
+                logger.exception("Per-turn memory ingest failed for {}", session_key)
+            finally:
+                _task = asyncio.current_task()
+                if _task is not None:
+                    self._ingest_tasks.discard(_task)
+
+        _task = asyncio.create_task(_ingest())
+        self._ingest_tasks.add(_task)
+
     def stop(self) -> None:
         """Stop scheduling new consolidation work and cancel in-flight tasks."""
         self._stopping = True
         for task in list(self._consolidation_tasks):
             if not task.done():
                 task.cancel()
+        for task in list(self._ingest_tasks):
+            if not task.done():
+                task.cancel()
 
     async def close(self) -> None:
         """Drain or cancel in-flight consolidation work during shutdown."""
         self.stop()
-        tasks = list(self._consolidation_tasks)
+        tasks = list(self._consolidation_tasks) + list(self._ingest_tasks)
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 

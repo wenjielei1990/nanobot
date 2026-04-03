@@ -15,6 +15,7 @@ from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.session.jsonl_session_store import JsonlSessionStore
@@ -51,6 +52,13 @@ def _make_runner():
         context_assembler=context_assembler,
         memory_window=100,
     )
+    memory_coordinator = MemoryCoordinator(
+        session_store=session_store,
+        memory_backend=memory_backend,
+        provider=provider,
+        model=llm_options.model,
+        memory_window=100,
+    )
     loop = AgentLoop(
         bus=bus,
         provider=provider,
@@ -62,12 +70,11 @@ def _make_runner():
         query_preflight_pipeline=query_preflight_pipeline,
         tools=ToolRegistry(),
         subagents=_NoopSubagents(),
-        memory_coordinator=MemoryCoordinator(
+        memory_coordinator=memory_coordinator,
+        turn_persistence_pipeline=TurnPersistencePipeline(
             session_store=session_store,
-            memory_backend=memory_backend,
-            provider=provider,
-            model=llm_options.model,
-            memory_window=100,
+            transcript_store=transcript_store,
+            memory_coordinator=memory_coordinator,
         ),
     )
     runner = AgentRunner(loop)

@@ -310,6 +310,7 @@ def _build_agent_runtime(
     from nanobot.agent.subagent import SubagentManager
     from nanobot.agent.tools.factory import build_default_tools
     from nanobot.agent.tools.mcp import McpManager
+    from nanobot.agent.turn_persistence import TurnPersistencePipeline
     from nanobot.bus.queue import MessageBus
     from nanobot.cron.service import CronService
     from nanobot.session.jsonl_session_store import JsonlSessionStore
@@ -364,6 +365,11 @@ def _build_agent_runtime(
         model=llm_options.model,
         memory_window=config.agents.defaults.memory_window,
     )
+    turn_persistence_pipeline = TurnPersistencePipeline(
+        session_store=session_store,
+        transcript_store=transcript_store,
+        memory_coordinator=memory_coordinator,
+    )
     agent_loop = AgentLoop(
         bus=bus,
         provider=provider,
@@ -377,6 +383,7 @@ def _build_agent_runtime(
         tools=tools,
         subagents=subagents,
         memory_coordinator=memory_coordinator,
+        turn_persistence_pipeline=turn_persistence_pipeline,
         mcp_manager=mcp_manager,
     )
     runner = AgentRunner(agent_loop)
