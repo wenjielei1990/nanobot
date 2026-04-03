@@ -149,7 +149,6 @@ def _make_runner():
         transcript_store=transcript_store,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=ToolRegistry(),
-        subagents=_NoopSubagents(),
         memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
             session_store=session_store,
@@ -157,7 +156,7 @@ def _make_runner():
             memory_coordinator=memory_coordinator,
         ),
     )
-    runner = AgentRunner(loop, bus)
+    runner = AgentRunner(loop, bus, subagents=_NoopSubagents())
     return runner, bus
 
 
@@ -305,7 +304,6 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
             memory_window=100,
         ),
         tools=tools,
-        subagents=MagicMock(),
         memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
             session_store=session_store,

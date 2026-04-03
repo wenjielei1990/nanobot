@@ -379,11 +379,10 @@ def _build_agent_runtime(
         transcript_store=transcript_store,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=tools,
-        subagents=subagents,
         memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=turn_persistence_pipeline,
     )
-    runner = AgentRunner(agent_loop, bus, config.channels, mcp_manager)
+    runner = AgentRunner(agent_loop, bus, config.channels, subagents, mcp_manager)
 
     return _AgentRuntimeBundle(
         bus=bus,

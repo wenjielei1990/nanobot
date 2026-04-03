@@ -24,13 +24,6 @@ from nanobot.providers.base import LLMResponse, ToolCallRequest
 from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 
-
-class _NoopSubagents:
-    async def cancel_by_session(self, session_key: str) -> int:
-        del session_key
-        return 0
-
-
 def _make_loop(tmp_path: Path) -> AgentLoop:
     bus = MessageBus()
     provider = MagicMock()
@@ -66,7 +59,6 @@ def _make_loop(tmp_path: Path) -> AgentLoop:
         transcript_store=transcript_store,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=tools,
-        subagents=_NoopSubagents(),
         memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
             session_store=session_store,

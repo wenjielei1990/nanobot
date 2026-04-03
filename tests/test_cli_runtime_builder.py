@@ -112,9 +112,8 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     assert loop_kwargs["transcript_store"] is transcript_store
     assert loop_kwargs["query_preflight_pipeline"] is query_preflight_pipeline
     assert loop_kwargs["tools"] is tools
-    assert loop_kwargs["subagents"] is subagents
     assert loop_kwargs["memory_coordinator"] is memory_coordinator
     assert loop_kwargs["max_iterations"] == config.agents.defaults.max_tool_iterations
     assert loop_kwargs["llm_options"].model == config.agents.defaults.model
 
-    mock_runner.assert_called_once_with(agent_loop, bus, config.channels, mcp_manager)
+    mock_runner.assert_called_once_with(agent_loop, bus, config.channels, subagents, mcp_manager)

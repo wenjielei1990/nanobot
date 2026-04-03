@@ -152,13 +152,6 @@ def _make_workspace(tmp_path: Path) -> Path:
     workspace.mkdir(parents=True)
     return workspace
 
-
-class _NoopSubagents:
-    async def cancel_by_session(self, session_key: str) -> int:
-        del session_key
-        return 0
-
-
 def _make_loop(
     *,
     workspace: Path,
@@ -203,7 +196,6 @@ def _make_loop(
         transcript_store=resolved_transcript_store,
         query_preflight_pipeline=resolved_query_preflight_pipeline,
         tools=resolved_tools,
-        subagents=_NoopSubagents(),
         memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
             session_store=resolved_session_store,

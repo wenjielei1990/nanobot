@@ -24,13 +24,6 @@ from nanobot.session.session import Session
 MEMORY_WINDOW = 50
 KEEP_COUNT = MEMORY_WINDOW // 2  # 25
 
-
-class _NoopSubagents:
-    async def cancel_by_session(self, session_key: str) -> int:
-        del session_key
-        return 0
-
-
 def _make_loop(tmp_path: Path, provider, *, memory_window: int = 100):
     from nanobot.agent.loop import AgentLoop
 
@@ -64,7 +57,6 @@ def _make_loop(tmp_path: Path, provider, *, memory_window: int = 100):
         transcript_store=transcript_store,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=ToolRegistry(),
-        subagents=_NoopSubagents(),
         memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
             session_store=session_store,

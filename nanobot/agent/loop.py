@@ -21,7 +21,6 @@ from loguru import logger
 from nanobot.agent.context_vars import ctx_msg_sent_in_turn
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.query_preflight import QueryPreflightPipeline
-from nanobot.agent.subagent import SubagentManager
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.core.contracts import (
@@ -62,7 +61,6 @@ class AgentLoop:
         transcript_store: TranscriptStore,
         query_preflight_pipeline: QueryPreflightPipeline,
         tools: ToolRegistry,
-        subagents: SubagentManager,
         memory_coordinator: MemoryCoordinator,
         turn_persistence_pipeline: TurnPersistencePipeline,
         *,
@@ -76,7 +74,6 @@ class AgentLoop:
         self.transcript_store = transcript_store
         self.query_preflight_pipeline = query_preflight_pipeline
         self.tools = tools
-        self.subagents = subagents
         self.memory_coordinator = memory_coordinator
         self.turn_persistence_pipeline = turn_persistence_pipeline
 

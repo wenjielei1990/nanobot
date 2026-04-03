@@ -35,6 +35,7 @@ from nanobot.core.trace_manager import TraceManager
 from nanobot.core.turn_trace import TurnTrace
 
 if TYPE_CHECKING:
+    from nanobot.agent.subagent import SubagentManager
     from nanobot.agent.tools.mcp import McpManager
     from nanobot.config.schema import ChannelsConfig
 
@@ -57,11 +58,13 @@ class AgentRunner:
         agent_loop: "AgentLoop",
         bus: MessageBus,
         channels_config: "ChannelsConfig | None" = None,
+        subagents: "SubagentManager | None" = None,
         mcp_manager: "McpManager | None" = None,
     ) -> None:
         self._loop = agent_loop
         self._bus = bus
         self._channels_config = channels_config
+        self._subagents = subagents
         self._mcp_manager = mcp_manager
         self._running = False
 
@@ -247,7 +250,9 @@ class AgentRunner:
             except (asyncio.CancelledError, Exception):
                 pass
 
-        sub_cancelled = await self._loop.subagents.cancel_by_session(session_key)
+        sub_cancelled = (
+            await self._subagents.cancel_by_session(session_key) if self._subagents is not None else 0
+        )
         return cancelled + sub_cancelled
 
     async def reset_session(self, session_key: str) -> bool:
