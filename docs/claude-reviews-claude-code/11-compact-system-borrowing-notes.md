@@ -200,7 +200,7 @@ Claude Code 甚至把：
 当前主要行为是：
 
 1. 每轮由 `SessionStore` 保存原始 L1 消息
-2. `MemoryCoordinator.maybe_trigger(...)` 根据 unconsolidated count 后台触发 consolidation
+2. `MemoryCoordinator.maybe_trigger_consolidation(...)` 根据 unconsolidated count 后台触发 consolidation
 3. `FileMemoryBackend.consolidate(...)` 通过 LLM 调用 `save_memory`
 4. `SessionStore.apply_consolidation_result(...)` 更新 `last_consolidated`
 5. 后续 prompt 只取未 consolidation 的 session history

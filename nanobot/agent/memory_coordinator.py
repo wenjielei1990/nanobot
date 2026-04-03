@@ -56,7 +56,7 @@ class MemoryCoordinator:
             )
         return result
 
-    def maybe_trigger(self, session: Any) -> None:
+    def maybe_trigger_consolidation(self, session: Any) -> None:
         """Trigger an asynchronous memory consolidation if the session needs it."""
         if self._stopping:
             return

@@ -359,12 +359,13 @@ class TestSubagentCancellation:
 
 class TestMcpClose:
     @pytest.mark.asyncio
-    async def test_close_mcp_delegates_to_mcp_manager(self):
+    async def test_runner_close_closes_mcp_manager(self):
         runner, bus = _make_runner()
         del bus
         runner._loop.mcp_manager = MagicMock()
         runner._loop.mcp_manager.close = AsyncMock()
+        runner._loop.memory_coordinator.close = AsyncMock()
 
-        await runner._loop.close_mcp()
+        await runner.close()
 
         runner._loop.mcp_manager.close.assert_awaited_once()

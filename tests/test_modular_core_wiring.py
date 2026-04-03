@@ -324,6 +324,42 @@ async def test_agent_loop_ingests_completed_turns_into_memory_backend(tmp_path: 
 
 
 @pytest.mark.asyncio
+async def test_agent_loop_triggers_consolidation_after_turn_persistence(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    bus = MessageBus()
+    session_store = FakeSessionStore()
+    memory_backend = FakeMemoryBackend()
+
+    loop = _make_loop(
+        workspace=workspace,
+        provider=provider,
+        bus=bus,
+        session_store=session_store,
+        memory_backend=memory_backend,
+    )
+
+    observed_lengths: list[int] = []
+
+    def _record_after_persist(session) -> None:
+        observed_lengths.append(len(session.messages))
+
+    loop.memory_coordinator.maybe_trigger_consolidation = MagicMock(
+        side_effect=_record_after_persist
+    )
+
+    response = await loop._process_direct_for_tests(
+        "hello", session_key="cli:direct", channel="cli", chat_id="direct"
+    )
+
+    assert response == "done"
+    loop.memory_coordinator.maybe_trigger_consolidation.assert_called_once()
+    assert observed_lengths == [2]
+
+
+@pytest.mark.asyncio
 async def test_agent_loop_normalizes_runtime_messages_before_provider_call(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     provider = MagicMock()

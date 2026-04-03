@@ -191,6 +191,7 @@ class AgentRunner:
     async def close(self) -> None:
         """Stop the runner and wait for background coordinator tasks to settle."""
         self.stop()
+        await self._close_mcp_if_needed()
         await self._loop.memory_coordinator.close()
 
     async def cancel_session(self, session_key: str) -> int:
@@ -210,8 +211,16 @@ class AgentRunner:
         return cancelled + sub_cancelled
 
     async def reset_session(self, session_key: str) -> bool:
-        """Delegate session reset (consolidate & clear) to AgentLoop."""
-        return await self._loop.reset_session(session_key)
+        """Consolidate (archive) and clear all session history."""
+        return await self._loop.memory_coordinator.reset_and_archive(session_key)
+
+    async def _close_mcp_if_needed(self) -> None:
+        """Close MCP connections if they were opened."""
+        if self._loop.mcp_manager:
+            try:
+                await self._loop.mcp_manager.close()
+            except (RuntimeError, BaseExceptionGroup):
+                pass  # MCP SDK cancel scope cleanup is noisy but harmless
 
     async def _dispatch(self, msg: InboundMessage) -> None:
         """Handle *msg*: run command shortcuts or call the cognitive engine."""

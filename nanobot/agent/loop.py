@@ -219,21 +219,6 @@ class AgentLoop:
         return final_content, tools_used, messages
 
     # ------------------------------------------------------------------
-    # Session management
-    # ------------------------------------------------------------------
-    async def reset_session(self, session_key: str) -> bool:
-        """Consolidate (archive) and clear all session history."""
-        return await self.memory_coordinator.reset_and_archive(session_key)
-
-    async def close_mcp(self) -> None:
-        """Close MCP connections."""
-        if self.mcp_manager:
-            try:
-                await self.mcp_manager.close()
-            except (RuntimeError, BaseExceptionGroup):
-                pass  # MCP SDK cancel scope cleanup is noisy but harmless
-
-    # ------------------------------------------------------------------
     # Core message processing
     # ------------------------------------------------------------------
     async def _process_message(
@@ -266,10 +251,6 @@ class AgentLoop:
 
         session = self.session_store.get_or_create(key)
         session_key_value = self.session_store.get_key(session)
-
-        # Triggers fire & forget background memory archival if needed
-        if not is_system:
-            self.memory_coordinator.maybe_trigger(session)
 
         # Reset per-turn tracking via ContextVar (stateless tools read this)
         if not is_system:

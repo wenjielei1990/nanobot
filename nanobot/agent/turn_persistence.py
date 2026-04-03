@@ -68,6 +68,7 @@ class TurnPersistencePipeline:
                 turn_skip=turn_skip,
             ),
         )
+        self.memory_coordinator.maybe_trigger_consolidation(session)
 
     @staticmethod
     def _build_turn_memory_ingest_entries(
