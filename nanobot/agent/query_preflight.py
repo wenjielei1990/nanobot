@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from time import perf_counter
+from typing import TYPE_CHECKING, Any
 
 from nanobot.core.contracts import (
     ContextAssembler,
@@ -15,6 +16,9 @@ from nanobot.core.contracts import (
 )
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_messages import RuntimeMessage
+
+if TYPE_CHECKING:
+    from nanobot.core.trace_collector import TraceCollector
 
 
 @dataclass
@@ -73,6 +77,7 @@ class QueryPreflightPipeline:
         *,
         session: Any,
         request: RuntimeRequest,
+        trace_collector: "TraceCollector | None" = None,
     ) -> PreparedQueryTurn:
         """Prepare the full set of runtime inputs for a single query turn."""
         preflight_input = QueryPreflightInput(
@@ -82,12 +87,22 @@ class QueryPreflightPipeline:
         )
         state = QueryPreflightState()
 
-        self._run_session_snapshot_stage(preflight_input, state)
-        self._run_memory_retrieval_planning_stage(preflight_input, state)
-        self._run_external_memory_fetch_stage(preflight_input, state)
-        self._run_context_assembly_stage(preflight_input, state)
+        self._run_timed_stage("session_snapshot", self._run_session_snapshot_stage, preflight_input, state)
+        self._run_timed_stage(
+            "memory_retrieval_planning",
+            self._run_memory_retrieval_planning_stage,
+            preflight_input,
+            state,
+        )
+        self._run_timed_stage(
+            "external_memory_fetch",
+            self._run_external_memory_fetch_stage,
+            preflight_input,
+            state,
+        )
+        self._run_timed_stage("context_assembly", self._run_context_assembly_stage, preflight_input, state)
 
-        return PreparedQueryTurn(
+        prepared_turn = PreparedQueryTurn(
             session=preflight_input.session,
             session_key=preflight_input.request.session_key,
             history=list(state.history),
@@ -96,6 +111,25 @@ class QueryPreflightPipeline:
             runtime_messages=list(state.runtime_messages),
             metadata=dict(state.metadata),
         )
+        if trace_collector is not None:
+            trace_collector.record_preflight(prepared_turn)
+        return prepared_turn
+
+    @staticmethod
+    def _run_timed_stage(
+        stage_name: str,
+        fn,
+        preflight_input: QueryPreflightInput,
+        state: QueryPreflightState,
+    ) -> None:
+        start = perf_counter()
+        fn(preflight_input, state)
+        stages = state.metadata.setdefault("stages", [])
+        if isinstance(stages, list):
+            stages.append(stage_name)
+        timings = state.metadata.setdefault("timings_ms", {})
+        if isinstance(timings, dict):
+            timings[stage_name] = round((perf_counter() - start) * 1000, 3)
 
     def _run_session_snapshot_stage(
         self,
@@ -107,7 +141,6 @@ class QueryPreflightPipeline:
             max_messages=preflight_input.memory_window,
         )
         state.metadata["history_count"] = len(state.history)
-        state.metadata["stages"].append("session_snapshot")
 
     def _run_memory_retrieval_planning_stage(
         self,
@@ -122,7 +155,6 @@ class QueryPreflightPipeline:
         if state.memory_query is not None:
             state.metadata["memory_query_mode"] = state.memory_query.mode
             state.metadata["memory_query_top_k"] = state.memory_query.top_k
-        state.metadata["stages"].append("memory_retrieval_planning")
 
     def _run_external_memory_fetch_stage(
         self,
@@ -136,7 +168,6 @@ class QueryPreflightPipeline:
             query=state.memory_query,
         )
         state.metadata["external_memory_count"] = len(state.external_memory)
-        state.metadata["stages"].append("external_memory_fetch")
 
     def _run_context_assembly_stage(
         self,
@@ -152,4 +183,3 @@ class QueryPreflightPipeline:
             external_memory=state.external_memory,
         )
         state.metadata["runtime_message_count"] = len(state.runtime_messages)
-        state.metadata["stages"].append("context_assembly")

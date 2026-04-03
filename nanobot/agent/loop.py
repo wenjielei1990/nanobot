@@ -48,6 +48,7 @@ from nanobot.utils.formatting import format_tool_hint, strip_think
 if TYPE_CHECKING:
     from nanobot.agent.tools.mcp import McpManager
     from nanobot.config.schema import ChannelsConfig
+    from nanobot.core.trace_collector import TraceCollector
 
 
 class AgentLoop:
@@ -245,6 +246,7 @@ class AgentLoop:
         self,
         request: RuntimeRequest,
         on_progress: Callable[[str], Awaitable[None]] | None = None,
+        trace_collector: "TraceCollector | None" = None,
     ) -> RuntimeEvent | None:
         """Process a single inbound message and return the response."""
         is_system = request.is_system
@@ -281,6 +283,7 @@ class AgentLoop:
         prepared_turn = self.query_preflight_pipeline.prepare(
             session=session,
             request=request,
+            trace_collector=trace_collector,
         )
 
         async def _bus_progress(content: str, *, tool_hint: bool = False) -> None:

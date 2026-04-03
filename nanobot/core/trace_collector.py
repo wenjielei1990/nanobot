@@ -1,0 +1,126 @@
+"""Helpers for building turn-scoped debug traces."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
+from nanobot.core.contracts import MemoryItem, MemoryQuery
+from nanobot.core.runtime_events import RuntimeEvent
+from nanobot.core.runtime_messages import MessageNormalizer
+from nanobot.core.runtime_request import RuntimeRequest
+from nanobot.core.turn_trace import TurnTrace
+
+if TYPE_CHECKING:
+    from nanobot.agent.query_preflight import PreparedQueryTurn
+
+
+def _preview_text(value: str, *, limit: int = 160) -> str:
+    if len(value) <= limit:
+        return value
+    return value[:limit] + "..."
+
+
+def _serialize_memory_query(query: MemoryQuery | None) -> dict[str, Any] | None:
+    if query is None:
+        return None
+    return {
+        "mode": query.mode,
+        "top_k": query.top_k,
+        "metadata": dict(query.metadata),
+    }
+
+
+def _serialize_memory_items(items: list[MemoryItem]) -> list[dict[str, Any]]:
+    return [
+        {
+            "text": item.text,
+            "tier": item.tier,
+            "id": item.id,
+            "score": item.score,
+            "source": item.source,
+            "metadata": dict(item.metadata),
+        }
+        for item in items
+    ]
+
+
+class TraceCollector:
+    """Accumulate structured debug trace data for a single turn."""
+
+    def __init__(self, request: RuntimeRequest, *, enabled: bool) -> None:
+        self.enabled = enabled
+        self._trace = TurnTrace(
+            session_key=request.session_key,
+            channel=request.channel,
+            chat_id=request.chat_id,
+            turn_id=request.metadata.get("turn_id")
+            if isinstance(request.metadata.get("turn_id"), str)
+            else None,
+            trace_id=request.metadata.get("trace_id")
+            if isinstance(request.metadata.get("trace_id"), str)
+            else None,
+        )
+        if self.enabled:
+            self.record_request(request)
+
+    def record_request(self, request: RuntimeRequest) -> None:
+        """Record normalized request details."""
+        if not self.enabled:
+            return
+        self._trace.request = {
+            "sender_id": request.sender_id,
+            "content": request.content,
+            "media": list(request.media),
+            "media_count": len(request.media),
+            "metadata": dict(request.metadata),
+            "timestamp": request.timestamp.isoformat(),
+            "is_system": request.is_system,
+        }
+        self._trace.request_summary = _preview_text(request.content)
+
+    def record_preflight(self, prepared_turn: PreparedQueryTurn) -> None:
+        """Record the prepared query turn and initial model context."""
+        if not self.enabled:
+            return
+        runtime_messages = MessageNormalizer.to_message_dicts(prepared_turn.runtime_messages)
+        provider_messages = MessageNormalizer.to_provider_messages(prepared_turn.runtime_messages)
+        self._trace.preflight = {
+            "history_count": len(prepared_turn.history),
+            "history_messages": [dict(message) for message in prepared_turn.history],
+            "memory_query": _serialize_memory_query(prepared_turn.memory_query),
+            "external_memory_count": len(prepared_turn.external_memory),
+            "external_memory_items": _serialize_memory_items(prepared_turn.external_memory),
+            "runtime_message_count": len(prepared_turn.runtime_messages),
+            "metadata": dict(prepared_turn.metadata),
+        }
+        self._trace.assembled_context = {
+            "runtime_messages": runtime_messages,
+            "provider_messages": provider_messages,
+            "system_prompt_preview": _preview_text(str(runtime_messages[0].get("content", "")))
+            if runtime_messages and runtime_messages[0].get("role") == "system"
+            else "",
+        }
+
+    def record_final_event(self, event: RuntimeEvent) -> None:
+        """Record the final runtime event emitted for the turn."""
+        if not self.enabled:
+            return
+        self._trace.final_event = {
+            "event_type": event.event_type,
+            "content": event.content,
+            "media": list(event.media),
+            "metadata": dict(event.metadata),
+        }
+        self._trace.completed = True
+
+    def record_error(self, error: str) -> None:
+        """Record an error string for the current trace."""
+        if not self.enabled:
+            return
+        self._trace.errors.append(error)
+
+    def build(self) -> TurnTrace | None:
+        """Return the finished trace if collection was enabled."""
+        if not self.enabled:
+            return None
+        return self._trace

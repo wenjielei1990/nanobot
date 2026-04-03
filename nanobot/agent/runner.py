@@ -29,6 +29,9 @@ from nanobot.agent.loop import AgentLoop
 from nanobot.bus.events import InboundMessage
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
+from nanobot.core.trace_collector import TraceCollector
+from nanobot.core.trace_manager import TraceManager
+from nanobot.core.turn_trace import TurnTrace
 
 
 class AgentRunner:
@@ -58,6 +61,7 @@ class AgentRunner:
         # Active-task registry: session_key -> list of running asyncio.Tasks.
         # Used for /stop cancellation and graceful shutdown.
         self._active_tasks: dict[str, list[asyncio.Task]] = {}
+        self.trace_manager = TraceManager()
 
         self.command_dispatcher = CommandDispatcher(self)
 
@@ -116,11 +120,20 @@ class AgentRunner:
             metadata=dict(request.metadata or {}),
         )
 
+    def get_recent_traces(self, *, limit: int | None = None) -> list[TurnTrace]:
+        """Return recent collected turn traces, newest first."""
+        return self.trace_manager.get_recent_traces(limit=limit)
+
+    def get_trace(self, trace_id: str) -> TurnTrace | None:
+        """Return a specific trace by trace_id, if present."""
+        return self.trace_manager.get_trace(trace_id)
+
     async def _invoke_loop_under_session_lock(
         self,
         request: RuntimeRequest,
         *,
         on_progress: Callable[[str], Awaitable[None]] | None = None,
+        trace_collector: TraceCollector | None = None,
     ) -> RuntimeEvent | None:
         """Run the cognitive engine under the per-session lock with routing context set."""
         session_lock = self._get_session_lock(request.session_key)
@@ -132,7 +145,11 @@ class AgentRunner:
             ctx_chat_id.set(request.chat_id)
             ctx_message_id.set(request.metadata.get("message_id") if request.metadata else None)
 
-            return await self._loop._process_message(request, on_progress=on_progress)
+            return await self._loop._process_message(
+                request,
+                on_progress=on_progress,
+                trace_collector=trace_collector,
+            )
 
     # ------------------------------------------------------------------
     # Public API
@@ -206,33 +223,39 @@ class AgentRunner:
             return
 
         request = RuntimeRequest.from_inbound(msg)
+        trace_collector = self.trace_manager.start(request)
 
         try:
-            response = await self._invoke_loop_under_session_lock(request)
+            response = await self._invoke_loop_under_session_lock(
+                request,
+                trace_collector=trace_collector,
+            )
             if response is not None:
+                self.trace_manager.finish(trace_collector, response)
                 await self._loop.bus.publish_outbound(
                     RuntimeEventNormalizer.to_outbound_message(response)
                 )
             else:
+                completion_event = self._build_completion_event(request)
+                self.trace_manager.finish(trace_collector, completion_event)
                 await self._loop.bus.publish_outbound(
-                    RuntimeEventNormalizer.to_outbound_message(
-                        self._build_completion_event(request)
-                    )
+                    RuntimeEventNormalizer.to_outbound_message(completion_event)
                 )
         except asyncio.CancelledError:
             logger.info("Task cancelled for session {}", msg.session_key)
             raise
         except Exception:
             logger.exception("Error processing message for session {}", msg.session_key)
+            self.trace_manager.record_error(trace_collector, "Sorry, I encountered an error.")
+            error_event = RuntimeEvent(
+                event_type="error",
+                channel=request.channel,
+                chat_id=request.chat_id,
+                content="Sorry, I encountered an error.",
+            )
+            self.trace_manager.finish(trace_collector, error_event)
             await self._loop.bus.publish_outbound(
-                RuntimeEventNormalizer.to_outbound_message(
-                    RuntimeEvent(
-                        event_type="error",
-                        channel=request.channel,
-                        chat_id=request.chat_id,
-                        content="Sorry, I encountered an error.",
-                    )
-                )
+                RuntimeEventNormalizer.to_outbound_message(error_event)
             )
 
     async def process_direct(
@@ -265,5 +288,14 @@ class AgentRunner:
             return cm_resp.content if cm_resp else ""
 
         request = RuntimeRequest.from_inbound(msg)
-        response = await self._invoke_loop_under_session_lock(request, on_progress=on_progress)
+        trace_collector = self.trace_manager.start(request)
+        response = await self._invoke_loop_under_session_lock(
+            request,
+            on_progress=on_progress,
+            trace_collector=trace_collector,
+        )
+        if response is not None:
+            self.trace_manager.finish(trace_collector, response)
+        else:
+            self.trace_manager.finish(trace_collector, self._build_completion_event(request))
         return response.content if response else ""
