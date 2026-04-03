@@ -19,9 +19,16 @@ const elements = {
   connectBtn: document.getElementById("connect-btn"),
   connectionState: document.getElementById("connection-state"),
   newChatBtn: document.getElementById("new-chat-btn"),
+  settingsBtn: document.getElementById("settings-btn"),
   chatList: document.getElementById("chat-list"),
   activeChatTitle: document.getElementById("active-chat-title"),
   activeChatMeta: document.getElementById("active-chat-meta"),
+  settingsBtnIcon: document.getElementById("settings-btn-icon"),
+  chatView: document.getElementById("chat-view"),
+  settingsView: document.getElementById("settings-view"),
+  settingsRefreshBtn: document.getElementById("settings-refresh-btn"),
+  settingsStatus: document.getElementById("settings-status"),
+  settingsContent: document.getElementById("settings-content"),
   contentShell: document.querySelector(".content-shell"),
   transcript: document.getElementById("transcript"),
   debugResizer: document.getElementById("debug-resizer"),
@@ -74,6 +81,11 @@ const debugSectionDescriptions = {
   Errors:
     "Trace-level errors collected while processing this turn. Empty here usually means the turn completed without internal trace errors.",
 };
+const settingsSectionViewModes = {
+  Runtime: "rendered",
+  Config: "rendered",
+  "Bootstrap Files": "rendered",
+};
 
 function clampDebugPanelWidth(width) {
   return Math.max(DEBUG_PANEL_MIN_WIDTH, Math.min(DEBUG_PANEL_MAX_WIDTH, width));
@@ -123,9 +135,11 @@ function loadState() {
           sessions,
           activeSessionId: activeSessionId || sessions[0].id,
           messagesBySession,
+          currentView: "chat",
           pendingFiles: [],
           tracesById: {},
           activeTraceId: null,
+          settingsData: null,
         };
       }
     } catch {
@@ -139,9 +153,11 @@ function loadState() {
     sessions: [{ id: sessionId, title: "Chat 1", createdAt: new Date().toISOString() }],
     activeSessionId: sessionId,
     messagesBySession: { [sessionId]: [] },
+    currentView: "chat",
     pendingFiles: [],
     tracesById: {},
     activeTraceId: null,
+    settingsData: null,
   };
 }
 
@@ -454,8 +470,34 @@ function renderAttachmentPreview() {
 
 function renderHeader() {
   const session = state.sessions.find((item) => item.id === state.activeSessionId);
+  if (state.currentView === "settings") {
+    elements.activeChatTitle.textContent = "Settings";
+    elements.activeChatMeta.textContent = "Read-only";
+    elements.settingsBtn.setAttribute("aria-label", "Back to chat");
+    elements.settingsBtn.setAttribute("title", "Back to chat");
+    elements.settingsBtnIcon.innerHTML = `
+      <path
+        d="M14.5 5 7.5 12l7 7 1.4-1.4L10.3 12l5.6-5.6L14.5 5Z"
+        fill="currentColor"
+      />
+    `;
+    return;
+  }
   elements.activeChatTitle.textContent = session ? session.title : "No chat selected";
   elements.activeChatMeta.textContent = session ? session.id : "";
+  elements.settingsBtn.setAttribute("aria-label", "Settings");
+  elements.settingsBtn.setAttribute("title", "Settings");
+  elements.settingsBtnIcon.innerHTML = `
+    <path
+      d="M10.5 2h3l.6 2.4a7.8 7.8 0 0 1 1.9.8l2.1-1.2 2.1 2.1-1.2 2.1c.3.6.6 1.2.8 1.9L22 10.5v3l-2.4.6a7.8 7.8 0 0 1-.8 1.9l1.2 2.1-2.1 2.1-2.1-1.2c-.6.3-1.2.6-1.9.8L13.5 22h-3l-.6-2.4a7.8 7.8 0 0 1-1.9-.8l-2.1 1.2-2.1-2.1 1.2-2.1a7.8 7.8 0 0 1-.8-1.9L2 13.5v-3l2.4-.6c.2-.7.5-1.3.8-1.9L4 6l2.1-2.1 2.1 1.2c.6-.3 1.2-.6 1.9-.8L10.5 2Zm1.5 6.2A3.8 3.8 0 1 0 12 15.8a3.8 3.8 0 0 0 0-7.6Z"
+      fill="currentColor"
+    />
+  `;
+}
+
+function setSettingsStatus(kind, text) {
+  elements.settingsStatus.textContent = text;
+  elements.settingsStatus.className = `status ${kind}`;
 }
 
 function formatDebugLabel(value) {
@@ -474,6 +516,13 @@ function createDebugStringBlock(value) {
   pre.className = "debug-string-block";
   pre.textContent = value;
   return pre;
+}
+
+function createDebugInlineText(value) {
+  const span = document.createElement("span");
+  span.className = "debug-inline-text";
+  span.textContent = value;
+  return span;
 }
 
 function createDebugScalar(value) {
@@ -612,6 +661,9 @@ function isComplexDebugValue(value) {
 
 function renderDebugFieldValue(value, key, depth = 0) {
   if (typeof value === "string") {
+    if (!value.includes("\n") && value.length <= 160) {
+      return createDebugInlineText(value);
+    }
     return createDebugStringBlock(value);
   }
   if (typeof value === "number" || typeof value === "boolean" || value === null) {
@@ -776,6 +828,53 @@ function createDebugModeToggle(title) {
   return group;
 }
 
+function setSettingsSectionViewMode(title, mode) {
+  settingsSectionViewModes[title] = mode;
+  renderSettingsView();
+}
+
+function createSettingsModeToggle(title) {
+  const group = document.createElement("div");
+  group.className = "debug-mode-toggle";
+
+  for (const mode of ["rendered", "raw"]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `debug-mode-btn ${
+      settingsSectionViewModes[title] === mode ? "active" : ""
+    }`;
+    button.textContent = mode === "rendered" ? "Rendered" : "Raw";
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      setSettingsSectionViewMode(title, mode);
+    });
+    group.appendChild(button);
+  }
+
+  return group;
+}
+
+function createSettingsSection(title, payload, renderedNode) {
+  const section = document.createElement("section");
+  section.className = "panel settings-panel";
+
+  const header = document.createElement("div");
+  header.className = "panel-header";
+
+  const heading = document.createElement("h2");
+  heading.textContent = title;
+  header.appendChild(heading);
+  header.appendChild(createSettingsModeToggle(title));
+
+  section.appendChild(header);
+  if (settingsSectionViewModes[title] === "raw") {
+    section.appendChild(createDebugJsonBlock(payload));
+  } else {
+    section.appendChild(renderedNode);
+  }
+  return section;
+}
+
 function renderDebugPanel() {
   const traceId = state.activeTraceId;
   if (!traceId) {
@@ -834,6 +933,137 @@ function renderDebugPanel() {
     }
     elements.debugContent.appendChild(details);
   }
+}
+
+function renderSettingsView() {
+  const payload = state.settingsData;
+  elements.settingsContent.innerHTML = "";
+
+  if (!payload) {
+    const empty = document.createElement("p");
+    empty.className = "settings-empty";
+    empty.textContent = "No settings loaded yet.";
+    elements.settingsContent.appendChild(empty);
+    return;
+  }
+
+  const note = document.createElement("p");
+  note.className = "settings-note";
+  note.textContent =
+    "This view is read-only. Sensitive config values such as API keys are redacted before rendering.";
+  elements.settingsContent.appendChild(note);
+
+  const runtimeSection = document.createElement("section");
+  elements.settingsContent.appendChild(
+    createSettingsSection(
+      "Runtime",
+      {
+        config_path: payload.config_path || "",
+        config_exists: Boolean(payload.config_exists),
+        workspace_path: payload.workspace_path || "",
+      },
+      renderDebugObject({
+        config_path: payload.config_path || "",
+        config_exists: Boolean(payload.config_exists),
+        workspace_path: payload.workspace_path || "",
+      }),
+    ),
+  );
+
+  elements.settingsContent.appendChild(
+    createSettingsSection(
+      "Config",
+      payload.config || {},
+      renderDebugObject(payload.config || {}, 0, {
+        collapsibleTopLevelFields: true,
+      }),
+    ),
+  );
+
+  const files = Array.isArray(payload.bootstrap_files) ? payload.bootstrap_files : [];
+  let filesRendered;
+  if (!files.length) {
+    const empty = document.createElement("p");
+    empty.className = "settings-empty";
+    empty.textContent = "No bootstrap files were found.";
+    filesRendered = empty;
+  } else {
+    const list = document.createElement("div");
+    list.className = "settings-file-list";
+    for (const entry of files) {
+      const details = document.createElement("details");
+      details.className = "settings-file-card";
+
+      const summary = document.createElement("summary");
+      summary.className = "settings-file-summary";
+
+      const name = document.createElement("span");
+      name.className = "settings-file-name";
+      name.textContent = entry.name || "file";
+      summary.appendChild(name);
+
+      const status = document.createElement("span");
+      status.className = `settings-file-status ${entry.exists ? "exists" : "missing"}`;
+      status.textContent = entry.exists ? "present" : "missing";
+      summary.appendChild(status);
+
+      details.appendChild(summary);
+      details.appendChild(renderDebugObject({ path: entry.path || "" }));
+
+      if (entry.exists) {
+        details.appendChild(createDebugStringBlock(entry.content || ""));
+      }
+
+      list.appendChild(details);
+    }
+    filesRendered = list;
+  }
+  elements.settingsContent.appendChild(
+    createSettingsSection("Bootstrap Files", files, filesRendered),
+  );
+}
+
+async function loadSettings() {
+  setSettingsStatus("connecting", "Loading settings...");
+  try {
+    const response = await fetch("/debug/settings", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to load settings (${response.status})`);
+    }
+    state.settingsData = await response.json();
+    setSettingsStatus("connected", "Loaded");
+    renderSettingsView();
+  } catch (error) {
+    state.settingsData = null;
+    setSettingsStatus("disconnected", error.message || "Failed to load settings.");
+    renderSettingsView();
+  }
+}
+
+async function openSettingsView() {
+  state.currentView = "settings";
+  state.activeTraceId = null;
+  render();
+  await loadSettings();
+}
+
+function openChatView() {
+  state.currentView = "chat";
+  render();
+}
+
+function toggleSettingsView() {
+  if (state.currentView === "settings") {
+    openChatView();
+    return;
+  }
+  openSettingsView().catch((error) => {
+    setSettingsStatus("disconnected", error.message || "Failed to load settings.");
+  });
 }
 
 function applyDebugLayout(isOpen) {
@@ -936,6 +1166,14 @@ function render() {
   elements.wsUrl.value = state.wsUrl;
   renderChatList();
   renderHeader();
+  const showingSettings = state.currentView === "settings";
+  elements.chatView.classList.toggle("hidden", showingSettings);
+  elements.settingsView.classList.toggle("hidden", !showingSettings);
+  if (showingSettings) {
+    renderSettingsView();
+    applyDebugLayout(false);
+    return;
+  }
   renderTranscript();
   renderAttachmentPreview();
   renderDebugPanel();
@@ -1023,8 +1261,14 @@ function handleImageSelection(files) {
   renderAttachmentPreview();
 }
 
-elements.connectBtn.addEventListener("click", connect);
 elements.newChatBtn.addEventListener("click", createChat);
+elements.settingsBtn.addEventListener("click", toggleSettingsView);
+elements.settingsRefreshBtn.addEventListener("click", () => {
+  loadSettings().catch((error) => {
+    setSettingsStatus("disconnected", error.message || "Failed to load settings.");
+  });
+});
+elements.connectBtn.addEventListener("click", connect);
 elements.sendBtn.addEventListener("click", () => {
   sendMessage().catch((error) => {
     appendMessage(state.activeSessionId, {

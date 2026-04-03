@@ -172,11 +172,129 @@ body {
   border-bottom: 1px solid var(--line);
 }
 
+.main-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
 .transcript {
   flex: 1 1 0;
   min-width: 0;
   padding: 24px 28px;
   overflow-y: auto;
+}
+
+.chat-view {
+  display: contents;
+}
+
+.settings-view {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 24px 28px;
+  overflow-y: auto;
+}
+
+.settings-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 12px;
+}
+
+.settings-header h2 {
+  margin: 0;
+  font-family: "Iowan Old Style", "Palatino Linotype", serif;
+}
+
+.settings-content {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.settings-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.settings-note,
+.settings-empty {
+  margin: 0;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid rgba(62, 48, 31, 0.08);
+  background: rgba(181, 77, 22, 0.08);
+  color: var(--muted);
+  line-height: 1.55;
+}
+
+.settings-file-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-file-card {
+  padding: 12px;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.settings-file-summary {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+  font-weight: 600;
+}
+
+.settings-file-summary::-webkit-details-marker {
+  display: none;
+}
+
+.settings-file-summary::before {
+  content: "▶";
+  font-size: 0.7rem;
+  color: var(--muted);
+  margin-right: 8px;
+  transition: transform 150ms ease;
+}
+
+.settings-file-card[open] > .settings-file-summary::before {
+  transform: rotate(90deg);
+}
+
+.settings-file-name {
+  flex: 1;
+}
+
+.settings-file-status {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.settings-file-status.exists {
+  background: rgba(53, 92, 57, 0.12);
+  color: #355c39;
+}
+
+.settings-file-status.missing {
+  background: rgba(122, 100, 79, 0.12);
+  color: #7a644f;
 }
 
 .debug-panel {
@@ -386,7 +504,13 @@ body {
   gap: 10px;
 }
 
-.debug-field,
+.debug-field {
+  display: grid;
+  grid-template-columns: minmax(140px, 220px) minmax(0, 1fr);
+  gap: 6px 14px;
+  align-items: start;
+}
+
 .debug-array-item {
   display: flex;
   flex-direction: column;
@@ -433,14 +557,17 @@ body {
 }
 
 .debug-field-label {
+  grid-column: 1;
   color: var(--muted);
   font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
   font-size: 0.74rem;
   letter-spacing: 0.02em;
   text-transform: uppercase;
+  padding-top: 6px;
 }
 
 .debug-field-description {
+  grid-column: 2;
   margin: 0;
   padding: 8px 10px;
   border-left: 3px solid rgba(53, 92, 57, 0.28);
@@ -468,7 +595,16 @@ body {
 }
 
 .debug-field-value {
+  grid-column: 2;
   min-width: 0;
+}
+
+.debug-inline-text {
+  display: inline-block;
+  color: var(--ink);
+  font-size: 0.92rem;
+  line-height: 1.45;
+  word-break: break-word;
 }
 
 .debug-list {
@@ -695,6 +831,20 @@ body {
 
 .button-subtle {
   background: rgba(255, 255, 255, 0.62);
+}
+
+.icon-button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 42px;
+  height: 42px;
+  padding: 0;
+}
+
+.icon-button-svg {
+  width: 18px;
+  height: 18px;
 }
 
 .file-button {

@@ -14,6 +14,9 @@ from typing import Mapping
 from uuid import uuid4
 from urllib.parse import parse_qs, urlparse
 
+from nanobot.agent.context import DefaultContextAssembler
+from nanobot.config.loader import get_config_path, load_config
+
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 DEFAULT_UPLOAD_DIR = Path.home() / ".nanobot" / "debug_uploads"
 ALLOWED_IMAGE_TYPES: Mapping[str, str] = {
@@ -22,6 +25,14 @@ ALLOWED_IMAGE_TYPES: Mapping[str, str] = {
     "image/gif": ".gif",
     "image/webp": ".webp",
 }
+_SENSITIVE_KEY_MARKERS = (
+    "api_key",
+    "apikey",
+    "token",
+    "secret",
+    "password",
+    "authorization",
+)
 
 
 def _detect_suffix(filename: str | None, content_type: str) -> str:
@@ -52,6 +63,58 @@ def stage_upload(
     staged_path = upload_dir / f"{uuid4().hex}{suffix}"
     staged_path.write_bytes(body)
     return staged_path.resolve()
+
+
+def _is_sensitive_key(key: str) -> bool:
+    lowered = key.strip().lower().replace("-", "").replace(" ", "")
+    return any(marker in lowered for marker in _SENSITIVE_KEY_MARKERS)
+
+
+def _redact_sensitive(value: object, *, parent_key: str | None = None) -> object:
+    if parent_key and _is_sensitive_key(parent_key):
+        return "[redacted]" if value not in ("", None) else value
+    if isinstance(value, dict):
+        return {
+            key: _redact_sensitive(item, parent_key=key)
+            for key, item in value.items()
+        }
+    if isinstance(value, list):
+        return [_redact_sensitive(item, parent_key=parent_key) for item in value]
+    return value
+
+
+def load_settings_payload(
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+    bootstrap_files: list[str] | None = None,
+) -> dict[str, object]:
+    """Load read-only settings payload for the local debug UI."""
+    resolved_config_path = (config_path or get_config_path()).expanduser().resolve()
+    config = load_config(resolved_config_path)
+    workspace = (workspace_path or config.workspace_path).expanduser().resolve()
+
+    files: list[dict[str, object]] = []
+    for filename in bootstrap_files or DefaultContextAssembler.BOOTSTRAP_FILES:
+        file_path = workspace / filename
+        exists = file_path.exists()
+        files.append(
+            {
+                "name": filename,
+                "path": str(file_path),
+                "exists": exists,
+                "content": file_path.read_text(encoding="utf-8") if exists else "",
+            }
+        )
+
+    config_data = config.model_dump(by_alias=True)
+    return {
+        "config_path": str(resolved_config_path),
+        "config_exists": resolved_config_path.exists(),
+        "workspace_path": str(workspace),
+        "config": _redact_sensitive(config_data),
+        "bootstrap_files": files,
+    }
 
 
 class DebugWebUiHandler(SimpleHTTPRequestHandler):
@@ -111,6 +174,13 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
                 "content_type": content_type,
             },
         )
+
+    def do_GET(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        if parsed.path == "/debug/settings":
+            self._send_json(HTTPStatus.OK, load_settings_payload())
+            return
+        return super().do_GET()
 
     def _send_json(self, status: HTTPStatus, payload: dict[str, object]) -> None:
         encoded = json.dumps(payload).encode("utf-8")
