@@ -382,9 +382,8 @@ def _build_agent_runtime(
         subagents=subagents,
         memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=turn_persistence_pipeline,
-        mcp_manager=mcp_manager,
     )
-    runner = AgentRunner(agent_loop, bus, config.channels)
+    runner = AgentRunner(agent_loop, bus, config.channels, mcp_manager)
 
     return _AgentRuntimeBundle(
         bus=bus,

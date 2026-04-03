@@ -361,10 +361,10 @@ class TestMcpClose:
     async def test_runner_close_closes_mcp_manager(self):
         runner, bus = _make_runner()
         del bus
-        runner._loop.mcp_manager = MagicMock()
-        runner._loop.mcp_manager.close = AsyncMock()
+        runner._mcp_manager = MagicMock()
+        runner._mcp_manager.close = AsyncMock()
         runner._loop.memory_coordinator.close = AsyncMock()
 
         await runner.close()
 
-        runner._loop.mcp_manager.close.assert_awaited_once()
+        runner._mcp_manager.close.assert_awaited_once()

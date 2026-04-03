@@ -35,6 +35,7 @@ from nanobot.core.trace_manager import TraceManager
 from nanobot.core.turn_trace import TurnTrace
 
 if TYPE_CHECKING:
+    from nanobot.agent.tools.mcp import McpManager
     from nanobot.config.schema import ChannelsConfig
 
 
@@ -56,10 +57,12 @@ class AgentRunner:
         agent_loop: "AgentLoop",
         bus: MessageBus,
         channels_config: "ChannelsConfig | None" = None,
+        mcp_manager: "McpManager | None" = None,
     ) -> None:
         self._loop = agent_loop
         self._bus = bus
         self._channels_config = channels_config
+        self._mcp_manager = mcp_manager
         self._running = False
 
         # Per-session lock pool.  WeakValueDictionary automatically evicts
@@ -196,8 +199,8 @@ class AgentRunner:
         """Consume the inbound bus and dispatch messages until ``stop()``."""
         self._running = True
 
-        if self._loop.mcp_manager:
-            await self._loop.mcp_manager.connect()
+        if self._mcp_manager:
+            await self._mcp_manager.connect()
 
         logger.info("AgentRunner started")
 
@@ -253,9 +256,9 @@ class AgentRunner:
 
     async def _close_mcp_if_needed(self) -> None:
         """Close MCP connections if they were opened."""
-        if self._loop.mcp_manager:
+        if self._mcp_manager:
             try:
-                await self._loop.mcp_manager.close()
+                await self._mcp_manager.close()
             except (RuntimeError, BaseExceptionGroup):
                 pass  # MCP SDK cancel scope cleanup is noisy but harmless
 
@@ -318,8 +321,8 @@ class AgentRunner:
         Handles MCP connection, command dispatch, and session-lock acquisition
         before calling the cognitive engine.
         """
-        if self._loop.mcp_manager:
-            await self._loop.mcp_manager.connect()
+        if self._mcp_manager:
+            await self._mcp_manager.connect()
 
         session_key_override = None if session_key == f"{channel}:{chat_id}" else session_key
         msg = InboundMessage(

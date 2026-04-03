@@ -37,7 +37,6 @@ from nanobot.providers.base import LLMProvider
 from nanobot.utils.formatting import format_tool_hint, strip_think
 
 if TYPE_CHECKING:
-    from nanobot.agent.tools.mcp import McpManager
     from nanobot.core.trace_collector import TraceCollector
 
 
@@ -68,7 +67,6 @@ class AgentLoop:
         turn_persistence_pipeline: TurnPersistencePipeline,
         *,
         max_iterations: int = 40,
-        mcp_manager: "McpManager | None" = None,
     ):
         self.provider = provider
         self.llm_options = llm_options
@@ -79,7 +77,6 @@ class AgentLoop:
         self.query_preflight_pipeline = query_preflight_pipeline
         self.tools = tools
         self.subagents = subagents
-        self.mcp_manager = mcp_manager
         self.memory_coordinator = memory_coordinator
         self.turn_persistence_pipeline = turn_persistence_pipeline
 
