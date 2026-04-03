@@ -44,7 +44,29 @@
           <div id="active-chat-meta" class="main-meta"></div>
         </header>
 
-        <section id="transcript" class="transcript" aria-live="polite"></section>
+        <section class="content-shell">
+          <section id="transcript" class="transcript" aria-live="polite"></section>
+
+          <div
+            id="debug-resizer"
+            class="debug-resizer hidden"
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="Resize debug panel"
+          ></div>
+
+          <aside id="debug-panel" class="debug-panel hidden">
+            <div class="debug-panel-header">
+              <div>
+                <p class="eyebrow">Turn Debug</p>
+                <h3 id="debug-title">Trace</h3>
+              </div>
+              <button id="debug-close-btn" class="button button-subtle">Close</button>
+            </div>
+            <div id="debug-status" class="status disconnected">No trace selected</div>
+            <div id="debug-content" class="debug-content"></div>
+          </aside>
+        </section>
 
         <section class="composer">
           <div id="attachment-preview" class="attachment-preview hidden"></div>

@@ -35,6 +35,21 @@ export function makeUserMessage({ sessionId, text, media = [], turnId, traceId }
   };
 }
 
+export function makeTraceGet({ sessionId, traceId, requestId }) {
+  return {
+    event_type: "debug.trace.get",
+    session_id: sessionId,
+    trace_id: traceId,
+    payload: {
+      trace_id: traceId,
+      request_id: requestId,
+    },
+    metadata: {
+      source: "local-web-ui",
+    },
+  };
+}
+
 export function parseEvent(raw) {
   const event = typeof raw === "string" ? JSON.parse(raw) : raw;
   return {

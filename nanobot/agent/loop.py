@@ -13,6 +13,7 @@ live in ``AgentRunner`` (the outer gateway).
 from __future__ import annotations
 
 import json
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
@@ -133,26 +134,42 @@ class AgentLoop:
         self,
         initial_messages: list[RuntimeMessage],
         on_progress: Callable[..., Awaitable[None]] | None = None,
+        trace_collector: "TraceCollector | None" = None,
     ) -> tuple[str | None, list[str], list[RuntimeMessage]]:
         """Run the agent iteration loop. Returns (final_content, tools_used, messages)."""
         messages = initial_messages
         iteration = 0
         final_content = None
         tools_used: list[str] = []
+        tool_definitions = self.tools.get_definitions()
 
         while iteration < self.max_iterations:
             iteration += 1
 
             provider_messages = MessageNormalizer.to_provider_messages(messages)
+            provider_started = time.perf_counter()
 
             response = await self.provider.chat_with_retry(
                 messages=provider_messages,
-                tools=self.tools.get_definitions(),
+                tools=tool_definitions,
                 model=self.llm_options.model,
                 temperature=self.llm_options.temperature,
                 max_tokens=self.llm_options.max_tokens,
                 reasoning_effort=self.llm_options.reasoning_effort,
             )
+            provider_latency_ms = (time.perf_counter() - provider_started) * 1000
+            if trace_collector is not None:
+                trace_collector.record_provider_call(
+                    iteration=iteration,
+                    provider_name=self.provider.__class__.__name__,
+                    model=self.llm_options.model,
+                    max_tokens=self.llm_options.max_tokens,
+                    temperature=self.llm_options.temperature,
+                    reasoning_effort=self.llm_options.reasoning_effort,
+                    tool_count=len(tool_definitions),
+                    response=response,
+                    latency_ms=provider_latency_ms,
+                )
 
             if response.has_tool_calls:
                 if on_progress:
@@ -193,7 +210,25 @@ class AgentLoop:
                     tools_used.append(tool_call.name)
                     args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
                     logger.info("Tool call: {}({})", tool_call.name, args_str[:200])
-                    result = await self.tools.execute(tool_call.name, tool_call.arguments)
+                    tool_started = time.perf_counter()
+                    try:
+                        result = await self.tools.execute(tool_call.name, tool_call.arguments)
+                    except Exception as exc:
+                        if trace_collector is not None:
+                            trace_collector.record_tool_step(
+                                iteration=iteration,
+                                tool_call=tool_call,
+                                duration_ms=(time.perf_counter() - tool_started) * 1000,
+                                error=str(exc),
+                            )
+                        raise
+                    if trace_collector is not None:
+                        trace_collector.record_tool_step(
+                            iteration=iteration,
+                            tool_call=tool_call,
+                            duration_ms=(time.perf_counter() - tool_started) * 1000,
+                            result=result,
+                        )
                     messages = self.context_assembler.add_runtime_tool_result(
                         messages, tool_call.id, tool_call.name, result
                     )
@@ -308,6 +343,7 @@ class AgentLoop:
         final_content, _, all_msgs = await self._run_agent_loop(
             prepared_turn.runtime_messages,
             on_progress=on_progress or _bus_progress,
+            trace_collector=trace_collector,
         )
 
         if final_content is None and not is_system:

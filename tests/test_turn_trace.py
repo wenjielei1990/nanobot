@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -7,13 +8,16 @@ import pytest
 
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.query_preflight import QueryPreflightPipeline
+from nanobot.agent.tools.base import Tool
+from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import LLMOptions, MemoryItem, MemoryQuery
 from nanobot.core.runtime_events import RuntimeEvent
+from nanobot.core.runtime_messages import RuntimeMessage, create_message_uuid
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.trace_collector import TraceCollector
-from nanobot.providers.base import LLMResponse
+from nanobot.providers.base import LLMResponse, ToolCallRequest
 from nanobot.session.session import Session
 
 
@@ -76,6 +80,27 @@ class _FakeMemoryQueryPlanner:
     def plan(self, **kwargs) -> MemoryQuery:
         del kwargs
         return self.query
+
+
+class _EchoTool(Tool):
+    @property
+    def name(self) -> str:
+        return "echo"
+
+    @property
+    def description(self) -> str:
+        return "Echo text."
+
+    @property
+    def parameters(self) -> dict[str, object]:
+        return {
+            "type": "object",
+            "properties": {"text": {"type": "string"}},
+            "required": ["text"],
+        }
+
+    async def execute(self, **kwargs):
+        return f"echo:{kwargs['text']}"
 
 
 def _make_workspace(tmp_path: Path) -> Path:
@@ -189,3 +214,78 @@ async def test_runner_collects_recent_turn_trace_for_debug_requests() -> None:
     assert trace.turn_id is not None
     assert trace.trace_id is not None
     assert runner.get_trace(trace.trace_id) is not None
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) -> None:
+    from nanobot.agent.loop import AgentLoop
+
+    workspace = _make_workspace(tmp_path)
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+    provider.chat_with_retry = AsyncMock(
+        side_effect=[
+            LLMResponse(
+                content=None,
+                tool_calls=[
+                    ToolCallRequest(id="call-1", name="echo", arguments={"text": "hello"})
+                ],
+                finish_reason="tool_calls",
+                usage={"input_tokens": 12, "output_tokens": 4},
+            ),
+            LLMResponse(
+                content="done",
+                finish_reason="stop",
+                usage={"input_tokens": 18, "output_tokens": 6},
+            ),
+        ]
+    )
+    tools = ToolRegistry()
+    tools.register(_EchoTool())
+    request = RuntimeRequest(
+        session_key="cli:direct",
+        channel="cli",
+        sender_id="user",
+        chat_id="direct",
+        message_id=create_message_uuid(),
+        content="hello",
+        timestamp=datetime.now(),
+        metadata={"debug_mode": "metadata", "turn_id": "turn-2", "trace_id": "trace-2"},
+    )
+    collector = TraceCollector(request, enabled=True)
+    loop = AgentLoop(
+        bus=MessageBus(),
+        provider=provider,
+        workspace=workspace,
+        llm_options=LLMOptions(model="test-model"),
+        session_store=_FakeSessionStore(),
+        memory_backend=_FakeMemoryBackend(),
+        memory_query_planner=_FakeMemoryQueryPlanner(MemoryQuery()),
+        context_assembler=DefaultContextAssembler(workspace),
+        transcript_store=MagicMock(),
+        tools=tools,
+        subagents=MagicMock(),
+    )
+
+    final_content, tools_used, messages = await loop._run_agent_loop(
+        [
+            RuntimeMessage(role="system", content="sys"),
+            RuntimeMessage(role="user", message_id=request.message_id, content="hello"),
+        ],
+        trace_collector=collector,
+    )
+    trace = collector.build()
+
+    assert final_content == "done"
+    assert tools_used == ["echo"]
+    assert len(messages) >= 4
+    assert trace is not None
+    assert len(trace.provider_calls) == 2
+    assert trace.provider_calls[0]["tool_call_count"] == 1
+    assert trace.provider_calls[0]["tool_call_names"] == ["echo"]
+    assert trace.provider_calls[1]["finish_reason"] == "stop"
+    assert len(trace.tool_steps) == 1
+    assert trace.tool_steps[0]["tool_name"] == "echo"
+    assert trace.tool_steps[0]["tool_call_id"] == "call-1"
+    assert trace.tool_steps[0]["ok"] is True
+    assert "echo:hello" in trace.tool_steps[0]["result_preview"]

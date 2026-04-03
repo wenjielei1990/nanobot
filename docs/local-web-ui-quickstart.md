@@ -58,7 +58,7 @@ This is the clearest way to debug because backend logs and UI server logs stay s
 From repo root:
 
 ```bash
-uv run nanobot serve --host 127.0.0.1 --port 18791
+NANOBOT_DEBUG_TRACE=1 uv run nanobot serve --host 127.0.0.1 --port 18791
 ```
 
 This starts the backend WebSocket gateway at:
@@ -110,6 +110,12 @@ This starts:
 1. backend WS server on `127.0.0.1:18791`
 2. local UI server on `127.0.0.1:8765`
 
+If you want the `Turn Debug` panel to show structured trace data, start the backend with trace enabled:
+
+```bash
+NANOBOT_DEBUG_TRACE=1 ./scripts/dev-up.sh
+```
+
 Then open:
 
 ```text
@@ -146,8 +152,79 @@ Currently implemented:
 6. progress rendering
 7. final response rendering
 8. `turn.complete` handling
+9. per-turn debug trace panel via the `Debug` button on traced messages
 
-## 8. Current Limitations
+## 8. Turn Debug / Trace Mode
+
+The `Turn Debug` panel only shows full trace data when backend trace collection is enabled.
+
+Current enablement rule:
+
+1. set environment variable `NANOBOT_DEBUG_TRACE=1` before starting `nanobot serve`
+
+Example:
+
+```bash
+NANOBOT_DEBUG_TRACE=1 uv run nanobot serve --host 127.0.0.1 --port 18791
+```
+
+or:
+
+```bash
+NANOBOT_DEBUG_TRACE=1 ./scripts/dev-up.sh
+```
+
+Without this, the UI can still attach a `traceId` to messages, but clicking `Debug` may show:
+
+```text
+Trace not available.
+```
+
+because the backend did not actually collect a trace for that turn.
+
+## 9. What The Debug Panel Shows
+
+When trace mode is enabled, the UI `Debug` button opens a right-side `Turn Debug` panel.
+
+Current sections:
+
+1. `Request`
+   - current user input
+   - media count / metadata
+   - canonical request `message_id`
+2. `Preflight`
+   - history count
+   - memory query planning
+   - external memory summary
+   - preflight timing metadata
+3. `Assembled Context`
+   - internal runtime messages
+   - provider payload messages
+   - system prompt preview
+4. `Provider Calls`
+   - one entry per LLM round-trip in the same turn
+   - model, latency, usage, finish reason
+   - tool call count and tool names
+5. `Tool Steps`
+   - one entry per executed tool call
+   - tool name / tool call id
+   - argument preview
+   - result preview
+   - duration
+6. `Final Event`
+   - final runtime event returned by the backend
+7. `Errors`
+   - trace-level errors collected during the turn
+
+Notes:
+
+1. one user turn can contain multiple `Provider Calls`
+   - for example: read a skill file, execute a tool, then produce a final answer
+2. `Rendered` and `Raw` modes are available per top-level section
+3. `Assembled Context` sub-sections and message cards are individually foldable
+4. the debug panel width can be resized on desktop
+
+## 10. Current Limitations
 
 Current limitations of this first version:
 
@@ -158,9 +235,9 @@ Current limitations of this first version:
 5. voice input is not implemented yet
 6. no auth / permission model exists for this UI
 
-## 9. Common Troubleshooting
+## 11. Common Troubleshooting
 
-### 9.1 UI page opens but cannot connect
+### 11.1 UI page opens but cannot connect
 
 Check:
 
@@ -178,7 +255,7 @@ ws://127.0.0.1:18791
 
 3. no local firewall or port conflict is blocking the connection
 
-### 9.2 UI connects but messages do not get answers
+### 11.2 UI connects but messages do not get answers
 
 Check:
 
@@ -191,7 +268,21 @@ uv run nanobot agent -m "hello"
 
 3. whether the issue is specific to browser media input or all messages
 
-### 9.3 Image upload fails
+### 11.3 `Debug` shows `Trace not available`
+
+Check:
+
+1. backend was started with:
+
+```bash
+NANOBOT_DEBUG_TRACE=1
+```
+
+2. backend was restarted after code changes
+3. this turn actually completed after trace mode was enabled
+4. the message you clicked really has a `Debug` button for the same traced turn
+
+### 11.4 Image upload fails
 
 Check:
 
@@ -200,7 +291,7 @@ Check:
 3. file size is within the current debug upload limit
 4. the local upload directory is writable
 
-### 9.4 Chat switching works, but page reload loses some chat state
+### 11.5 Chat switching works, but page reload loses some chat state
 
 That is partly expected in v1.
 
@@ -209,16 +300,17 @@ Reason:
 1. current backend does not yet expose transcript/session list/load APIs for browser restore
 2. this version is optimized for active debugging, not full browser-side history restoration
 
-## 10. Recommended Debug Workflow
+## 12. Recommended Debug Workflow
 
 For day-to-day development, the most useful workflow is:
 
 1. start backend and UI in separate terminals
 2. keep backend logs visible
-3. open browser UI
-4. create multiple chats to test session isolation
-5. use image upload to test multimodal input behavior
-6. compare browser behavior with:
+3. enable backend trace mode
+4. open browser UI
+5. create multiple chats to test session isolation
+6. use image upload to test multimodal input behavior
+7. compare browser behavior with:
 
 ```bash
 uv run nanobot agent
@@ -232,7 +324,7 @@ This is especially useful when debugging:
 4. session isolation
 5. image prompt assembly
 
-## 11. Minimal Smoke Test
+## 13. Minimal Smoke Test
 
 Use this checklist after starting the UI:
 
@@ -246,8 +338,11 @@ Use this checklist after starting the UI:
 8. attach an image and send a multimodal message
 9. confirm progress messages render separately from final output
 10. confirm turns still resolve cleanly when `turn.complete` arrives without extra final text
+11. confirm backend was started with `NANOBOT_DEBUG_TRACE=1`
+12. click `Debug` on a recent user or assistant message and confirm the trace panel loads
+13. confirm `Provider Calls` and `Tool Steps` appear for a tool-using request
 
-## 12. Next Likely Improvements
+## 14. Next Likely Improvements
 
 After this quickstart flow is stable, the next likely improvements are:
 
@@ -255,4 +350,5 @@ After this quickstart flow is stable, the next likely improvements are:
 2. better error surfacing in the UI
 3. richer attachment preview state
 4. optional assistant delta streaming
-5. voice-ready placeholders
+5. trace list / recent trace browsing
+6. voice-ready placeholders

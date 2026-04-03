@@ -44,6 +44,8 @@ const debugSectionViewModes = {
   Request: "raw",
   Preflight: "raw",
   "Assembled Context": "raw",
+  "Provider Calls": "raw",
+  "Tool Steps": "raw",
   "Final Event": "raw",
   Errors: "raw",
 };
@@ -51,8 +53,26 @@ const debugSectionOpenStates = {
   Request: false,
   Preflight: false,
   "Assembled Context": true,
+  "Provider Calls": false,
+  "Tool Steps": false,
   "Final Event": true,
   Errors: false,
+};
+const debugSectionDescriptions = {
+  Request:
+    "The normalized inbound request for this turn, before preflight planning and model context assembly.",
+  Preflight:
+    "The query-preflight stage output: history snapshot, memory planning, external memory fetches, and timing metadata.",
+  "Assembled Context":
+    "The context prepared for the model, including internal runtime messages, provider payload messages, and a system prompt preview.",
+  "Provider Calls":
+    "Each LLM round-trip within this single user turn, including latency, usage, finish reason, and tool-call decisions.",
+  "Tool Steps":
+    "Each executed tool call in this turn, with argument preview, result preview, success state, and execution time.",
+  "Final Event":
+    "The final runtime event emitted for this turn after the loop completed and output selection finished.",
+  Errors:
+    "Trace-level errors collected while processing this turn. Empty here usually means the turn completed without internal trace errors.",
 };
 
 function clampDebugPanelWidth(width) {
@@ -648,6 +668,7 @@ function renderDebugObject(payload, depth = 0, options = {}) {
   container.className = "debug-object";
   for (const [key, value] of Object.entries(payload || {})) {
     const labelText = options.labelOverrides?.[key] || formatDebugLabel(key);
+    const descriptionText = options.descriptionOverrides?.[key] || "";
     const shouldCollapse =
       depth === 0 && options.collapsibleTopLevelFields && isComplexDebugValue(value);
 
@@ -660,6 +681,13 @@ function renderDebugObject(payload, depth = 0, options = {}) {
       summary.className = "debug-field-summary";
       summary.textContent = labelText;
       details.appendChild(summary);
+
+      if (descriptionText) {
+        const description = document.createElement("p");
+        description.className = "debug-field-description";
+        description.textContent = descriptionText;
+        details.appendChild(description);
+      }
 
       const valueNode = document.createElement("div");
       valueNode.className = "debug-field-value";
@@ -678,6 +706,13 @@ function renderDebugObject(payload, depth = 0, options = {}) {
     label.textContent = labelText;
     row.appendChild(label);
 
+    if (descriptionText) {
+      const description = document.createElement("p");
+      description.className = "debug-field-description";
+      description.textContent = descriptionText;
+      row.appendChild(description);
+    }
+
     const valueNode = document.createElement("div");
     valueNode.className = "debug-field-value";
     valueNode.appendChild(renderDebugFieldValue(value, key, depth));
@@ -693,26 +728,19 @@ function renderDebugObject(payload, depth = 0, options = {}) {
 
 function renderDebugSectionBody(title, payload) {
   if (title === "Assembled Context" && payload && typeof payload === "object") {
-    const wrapper = document.createElement("div");
-    wrapper.className = "debug-section-body";
-
-    const note = document.createElement("p");
-    note.className = "debug-note";
-    note.textContent =
-      "Internal runtime messages are nanobot's canonical context. Provider payload messages are the final message shape sent to the model. System prompt preview is a shortened view of the first system message.";
-    wrapper.appendChild(note);
-
-    wrapper.appendChild(
-      renderDebugObject(payload, 0, {
-        collapsibleTopLevelFields: true,
-        labelOverrides: {
-          runtime_messages: "Internal runtime messages",
-          provider_messages: "Provider payload messages",
-          system_prompt_preview: "System prompt preview",
-        },
-      }),
-    );
-    return wrapper;
+    return renderDebugObject(payload, 0, {
+      collapsibleTopLevelFields: true,
+      labelOverrides: {
+        runtime_messages: "Internal runtime messages",
+        provider_messages: "Provider payload messages",
+        system_prompt_preview: "System prompt preview",
+      },
+      descriptionOverrides: {
+        runtime_messages: "nanobot's canonical context before provider-specific normalization.",
+        provider_messages: "The final message payload shape sent to the model provider.",
+        system_prompt_preview: "A shortened preview of the first system message in this assembled context.",
+      },
+    });
   }
   return renderDebugFieldValue(payload, title.toLowerCase().replaceAll(" ", "_"));
 }
@@ -771,6 +799,8 @@ function renderDebugPanel() {
     ["Request", trace.request || {}],
     ["Preflight", trace.preflight || {}],
     ["Assembled Context", trace.assembled_context || {}],
+    ["Provider Calls", trace.provider_calls || []],
+    ["Tool Steps", trace.tool_steps || []],
     ["Final Event", trace.final_event || {}],
     ["Errors", trace.errors || []],
   ];
@@ -793,6 +823,10 @@ function renderDebugPanel() {
 
     summary.appendChild(createDebugModeToggle(title));
     details.appendChild(summary);
+    const description = document.createElement("p");
+    description.className = "debug-section-description";
+    description.textContent = debugSectionDescriptions[title] || "";
+    details.appendChild(description);
     if (debugSectionViewModes[title] === "raw") {
       details.appendChild(createDebugJsonBlock(payload));
     } else {

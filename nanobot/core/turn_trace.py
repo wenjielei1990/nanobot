@@ -21,6 +21,8 @@ class TurnTrace:
     request_summary: str = ""
     preflight: dict[str, Any] = field(default_factory=dict)
     assembled_context: dict[str, Any] = field(default_factory=dict)
+    provider_calls: list[dict[str, Any]] = field(default_factory=list)
+    tool_steps: list[dict[str, Any]] = field(default_factory=list)
     final_event: dict[str, Any] | None = None
     errors: list[str] = field(default_factory=list)
     completed: bool = False

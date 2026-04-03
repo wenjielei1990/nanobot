@@ -468,7 +468,7 @@ def serve(
         return response
 
     cron.on_job = on_cron_job
-    ws_gateway = WebSocketGateway(bus=bus, host=host, port=port)
+    ws_gateway = WebSocketGateway(bus=bus, host=host, port=port, trace_source=runner)
 
     async def run():
         try:

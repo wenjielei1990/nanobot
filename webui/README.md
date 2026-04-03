@@ -8,6 +8,7 @@ This is a lightweight browser UI for local nanobot debugging.
 2. Multiple local chat spaces in one browser session
 3. Progress / final / turn-complete rendering
 4. Image upload via local staged file paths
+5. Per-turn debug trace panel for recent in-memory traces
 
 ## Start it manually
 

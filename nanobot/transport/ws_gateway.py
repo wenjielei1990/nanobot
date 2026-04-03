@@ -22,10 +22,18 @@ from nanobot.transport.contracts import (
 class WebSocketGateway:
     """Bidirectional WebSocket gateway for external clients."""
 
-    def __init__(self, bus: MessageBus, host: str = "127.0.0.1", port: int = 18791):
+    def __init__(
+        self,
+        bus: MessageBus,
+        host: str = "127.0.0.1",
+        port: int = 18791,
+        *,
+        trace_source: Any | None = None,
+    ):
         self.bus = bus
         self.host = host
         self.port = port
+        self.trace_source = trace_source
 
         self._server: Server | None = None
         self._dispatch_task: asyncio.Task | None = None
@@ -128,6 +136,36 @@ class WebSocketGateway:
                     event_type="session.ack",
                     session_id=event.session_id,
                     payload={"message": "session_bound"},
+                ),
+            )
+            return
+
+        if event.event_type == "debug.trace.get":
+            trace_id = event.payload.get("trace_id")
+            request_id = event.payload.get("request_id")
+            if not isinstance(trace_id, str) or not trace_id:
+                await self._send_error(
+                    websocket,
+                    code="missing_trace_id",
+                    message="payload.trace_id is required for debug.trace.get",
+                )
+                return
+
+            trace = None
+            if self.trace_source is not None:
+                trace = self.trace_source.get_trace(trace_id)
+
+            await self._send_event(
+                websocket,
+                TransportOutboundEvent(
+                    event_type="debug.trace.detail",
+                    session_id=event.session_id,
+                    trace_id=trace_id,
+                    payload={
+                        "request_id": request_id if isinstance(request_id, str) else None,
+                        "found": trace is not None,
+                        "trace": trace.to_dict() if trace is not None else None,
+                    },
                 ),
             )
             return

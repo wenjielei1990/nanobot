@@ -245,17 +245,6 @@ body {
   gap: 10px;
 }
 
-.debug-note {
-  margin: 0;
-  padding: 10px 12px;
-  border-radius: 12px;
-  border: 1px solid rgba(62, 48, 31, 0.08);
-  background: rgba(181, 77, 22, 0.08);
-  color: var(--muted);
-  font-size: 0.84rem;
-  line-height: 1.5;
-}
-
 .debug-section {
   padding: 12px 14px;
   border: 1px solid var(--line);
@@ -297,6 +286,33 @@ body {
 
 .debug-section[open] > .debug-section-summary {
   margin-bottom: 8px;
+}
+
+.debug-section-description {
+  margin: 0 0 10px;
+  padding: 10px 12px 10px 14px;
+  border-left: 3px solid rgba(181, 77, 22, 0.38);
+  border-radius: 0 10px 10px 0;
+  background: rgba(181, 77, 22, 0.08);
+  color: var(--muted);
+  font-size: 0.81rem;
+  line-height: 1.55;
+  font-style: italic;
+}
+
+.debug-section-description::before {
+  content: "Guide";
+  display: inline-block;
+  margin-right: 8px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(181, 77, 22, 0.14);
+  color: var(--accent-strong);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.68rem;
+  font-style: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
 .debug-mode-toggle {
@@ -422,6 +438,33 @@ body {
   font-size: 0.74rem;
   letter-spacing: 0.02em;
   text-transform: uppercase;
+}
+
+.debug-field-description {
+  margin: 0;
+  padding: 8px 10px;
+  border-left: 3px solid rgba(53, 92, 57, 0.28);
+  border-radius: 0 10px 10px 0;
+  background: rgba(53, 92, 57, 0.08);
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  font-style: italic;
+}
+
+.debug-field-description::before {
+  content: "Note";
+  display: inline-block;
+  margin-right: 8px;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(53, 92, 57, 0.14);
+  color: #355c39;
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.66rem;
+  font-style: normal;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
 }
 
 .debug-field-value {

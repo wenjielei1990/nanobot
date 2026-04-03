@@ -13,7 +13,7 @@ from nanobot.core.runtime_events import RuntimeEventNormalizer
 
 PROTOCOL_VERSION = "1.0"
 
-InboundEventType = Literal["session.start", "user.message", "ping"]
+InboundEventType = Literal["session.start", "user.message", "ping", "debug.trace.get"]
 OutboundEventType = Literal[
     "session.ack",
     "message.accepted",
@@ -22,6 +22,7 @@ OutboundEventType = Literal[
     "turn.complete",
     "progress",
     "error",
+    "debug.trace.detail",
     "pong",
 ]
 

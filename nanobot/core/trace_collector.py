@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from typing import TYPE_CHECKING, Any
 
 from nanobot.core.contracts import MemoryItem, MemoryQuery
@@ -9,6 +10,7 @@ from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.core.runtime_messages import MessageNormalizer
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.turn_trace import TurnTrace
+from nanobot.providers.base import LLMResponse, ToolCallRequest
 
 if TYPE_CHECKING:
     from nanobot.agent.query_preflight import PreparedQueryTurn
@@ -18,6 +20,16 @@ def _preview_text(value: str, *, limit: int = 160) -> str:
     if len(value) <= limit:
         return value
     return value[:limit] + "..."
+
+
+def _preview_value(value: Any, *, limit: int = 240) -> str:
+    if isinstance(value, str):
+        return _preview_text(value, limit=limit)
+    try:
+        rendered = json.dumps(value, ensure_ascii=False, default=str)
+    except TypeError:
+        rendered = repr(value)
+    return _preview_text(rendered, limit=limit)
 
 
 def _serialize_memory_query(query: MemoryQuery | None) -> dict[str, Any] | None:
@@ -101,6 +113,65 @@ class TraceCollector:
             if runtime_messages and runtime_messages[0].get("role") == "system"
             else "",
         }
+
+    def record_provider_call(
+        self,
+        *,
+        iteration: int,
+        provider_name: str,
+        model: str | None,
+        max_tokens: int,
+        temperature: float,
+        reasoning_effort: str | None,
+        tool_count: int,
+        response: LLMResponse,
+        latency_ms: float,
+    ) -> None:
+        """Record a provider call summary for one loop iteration."""
+        if not self.enabled:
+            return
+        self._trace.provider_calls.append(
+            {
+                "iteration": iteration,
+                "provider": provider_name,
+                "model": model,
+                "max_tokens": max_tokens,
+                "temperature": temperature,
+                "reasoning_effort": reasoning_effort,
+                "tool_count": tool_count,
+                "latency_ms": round(latency_ms, 2),
+                "finish_reason": response.finish_reason,
+                "usage": dict(response.usage),
+                "tool_call_count": len(response.tool_calls),
+                "tool_call_names": [tool_call.name for tool_call in response.tool_calls],
+                "content_preview": _preview_text(response.content or ""),
+            }
+        )
+
+    def record_tool_step(
+        self,
+        *,
+        iteration: int,
+        tool_call: ToolCallRequest,
+        duration_ms: float,
+        result: Any | None = None,
+        error: str | None = None,
+    ) -> None:
+        """Record a tool execution step."""
+        if not self.enabled:
+            return
+        self._trace.tool_steps.append(
+            {
+                "iteration": iteration,
+                "tool_call_id": tool_call.id,
+                "tool_name": tool_call.name,
+                "arguments_preview": _preview_value(tool_call.arguments),
+                "duration_ms": round(duration_ms, 2),
+                "ok": error is None,
+                "result_preview": _preview_value(result) if error is None else "",
+                "error": error or "",
+            }
+        )
 
     def record_final_event(self, event: RuntimeEvent) -> None:
         """Record the final runtime event emitted for the turn."""
