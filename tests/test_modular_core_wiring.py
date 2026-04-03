@@ -8,6 +8,10 @@ import pytest
 from nanobot.agent import FileMemoryBackend
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
+from nanobot.agent.memory_coordinator import MemoryCoordinator
+from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
+from nanobot.agent.query_preflight import QueryPreflightPipeline
+from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import (
     ConsolidationState,
@@ -19,6 +23,7 @@ from nanobot.core.contracts import (
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.providers.base import LLMResponse
 from nanobot.session.jsonl_session_store import JsonlSessionStore
+from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 from nanobot.session.session import Session
 
 
@@ -126,6 +131,61 @@ def _make_workspace(tmp_path: Path) -> Path:
     return workspace
 
 
+class _NoopSubagents:
+    async def cancel_by_session(self, session_key: str) -> int:
+        del session_key
+        return 0
+
+
+def _make_loop(
+    *,
+    workspace: Path,
+    provider,
+    bus: MessageBus,
+    session_store=None,
+    memory_backend=None,
+    memory_query_planner=None,
+    context_assembler=None,
+    transcript_store=None,
+    query_preflight_pipeline=None,
+    tools=None,
+    memory_window: int = 100,
+) -> AgentLoop:
+    resolved_session_store = session_store or JsonlSessionStore(workspace)
+    resolved_memory_backend = memory_backend or FileMemoryBackend(workspace)
+    resolved_memory_query_planner = memory_query_planner or DefaultMemoryQueryPlanner()
+    resolved_context_assembler = context_assembler or DefaultContextAssembler(workspace)
+    resolved_transcript_store = transcript_store or JsonlTranscriptStore(workspace)
+    resolved_query_preflight_pipeline = query_preflight_pipeline or QueryPreflightPipeline(
+        session_store=resolved_session_store,
+        memory_query_planner=resolved_memory_query_planner,
+        memory_backend=resolved_memory_backend,
+        context_assembler=resolved_context_assembler,
+        memory_window=memory_window,
+    )
+    resolved_tools = tools or ToolRegistry()
+    llm_options = LLMOptions(model="test-model")
+    return AgentLoop(
+        bus=bus,
+        provider=provider,
+        llm_options=llm_options,
+        max_iterations=40,
+        session_store=resolved_session_store,
+        context_assembler=resolved_context_assembler,
+        transcript_store=resolved_transcript_store,
+        query_preflight_pipeline=resolved_query_preflight_pipeline,
+        tools=resolved_tools,
+        subagents=_NoopSubagents(),
+        memory_coordinator=MemoryCoordinator(
+            session_store=resolved_session_store,
+            memory_backend=resolved_memory_backend,
+            provider=provider,
+            model=llm_options.model,
+            memory_window=memory_window,
+        ),
+    )
+
+
 def test_context_assembler_accepts_external_memory_override(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     (workspace / "memory").mkdir(parents=True)
@@ -167,11 +227,10 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
     memory_query = MemoryQuery(mode="l2_l3", top_k=3, metadata={"source": "test"})
     planner = FakeMemoryQueryPlanner(memory_query)
 
-    loop = AgentLoop(
-        bus=bus,
-        provider=provider,
+    loop = _make_loop(
         workspace=workspace,
-        llm_options=LLMOptions(model="test-model"),
+        provider=provider,
+        bus=bus,
         session_store=session_store,
         memory_backend=memory_backend,
         memory_query_planner=planner,
@@ -193,7 +252,7 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
 
 
 @pytest.mark.asyncio
-async def test_agent_loop_uses_default_planner_from_memory_query(tmp_path: Path) -> None:
+async def test_agent_loop_uses_default_planner_from_injected_default_query(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
@@ -203,14 +262,13 @@ async def test_agent_loop_uses_default_planner_from_memory_query(tmp_path: Path)
     memory_backend = FakeMemoryBackend([MemoryItem(text="## Long-term Memory\nfrom backend")])
     memory_query = MemoryQuery(mode="l2_l3", top_k=3, metadata={"source": "compat"})
 
-    loop = AgentLoop(
-        bus=bus,
-        provider=provider,
+    loop = _make_loop(
         workspace=workspace,
-        llm_options=LLMOptions(model="test-model"),
+        provider=provider,
+        bus=bus,
         session_store=session_store,
         memory_backend=memory_backend,
-        memory_query=memory_query,
+        memory_query_planner=DefaultMemoryQueryPlanner(memory_query),
         context_assembler=DefaultContextAssembler(workspace),
     )
 
@@ -231,12 +289,7 @@ async def test_agent_loop_normalizes_runtime_messages_before_provider_call(tmp_p
     provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
     bus = MessageBus()
 
-    loop = AgentLoop(
-        bus=bus,
-        provider=provider,
-        workspace=workspace,
-        llm_options=LLMOptions(model="test-model"),
-    )
+    loop = _make_loop(workspace=workspace, provider=provider, bus=bus)
 
     _, _, messages = await loop._run_agent_loop(
         [
@@ -264,11 +317,10 @@ async def test_agent_loop_consolidate_uses_injected_memory_backend(tmp_path: Pat
     bus = MessageBus()
     session_store = FakeSessionStore()
     memory_backend = FakeMemoryBackend()
-    loop = AgentLoop(
-        bus=bus,
-        provider=provider,
+    loop = _make_loop(
         workspace=workspace,
-        llm_options=LLMOptions(model="test-model"),
+        provider=provider,
+        bus=bus,
         session_store=session_store,
         memory_backend=memory_backend,
     )
@@ -280,7 +332,7 @@ async def test_agent_loop_consolidate_uses_injected_memory_backend(tmp_path: Pat
     call = memory_backend.consolidate.await_args
     assert call.args[1] is provider
     assert call.args[2] == "test-model"
-    assert call.kwargs == {"archive_all": False, "memory_window": loop.memory_window}
+    assert call.kwargs == {"archive_all": False, "memory_window": 100}
     assert isinstance(call.args[0], ConsolidationState)
     assert call.args[0].key == "cli:direct"
     assert call.args[0].messages == session.messages
@@ -293,10 +345,7 @@ def test_agent_loop_exposes_modular_core_primary_fields(tmp_path: Path) -> None:
     provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
     bus = MessageBus()
 
-    loop = AgentLoop(
-        bus=bus, provider=provider, workspace=workspace, llm_options=LLMOptions(model="test-model")
-    )
+    loop = _make_loop(workspace=workspace, provider=provider, bus=bus)
 
     assert isinstance(loop.session_store, JsonlSessionStore)
     assert isinstance(loop.context_assembler, DefaultContextAssembler)
-    assert isinstance(loop.memory_backend, FileMemoryBackend)

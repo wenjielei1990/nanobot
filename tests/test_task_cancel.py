@@ -3,12 +3,22 @@
 from __future__ import annotations
 
 import asyncio
-from unittest.mock import AsyncMock, MagicMock, patch
+import tempfile
+from pathlib import Path
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_message_id
+from nanobot.agent.memory import FileMemoryBackend
+from nanobot.agent.memory_coordinator import MemoryCoordinator
+from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
+from nanobot.agent.query_preflight import QueryPreflightPipeline
+from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.core.runtime_events import RuntimeEvent
+from nanobot.session.jsonl_session_store import JsonlSessionStore
+from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 
 
 def _make_runner():
@@ -21,22 +31,45 @@ def _make_runner():
     bus = MessageBus()
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
-    workspace = MagicMock()
-    workspace.__truediv__ = MagicMock(return_value=MagicMock())
+    workspace = Path(tempfile.mkdtemp(prefix="nanobot-runner-test-"))
 
-    with (
-        patch("nanobot.agent.loop.DefaultContextAssembler"),
-        patch("nanobot.agent.loop.JsonlSessionStore"),
-        patch("nanobot.agent.loop.JsonlTranscriptStore"),
-        patch("nanobot.agent.loop.SubagentManager") as MockSubMgr,
-    ):
-        MockSubMgr.return_value.cancel_by_session = AsyncMock(return_value=0)
-        loop = AgentLoop(
-            bus=bus,
+    class _NoopSubagents:
+        async def cancel_by_session(self, session_key: str) -> int:
+            del session_key
+            return 0
+
+    llm_options = LLMOptions(model="test-model")
+    session_store = JsonlSessionStore(workspace)
+    transcript_store = JsonlTranscriptStore(workspace)
+    context_assembler = DefaultContextAssembler(workspace)
+    memory_backend = FileMemoryBackend(workspace)
+    memory_query_planner = DefaultMemoryQueryPlanner()
+    query_preflight_pipeline = QueryPreflightPipeline(
+        session_store=session_store,
+        memory_query_planner=memory_query_planner,
+        memory_backend=memory_backend,
+        context_assembler=context_assembler,
+        memory_window=100,
+    )
+    loop = AgentLoop(
+        bus=bus,
+        provider=provider,
+        llm_options=llm_options,
+        max_iterations=40,
+        session_store=session_store,
+        context_assembler=context_assembler,
+        transcript_store=transcript_store,
+        query_preflight_pipeline=query_preflight_pipeline,
+        tools=ToolRegistry(),
+        subagents=_NoopSubagents(),
+        memory_coordinator=MemoryCoordinator(
+            session_store=session_store,
+            memory_backend=memory_backend,
             provider=provider,
-            workspace=workspace,
-            llm_options=LLMOptions(model="test-model"),
-        )
+            model=llm_options.model,
+            memory_window=100,
+        ),
+    )
     runner = AgentRunner(loop)
     return runner, bus
 

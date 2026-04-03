@@ -15,16 +15,13 @@ from __future__ import annotations
 import json
 import time
 from datetime import datetime
-from pathlib import Path
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from loguru import logger
 
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.context_vars import ctx_msg_sent_in_turn
-from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_coordinator import MemoryCoordinator
-from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.subagent import SubagentManager
 from nanobot.agent.tools.registry import ToolRegistry
@@ -32,9 +29,6 @@ from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import (
     ContextAssembler,
     LLMOptions,
-    MemoryBackend,
-    MemoryQuery,
-    MemoryQueryPlanner,
     SessionStore,
     TranscriptStore,
 )
@@ -42,8 +36,6 @@ from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.providers.base import LLMProvider
-from nanobot.session.jsonl_session_store import JsonlSessionStore
-from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 from nanobot.utils.formatting import format_tool_hint, strip_think
 
 if TYPE_CHECKING:
@@ -71,64 +63,32 @@ class AgentLoop:
         self,
         bus: MessageBus,
         provider: LLMProvider,
-        workspace: Path,
-        llm_options: LLMOptions | None = None,
+        llm_options: LLMOptions,
+        session_store: SessionStore,
+        context_assembler: ContextAssembler,
+        transcript_store: TranscriptStore,
+        query_preflight_pipeline: QueryPreflightPipeline,
+        tools: ToolRegistry,
+        subagents: SubagentManager,
+        memory_coordinator: MemoryCoordinator,
+        *,
         max_iterations: int = 40,
-        memory_window: int = 100,
-        session_store: SessionStore | None = None,
-        memory_backend: MemoryBackend | None = None,
-        memory_query: MemoryQuery | None = None,
-        memory_query_planner: MemoryQueryPlanner | None = None,
-        context_assembler: ContextAssembler | None = None,
-        transcript_store: TranscriptStore | None = None,
-        query_preflight_pipeline: QueryPreflightPipeline | None = None,
         mcp_manager: "McpManager | None" = None,
         channels_config: ChannelsConfig | None = None,
-        tools: ToolRegistry | None = None,
-        subagents: SubagentManager | None = None,
     ):
         self.bus = bus
         self.channels_config = channels_config
         self.provider = provider
-        self.workspace = workspace
-        self.llm_options = llm_options or LLMOptions()
-        if not self.llm_options.model:
-            self.llm_options.model = provider.get_default_model()
+        self.llm_options = llm_options
         self.max_iterations = max_iterations
-        self.memory_window = memory_window
-
-        self.memory_backend = memory_backend or FileMemoryBackend(workspace)
-        self.memory_query_planner = memory_query_planner or DefaultMemoryQueryPlanner(memory_query)
-        self.context_assembler = context_assembler or DefaultContextAssembler(workspace)
-        self.session_store = session_store or JsonlSessionStore(workspace)
-        self.transcript_store = transcript_store or JsonlTranscriptStore(workspace)
-        self.memory_query = memory_query or getattr(
-            self.memory_query_planner, "default_query", MemoryQuery()
-        )
-        self.query_preflight_pipeline = query_preflight_pipeline or QueryPreflightPipeline(
-            session_store=self.session_store,
-            memory_query_planner=self.memory_query_planner,
-            memory_backend=self.memory_backend,
-            context_assembler=self.context_assembler,
-            memory_window=self.memory_window,
-        )
-        self.tools = tools or ToolRegistry()
-        self.subagents = subagents or SubagentManager(
-            provider=provider,
-            workspace=workspace,
-            bus=bus,
-            llm_options=self.llm_options,
-        )
-
+        self.context_assembler = context_assembler
+        self.session_store = session_store
+        self.transcript_store = transcript_store
+        self.query_preflight_pipeline = query_preflight_pipeline
+        self.tools = tools
+        self.subagents = subagents
         self.mcp_manager = mcp_manager
-
-        self.memory_coordinator = MemoryCoordinator(
-            session_store=self.session_store,
-            memory_backend=self.memory_backend,
-            provider=self.provider,
-            model=self.llm_options.model,
-            memory_window=self.memory_window,
-        )
+        self.memory_coordinator = memory_coordinator
 
     async def _run_agent_loop(
         self,
@@ -261,7 +221,6 @@ class AgentLoop:
     # ------------------------------------------------------------------
     # Session management
     # ------------------------------------------------------------------
-
     async def reset_session(self, session_key: str) -> bool:
         """Consolidate (archive) and clear all session history."""
         return await self.memory_coordinator.reset_and_archive(session_key)

@@ -300,7 +300,12 @@ def _build_agent_runtime(
     cron_store_path: Path | None = None,
 ) -> _AgentRuntimeBundle:
     """Assemble the default runtime stack shared by CLI and serve."""
+    from nanobot.agent.context import DefaultContextAssembler
     from nanobot.agent.loop import AgentLoop
+    from nanobot.agent.memory import FileMemoryBackend
+    from nanobot.agent.memory_coordinator import MemoryCoordinator
+    from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
+    from nanobot.agent.query_preflight import QueryPreflightPipeline
     from nanobot.agent.runner import AgentRunner
     from nanobot.agent.subagent import SubagentManager
     from nanobot.agent.tools.factory import build_default_tools
@@ -313,6 +318,11 @@ def _build_agent_runtime(
     bus = MessageBus()
     provider = _make_provider(config)
     llm_options = _make_llm_options(config)
+    if not llm_options.model:
+        llm_options.model = provider.get_default_model()
+    context_assembler = DefaultContextAssembler(config.workspace_path)
+    memory_backend = FileMemoryBackend(config.workspace_path)
+    memory_query_planner = DefaultMemoryQueryPlanner()
     transcript_store = JsonlTranscriptStore(config.workspace_path)
     session_store = JsonlSessionStore(config.workspace_path)
     cron = CronService(cron_store_path or config.workspace_path / "cron" / "jobs.json")
@@ -340,18 +350,33 @@ def _build_agent_runtime(
     )
 
     mcp_manager = McpManager(config.tools.mcp_servers, tools)
+    query_preflight_pipeline = QueryPreflightPipeline(
+        session_store=session_store,
+        memory_query_planner=memory_query_planner,
+        memory_backend=memory_backend,
+        context_assembler=context_assembler,
+        memory_window=config.agents.defaults.memory_window,
+    )
+    memory_coordinator = MemoryCoordinator(
+        session_store=session_store,
+        memory_backend=memory_backend,
+        provider=provider,
+        model=llm_options.model,
+        memory_window=config.agents.defaults.memory_window,
+    )
     agent_loop = AgentLoop(
         bus=bus,
         provider=provider,
-        workspace=config.workspace_path,
         llm_options=llm_options,
         max_iterations=config.agents.defaults.max_tool_iterations,
-        memory_window=config.agents.defaults.memory_window,
         session_store=session_store,
+        context_assembler=context_assembler,
         transcript_store=transcript_store,
+        query_preflight_pipeline=query_preflight_pipeline,
         channels_config=config.channels,
         tools=tools,
         subagents=subagents,
+        memory_coordinator=memory_coordinator,
         mcp_manager=mcp_manager,
     )
     runner = AgentRunner(agent_loop)

@@ -5,15 +5,29 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_msg_sent_in_turn
 from nanobot.agent.loop import AgentLoop
+from nanobot.agent.memory import FileMemoryBackend
+from nanobot.agent.memory_coordinator import MemoryCoordinator
+from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
+from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.tools.factory import build_default_tools
 from nanobot.agent.tools.message import MessageTool
+from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import LLMOptions
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.providers.base import LLMResponse, ToolCallRequest
+from nanobot.session.jsonl_session_store import JsonlSessionStore
+from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
+
+
+class _NoopSubagents:
+    async def cancel_by_session(self, session_key: str) -> int:
+        del session_key
+        return 0
 
 
 def _make_loop(tmp_path: Path) -> AgentLoop:
@@ -22,13 +36,38 @@ def _make_loop(tmp_path: Path) -> AgentLoop:
     provider.get_default_model.return_value = "test-model"
     provider.chat_with_retry = AsyncMock()
     tools = build_default_tools(workspace=tmp_path, bus=bus)
+    llm_options = LLMOptions(model="test-model")
+    context_assembler = DefaultContextAssembler(tmp_path)
+    session_store = JsonlSessionStore(tmp_path)
+    transcript_store = JsonlTranscriptStore(tmp_path)
+    memory_backend = FileMemoryBackend(tmp_path)
+    memory_query_planner = DefaultMemoryQueryPlanner()
+    query_preflight_pipeline = QueryPreflightPipeline(
+        session_store=session_store,
+        memory_query_planner=memory_query_planner,
+        memory_backend=memory_backend,
+        context_assembler=context_assembler,
+        memory_window=10,
+    )
+    memory_coordinator = MemoryCoordinator(
+        session_store=session_store,
+        memory_backend=memory_backend,
+        provider=provider,
+        model=llm_options.model,
+        memory_window=10,
+    )
     return AgentLoop(
         bus=bus,
         provider=provider,
+        llm_options=llm_options,
+        max_iterations=40,
+        session_store=session_store,
+        context_assembler=context_assembler,
+        transcript_store=transcript_store,
+        query_preflight_pipeline=query_preflight_pipeline,
         tools=tools,
-        workspace=tmp_path,
-        llm_options=LLMOptions(model="test-model"),
-        memory_window=10,
+        subagents=_NoopSubagents(),
+        memory_coordinator=memory_coordinator,
     )
 
 

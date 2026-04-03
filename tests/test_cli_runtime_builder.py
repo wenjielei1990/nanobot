@@ -38,6 +38,11 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     session_store = MagicMock(name="session_store")
     transcript_store = MagicMock(name="transcript_store")
     cron = MagicMock(name="cron")
+    context_assembler = MagicMock(name="context_assembler")
+    memory_backend = MagicMock(name="memory_backend")
+    memory_query_planner = MagicMock(name="memory_query_planner")
+    query_preflight_pipeline = MagicMock(name="query_preflight_pipeline")
+    memory_coordinator = MagicMock(name="memory_coordinator")
     subagents = MagicMock(name="subagents")
     tools = MagicMock(name="tools")
     mcp_manager = MagicMock(name="mcp_manager")
@@ -53,6 +58,23 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
         ),
         patch("nanobot.session.jsonl_session_store.JsonlSessionStore", return_value=session_store),
         patch("nanobot.cron.service.CronService", return_value=cron),
+        patch(
+            "nanobot.agent.context.DefaultContextAssembler",
+            return_value=context_assembler,
+        ),
+        patch("nanobot.agent.memory.FileMemoryBackend", return_value=memory_backend),
+        patch(
+            "nanobot.agent.memory_planner.DefaultMemoryQueryPlanner",
+            return_value=memory_query_planner,
+        ),
+        patch(
+            "nanobot.agent.query_preflight.QueryPreflightPipeline",
+            return_value=query_preflight_pipeline,
+        ),
+        patch(
+            "nanobot.agent.memory_coordinator.MemoryCoordinator",
+            return_value=memory_coordinator,
+        ),
         patch("nanobot.agent.subagent.SubagentManager", return_value=subagents) as mock_subagents,
         patch("nanobot.agent.tools.factory.build_default_tools", return_value=tools) as mock_tools,
         patch("nanobot.agent.tools.mcp.McpManager", return_value=mcp_manager) as mock_mcp,
@@ -86,15 +108,16 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     loop_kwargs = mock_loop.call_args.kwargs
     assert loop_kwargs["bus"] is bus
     assert loop_kwargs["provider"] is provider
-    assert loop_kwargs["workspace"] == tmp_path
+    assert loop_kwargs["context_assembler"] is context_assembler
     assert loop_kwargs["session_store"] is session_store
     assert loop_kwargs["transcript_store"] is transcript_store
+    assert loop_kwargs["query_preflight_pipeline"] is query_preflight_pipeline
     assert loop_kwargs["tools"] is tools
     assert loop_kwargs["subagents"] is subagents
+    assert loop_kwargs["memory_coordinator"] is memory_coordinator
     assert loop_kwargs["mcp_manager"] is mcp_manager
     assert loop_kwargs["channels_config"] is config.channels
     assert loop_kwargs["max_iterations"] == config.agents.defaults.max_tool_iterations
-    assert loop_kwargs["memory_window"] == config.agents.defaults.memory_window
     assert loop_kwargs["llm_options"].model == config.agents.defaults.model
 
     mock_runner.assert_called_once_with(agent_loop)

@@ -2,11 +2,12 @@ from __future__ import annotations
 
 from datetime import datetime
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
 from nanobot.agent.context import DefaultContextAssembler
+from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.tools.base import Tool
 from nanobot.agent.tools.registry import ToolRegistry
@@ -116,22 +117,37 @@ def _make_runner():
     bus = MessageBus()
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
-    workspace = MagicMock()
-    workspace.__truediv__ = MagicMock(return_value=MagicMock())
 
-    with (
-        patch("nanobot.agent.loop.DefaultContextAssembler"),
-        patch("nanobot.agent.loop.JsonlSessionStore"),
-        patch("nanobot.agent.loop.JsonlTranscriptStore"),
-        patch("nanobot.agent.loop.SubagentManager") as MockSubMgr,
-    ):
-        MockSubMgr.return_value.cancel_by_session = AsyncMock(return_value=0)
-        loop = AgentLoop(
-            bus=bus,
+    class _NoopSubagents:
+        async def cancel_by_session(self, session_key: str) -> int:
+            del session_key
+            return 0
+
+    llm_options = LLMOptions(model="test-model")
+    session_store = _FakeSessionStore()
+    context_assembler = MagicMock()
+    transcript_store = MagicMock()
+    query_preflight_pipeline = MagicMock()
+    memory_backend = _FakeMemoryBackend()
+    loop = AgentLoop(
+        bus=bus,
+        provider=provider,
+        llm_options=llm_options,
+        max_iterations=40,
+        session_store=session_store,
+        context_assembler=context_assembler,
+        transcript_store=transcript_store,
+        query_preflight_pipeline=query_preflight_pipeline,
+        tools=ToolRegistry(),
+        subagents=_NoopSubagents(),
+        memory_coordinator=MemoryCoordinator(
+            session_store=session_store,
+            memory_backend=memory_backend,
             provider=provider,
-            workspace=workspace,
-            llm_options=LLMOptions(model="test-model"),
-        )
+            model=llm_options.model,
+            memory_window=100,
+        ),
+    )
     runner = AgentRunner(loop)
     return runner, bus
 
@@ -242,6 +258,10 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
     )
     tools = ToolRegistry()
     tools.register(_EchoTool())
+    session_store = _FakeSessionStore()
+    context_assembler = DefaultContextAssembler(workspace)
+    memory_backend = _FakeMemoryBackend()
+    planner = _FakeMemoryQueryPlanner(MemoryQuery())
     request = RuntimeRequest(
         session_key="cli:direct",
         channel="cli",
@@ -256,15 +276,27 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
     loop = AgentLoop(
         bus=MessageBus(),
         provider=provider,
-        workspace=workspace,
         llm_options=LLMOptions(model="test-model"),
-        session_store=_FakeSessionStore(),
-        memory_backend=_FakeMemoryBackend(),
-        memory_query_planner=_FakeMemoryQueryPlanner(MemoryQuery()),
-        context_assembler=DefaultContextAssembler(workspace),
+        max_iterations=40,
+        session_store=session_store,
+        context_assembler=context_assembler,
         transcript_store=MagicMock(),
+        query_preflight_pipeline=QueryPreflightPipeline(
+            session_store=session_store,
+            memory_query_planner=planner,
+            memory_backend=memory_backend,
+            context_assembler=context_assembler,
+            memory_window=100,
+        ),
         tools=tools,
         subagents=MagicMock(),
+        memory_coordinator=MemoryCoordinator(
+            session_store=session_store,
+            memory_backend=memory_backend,
+            provider=provider,
+            model="test-model",
+            memory_window=100,
+        ),
     )
 
     final_content, tools_used, messages = await loop._run_agent_loop(

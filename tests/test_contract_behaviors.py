@@ -8,7 +8,10 @@ import pytest
 from nanobot.agent.loop import AgentLoop
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.memory import FileMemoryBackend
+from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner, HeuristicMemoryQueryPlanner
+from nanobot.agent.query_preflight import QueryPreflightPipeline
+from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import ConsolidationState, MemoryItem, MemoryQuery
 from nanobot.core.contracts import LLMOptions
@@ -91,6 +94,54 @@ def _make_workspace(tmp_path: Path) -> Path:
     workspace = tmp_path / "workspace"
     workspace.mkdir(parents=True)
     return workspace
+
+
+class _NoopSubagents:
+    async def cancel_by_session(self, session_key: str) -> int:
+        del session_key
+        return 0
+
+
+def _make_loop(
+    *,
+    workspace: Path,
+    provider,
+    session_store,
+    transcript_store,
+    memory_backend=None,
+    memory_query_planner=None,
+    tools=None,
+    memory_window: int = 100,
+) -> AgentLoop:
+    resolved_memory_backend = memory_backend or FileMemoryBackend(workspace)
+    resolved_memory_query_planner = memory_query_planner or DefaultMemoryQueryPlanner()
+    context_assembler = DefaultContextAssembler(workspace)
+    llm_options = LLMOptions(model="test-model")
+    return AgentLoop(
+        bus=MessageBus(),
+        provider=provider,
+        llm_options=llm_options,
+        max_iterations=40,
+        session_store=session_store,
+        context_assembler=context_assembler,
+        transcript_store=transcript_store,
+        query_preflight_pipeline=QueryPreflightPipeline(
+            session_store=session_store,
+            memory_query_planner=resolved_memory_query_planner,
+            memory_backend=resolved_memory_backend,
+            context_assembler=context_assembler,
+            memory_window=memory_window,
+        ),
+        tools=tools or ToolRegistry(),
+        subagents=_NoopSubagents(),
+        memory_coordinator=MemoryCoordinator(
+            session_store=session_store,
+            memory_backend=resolved_memory_backend,
+            provider=provider,
+            model=llm_options.model,
+            memory_window=memory_window,
+        ),
+    )
 
 
 def test_session_store_contract_supports_append_history_and_reset(tmp_path: Path) -> None:
@@ -292,11 +343,9 @@ async def test_agent_loop_records_exact_transcript_separately_from_session_check
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
     provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
-    loop = AgentLoop(
-        bus=MessageBus(),
-        provider=provider,
+    loop = _make_loop(
         workspace=workspace,
-        llm_options=LLMOptions(model="test-model"),
+        provider=provider,
         session_store=session_store,
         transcript_store=transcript_store,
     )

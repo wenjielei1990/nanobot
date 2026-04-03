@@ -6,14 +6,67 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
+from nanobot.agent.context import DefaultContextAssembler
+from nanobot.agent.memory import FileMemoryBackend
+from nanobot.agent.memory_coordinator import MemoryCoordinator
+from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
+from nanobot.agent.query_preflight import QueryPreflightPipeline
+from nanobot.agent.tools.registry import ToolRegistry
+from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import LLMOptions
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.session.jsonl_session_store import JsonlSessionStore
+from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 from nanobot.session.session import Session
 
 # Test constants
 MEMORY_WINDOW = 50
 KEEP_COUNT = MEMORY_WINDOW // 2  # 25
+
+
+class _NoopSubagents:
+    async def cancel_by_session(self, session_key: str) -> int:
+        del session_key
+        return 0
+
+
+def _make_loop(tmp_path: Path, provider, *, memory_window: int = 100):
+    from nanobot.agent.loop import AgentLoop
+
+    bus = MessageBus()
+    llm_options = LLMOptions(model="test-model")
+    session_store = JsonlSessionStore(Path(tmp_path))
+    transcript_store = JsonlTranscriptStore(Path(tmp_path))
+    context_assembler = DefaultContextAssembler(Path(tmp_path))
+    memory_backend = FileMemoryBackend(Path(tmp_path))
+    memory_query_planner = DefaultMemoryQueryPlanner()
+    query_preflight_pipeline = QueryPreflightPipeline(
+        session_store=session_store,
+        memory_query_planner=memory_query_planner,
+        memory_backend=memory_backend,
+        context_assembler=context_assembler,
+        memory_window=memory_window,
+    )
+    memory_coordinator = MemoryCoordinator(
+        session_store=session_store,
+        memory_backend=memory_backend,
+        provider=provider,
+        model=llm_options.model,
+        memory_window=memory_window,
+    )
+    return AgentLoop(
+        bus=bus,
+        provider=provider,
+        llm_options=llm_options,
+        max_iterations=40,
+        session_store=session_store,
+        context_assembler=context_assembler,
+        transcript_store=transcript_store,
+        query_preflight_pipeline=query_preflight_pipeline,
+        tools=ToolRegistry(),
+        subagents=_NoopSubagents(),
+        memory_coordinator=memory_coordinator,
+    )
 
 
 def create_session_with_messages(key: str, count: int, role: str = "user") -> Session:
@@ -490,21 +543,12 @@ class TestConsolidationDeduplicationGuard:
     @pytest.mark.asyncio
     async def test_consolidation_guard_prevents_duplicate_tasks(self, tmp_path: Path) -> None:
         """Concurrent messages above memory_window spawn only one consolidation task."""
-        from nanobot.agent.loop import AgentLoop
         from nanobot.bus.events import InboundMessage
-        from nanobot.bus.queue import MessageBus
         from nanobot.providers.base import LLMResponse
 
-        bus = MessageBus()
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
-        loop = AgentLoop(
-            bus=bus,
-            provider=provider,
-            workspace=tmp_path,
-            llm_options=LLMOptions(model="test-model"),
-            memory_window=10,
-        )
+        loop = _make_loop(tmp_path, provider, memory_window=10)
 
         loop.provider.chat_with_retry = AsyncMock(
             return_value=LLMResponse(content="ok", tool_calls=[])
@@ -540,22 +584,13 @@ class TestConsolidationDeduplicationGuard:
         self, tmp_path: Path
     ) -> None:
         """/new command does not run consolidation concurrently with in-flight consolidation."""
-        from nanobot.agent.loop import AgentLoop
         from nanobot.agent.runner import AgentRunner
         from nanobot.bus.events import InboundMessage
-        from nanobot.bus.queue import MessageBus
         from nanobot.providers.base import LLMResponse
 
-        bus = MessageBus()
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
-        loop = AgentLoop(
-            bus=bus,
-            provider=provider,
-            workspace=tmp_path,
-            llm_options=LLMOptions(model="test-model"),
-            memory_window=10,
-        )
+        loop = _make_loop(tmp_path, provider, memory_window=10)
         runner = AgentRunner(loop)
 
         loop.provider.chat_with_retry = AsyncMock(
@@ -600,21 +635,12 @@ class TestConsolidationDeduplicationGuard:
     @pytest.mark.asyncio
     async def test_consolidation_tasks_are_referenced(self, tmp_path: Path) -> None:
         """create_task results are tracked in _consolidation_tasks while in flight."""
-        from nanobot.agent.loop import AgentLoop
         from nanobot.bus.events import InboundMessage
-        from nanobot.bus.queue import MessageBus
         from nanobot.providers.base import LLMResponse
 
-        bus = MessageBus()
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
-        loop = AgentLoop(
-            bus=bus,
-            provider=provider,
-            workspace=tmp_path,
-            llm_options=LLMOptions(model="test-model"),
-            memory_window=10,
-        )
+        loop = _make_loop(tmp_path, provider, memory_window=10)
 
         loop.provider.chat_with_retry = AsyncMock(
             return_value=LLMResponse(content="ok", tool_calls=[])
@@ -651,21 +677,12 @@ class TestConsolidationDeduplicationGuard:
     @pytest.mark.asyncio
     async def test_memory_coordinator_close_cancels_inflight_tasks(self, tmp_path: Path) -> None:
         """Coordinator shutdown should cancel and drain in-flight consolidation tasks."""
-        from nanobot.agent.loop import AgentLoop
         from nanobot.bus.events import InboundMessage
-        from nanobot.bus.queue import MessageBus
         from nanobot.providers.base import LLMResponse
 
-        bus = MessageBus()
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
-        loop = AgentLoop(
-            bus=bus,
-            provider=provider,
-            workspace=tmp_path,
-            llm_options=LLMOptions(model="test-model"),
-            memory_window=10,
-        )
+        loop = _make_loop(tmp_path, provider, memory_window=10)
 
         loop.provider.chat_with_retry = AsyncMock(
             return_value=LLMResponse(content="ok", tool_calls=[])
@@ -708,22 +725,13 @@ class TestConsolidationDeduplicationGuard:
         self, tmp_path: Path
     ) -> None:
         """/new waits for in-flight consolidation and archives before clear."""
-        from nanobot.agent.loop import AgentLoop
         from nanobot.agent.runner import AgentRunner
         from nanobot.bus.events import InboundMessage
-        from nanobot.bus.queue import MessageBus
         from nanobot.providers.base import LLMResponse
 
-        bus = MessageBus()
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
-        loop = AgentLoop(
-            bus=bus,
-            provider=provider,
-            workspace=tmp_path,
-            llm_options=LLMOptions(model="test-model"),
-            memory_window=10,
-        )
+        loop = _make_loop(tmp_path, provider, memory_window=10)
         runner = AgentRunner(loop)
 
         loop.provider.chat_with_retry = AsyncMock(
@@ -775,22 +783,13 @@ class TestConsolidationDeduplicationGuard:
     @pytest.mark.asyncio
     async def test_new_does_not_clear_session_when_archive_fails(self, tmp_path: Path) -> None:
         """/new must keep session data if archive step reports failure."""
-        from nanobot.agent.loop import AgentLoop
         from nanobot.agent.runner import AgentRunner
         from nanobot.bus.events import InboundMessage
-        from nanobot.bus.queue import MessageBus
         from nanobot.providers.base import LLMResponse
 
-        bus = MessageBus()
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
-        loop = AgentLoop(
-            bus=bus,
-            provider=provider,
-            workspace=tmp_path,
-            llm_options=LLMOptions(model="test-model"),
-            memory_window=10,
-        )
+        loop = _make_loop(tmp_path, provider, memory_window=10)
         runner = AgentRunner(loop)
 
         loop.provider.chat_with_retry = AsyncMock(
@@ -827,22 +826,13 @@ class TestConsolidationDeduplicationGuard:
         self, tmp_path: Path
     ) -> None:
         """/new should archive only messages not yet consolidated by prior task."""
-        from nanobot.agent.loop import AgentLoop
         from nanobot.agent.runner import AgentRunner
         from nanobot.bus.events import InboundMessage
-        from nanobot.bus.queue import MessageBus
         from nanobot.providers.base import LLMResponse
 
-        bus = MessageBus()
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
-        loop = AgentLoop(
-            bus=bus,
-            provider=provider,
-            workspace=tmp_path,
-            llm_options=LLMOptions(model="test-model"),
-            memory_window=10,
-        )
+        loop = _make_loop(tmp_path, provider, memory_window=10)
         runner = AgentRunner(loop)
 
         loop.provider.chat_with_retry = AsyncMock(
@@ -896,22 +886,13 @@ class TestConsolidationDeduplicationGuard:
     @pytest.mark.asyncio
     async def test_new_clears_session_and_responds(self, tmp_path: Path) -> None:
         """/new clears session and returns confirmation."""
-        from nanobot.agent.loop import AgentLoop
         from nanobot.agent.runner import AgentRunner
         from nanobot.bus.events import InboundMessage
-        from nanobot.bus.queue import MessageBus
         from nanobot.providers.base import LLMResponse
 
-        bus = MessageBus()
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
-        loop = AgentLoop(
-            bus=bus,
-            provider=provider,
-            workspace=tmp_path,
-            llm_options=LLMOptions(model="test-model"),
-            memory_window=10,
-        )
+        loop = _make_loop(tmp_path, provider, memory_window=10)
         runner = AgentRunner(loop)
         loop.provider.chat = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
         loop.tools.get_definitions = MagicMock(return_value=[])

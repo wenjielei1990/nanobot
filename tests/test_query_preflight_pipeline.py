@@ -8,11 +8,14 @@ import pytest
 from nanobot.agent import PreparedQueryTurn, QueryPreflightPipeline
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
+from nanobot.agent.memory_coordinator import MemoryCoordinator
+from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import LLMOptions, MemoryItem, MemoryQuery
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.providers.base import LLMResponse
+from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 from nanobot.session.session import Session
 
 
@@ -95,6 +98,41 @@ def _make_workspace(tmp_path: Path) -> Path:
     return workspace
 
 
+class _NoopSubagents:
+    async def cancel_by_session(self, session_key: str) -> int:
+        del session_key
+        return 0
+
+
+def _make_loop(
+    *,
+    workspace: Path,
+    provider,
+    session_store,
+    query_preflight_pipeline,
+) -> AgentLoop:
+    context_assembler = DefaultContextAssembler(workspace)
+    return AgentLoop(
+        bus=MessageBus(),
+        provider=provider,
+        llm_options=LLMOptions(model="test-model"),
+        max_iterations=40,
+        session_store=session_store,
+        context_assembler=context_assembler,
+        transcript_store=JsonlTranscriptStore(workspace),
+        query_preflight_pipeline=query_preflight_pipeline,
+        tools=ToolRegistry(),
+        subagents=_NoopSubagents(),
+        memory_coordinator=MemoryCoordinator(
+            session_store=session_store,
+            memory_backend=_FakeMemoryBackend(),
+            provider=provider,
+            model="test-model",
+            memory_window=100,
+        ),
+    )
+
+
 def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     store = _FakeSessionStore()
@@ -167,11 +205,10 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(tmp_path: Path)
         )
     )
 
-    loop = AgentLoop(
-        bus=bus,
-        provider=provider,
+    del bus
+    loop = _make_loop(
         workspace=workspace,
-        llm_options=LLMOptions(model="test-model"),
+        provider=provider,
         session_store=store,
         query_preflight_pipeline=pipeline,
     )
