@@ -143,7 +143,7 @@ class AgentRunner:
             # tool singletons can read them without touching shared state.
             ctx_channel.set(request.channel)
             ctx_chat_id.set(request.chat_id)
-            ctx_message_id.set(request.metadata.get("message_id") if request.metadata else None)
+            ctx_message_id.set(request.message_id)
 
             return await self._loop._process_message(
                 request,

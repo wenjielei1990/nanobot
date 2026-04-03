@@ -120,6 +120,7 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
         channel="cli",
         sender_id="user",
         chat_id="direct",
+        message_id="",
         content="hello",
         timestamp=session.updated_at,
     )
@@ -184,4 +185,4 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(tmp_path: Path)
     assert pipeline.calls[0]["session"] is session
     assert pipeline.calls[0]["request"].session_key == "cli:direct"
     assert pipeline.calls[0]["request"].content == "hello"
-    assert isinstance(pipeline.calls[0]["request"].metadata["message_id"], str)
+    assert isinstance(pipeline.calls[0]["request"].message_id, str)

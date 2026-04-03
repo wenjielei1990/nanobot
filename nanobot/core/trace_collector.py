@@ -69,6 +69,7 @@ class TraceCollector:
             return
         self._trace.request = {
             "sender_id": request.sender_id,
+            "message_id": request.message_id,
             "content": request.content,
             "media": list(request.media),
             "media_count": len(request.media),

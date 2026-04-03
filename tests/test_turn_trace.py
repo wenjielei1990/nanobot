@@ -129,6 +129,7 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
         channel="cli",
         sender_id="user",
         chat_id="direct",
+        message_id="",
         content="hello trace",
         timestamp=session.updated_at,
         metadata={"debug_mode": "metadata", "turn_id": "turn-1", "trace_id": "trace-1"},
@@ -150,7 +151,7 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
         "context_assembly",
     ]
     assert "timings_ms" in trace.preflight["metadata"]
-    assert isinstance(trace.request["metadata"]["message_id"], str)
+    assert isinstance(trace.request["message_id"], str)
     assert isinstance(trace.assembled_context["runtime_messages"][-1]["message_id"], str)
     assert trace.assembled_context["provider_messages"][-1]["role"] == "user"
     assert "message_id" not in trace.assembled_context["provider_messages"][-1]

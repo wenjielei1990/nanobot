@@ -177,9 +177,7 @@ class QueryPreflightPipeline:
         state.runtime_messages = self.context_assembler.build_runtime_messages(
             history=state.history,
             current_message=preflight_input.request.content,
-            current_message_id=preflight_input.request.metadata.get("message_id")
-            if isinstance(preflight_input.request.metadata.get("message_id"), str)
-            else None,
+            current_message_id=preflight_input.request.message_id,
             media=preflight_input.request.media if preflight_input.request.media else None,
             channel=preflight_input.request.channel,
             chat_id=preflight_input.request.chat_id,

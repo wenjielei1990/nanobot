@@ -18,6 +18,7 @@ class RuntimeRequest:
     channel: str
     chat_id: str
     sender_id: str
+    message_id: str
     content: str
     timestamp: datetime
     media: list[str] = field(default_factory=list)
@@ -26,15 +27,15 @@ class RuntimeRequest:
 
     def __post_init__(self) -> None:
         """Ensure request metadata carries a stable canonical user-message id."""
-        if not isinstance(self.metadata.get("message_id"), str):
-            self.metadata["message_id"] = f"msg-{uuid4().hex}"
+        if not isinstance(self.message_id, str) or not self.message_id:
+            self.message_id = f"msg-{uuid4().hex}"
 
     @classmethod
     def from_inbound(cls, msg: InboundMessage) -> "RuntimeRequest":
         """Normalize a bus envelope into an internal runtime request."""
         metadata = dict(msg.metadata or {})
-        if not isinstance(metadata.get("message_id"), str):
-            metadata["message_id"] = f"msg-{uuid4().hex}"
+        raw_message_id = metadata.pop("message_id", None)
+        message_id = raw_message_id if isinstance(raw_message_id, str) and raw_message_id else ""
 
         is_system = msg.channel == "system"
         if is_system:
@@ -52,6 +53,7 @@ class RuntimeRequest:
             channel=channel,
             chat_id=chat_id,
             sender_id=msg.sender_id,
+            message_id=message_id,
             content=msg.content,
             timestamp=msg.timestamp,
             media=list(msg.media),
