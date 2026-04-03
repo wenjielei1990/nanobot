@@ -38,7 +38,6 @@ from nanobot.utils.formatting import format_tool_hint, strip_think
 
 if TYPE_CHECKING:
     from nanobot.agent.tools.mcp import McpManager
-    from nanobot.config.schema import ChannelsConfig
     from nanobot.core.trace_collector import TraceCollector
 
 
@@ -70,9 +69,7 @@ class AgentLoop:
         *,
         max_iterations: int = 40,
         mcp_manager: "McpManager | None" = None,
-        channels_config: ChannelsConfig | None = None,
     ):
-        self.channels_config = channels_config
         self.provider = provider
         self.llm_options = llm_options
         self.max_iterations = max_iterations

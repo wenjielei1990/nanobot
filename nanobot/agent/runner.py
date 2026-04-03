@@ -19,7 +19,7 @@ from __future__ import annotations
 
 import asyncio
 import weakref
-from typing import Awaitable, Callable
+from typing import TYPE_CHECKING, Awaitable, Callable
 
 from loguru import logger
 
@@ -33,6 +33,9 @@ from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.trace_collector import TraceCollector
 from nanobot.core.trace_manager import TraceManager
 from nanobot.core.turn_trace import TurnTrace
+
+if TYPE_CHECKING:
+    from nanobot.config.schema import ChannelsConfig
 
 
 class AgentRunner:
@@ -48,9 +51,15 @@ class AgentRunner:
         ``agent_loop._process_message`` after acquiring the per-session lock.
     """
 
-    def __init__(self, agent_loop: "AgentLoop", bus: MessageBus) -> None:
+    def __init__(
+        self,
+        agent_loop: "AgentLoop",
+        bus: MessageBus,
+        channels_config: "ChannelsConfig | None" = None,
+    ) -> None:
         self._loop = agent_loop
         self._bus = bus
+        self._channels_config = channels_config
         self._running = False
 
         # Per-session lock pool.  WeakValueDictionary automatically evicts
@@ -83,7 +92,7 @@ class AgentRunner:
 
     @property
     def channels_config(self):
-        return self._loop.channels_config
+        return self._channels_config
 
     @property
     def tools(self):

@@ -115,8 +115,7 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     assert loop_kwargs["subagents"] is subagents
     assert loop_kwargs["memory_coordinator"] is memory_coordinator
     assert loop_kwargs["mcp_manager"] is mcp_manager
-    assert loop_kwargs["channels_config"] is config.channels
     assert loop_kwargs["max_iterations"] == config.agents.defaults.max_tool_iterations
     assert loop_kwargs["llm_options"].model == config.agents.defaults.model
 
-    mock_runner.assert_called_once_with(agent_loop, bus)
+    mock_runner.assert_called_once_with(agent_loop, bus, config.channels)
