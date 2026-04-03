@@ -17,6 +17,7 @@ from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import ConsolidationState, MemoryItem, MemoryQuery
 from nanobot.core.contracts import LLMOptions
+from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.providers.base import LLMResponse, ToolCallRequest
 from nanobot.session.jsonl_session_store import JsonlSessionStore
@@ -364,11 +365,20 @@ async def test_agent_loop_records_exact_transcript_separately_from_session_check
         transcript_store=transcript_store,
     )
 
-    response = await loop._process_direct_for_tests(
-        "hello", session_key="cli:direct", channel="cli", chat_id="direct"
+    response = await loop._process_message(
+        RuntimeRequest(
+            session_key="cli:direct",
+            channel="cli",
+            sender_id="user",
+            chat_id="direct",
+            message_id="",
+            content="hello",
+            timestamp=session_store.get_or_create("cli:direct").updated_at,
+        )
     )
 
-    assert response == "done"
+    assert response is not None
+    assert response.content == "done"
     transcript_entries = transcript_store.read_entries("cli:direct")
     assert [(entry["role"], entry["content"]) for entry in transcript_entries] == [
         ("user", "hello"),
@@ -401,11 +411,20 @@ async def test_agent_loop_keeps_main_flow_alive_when_turn_ingest_fails(tmp_path:
         memory_backend=backend,
     )
 
-    response = await loop._process_direct_for_tests(
-        "hello", session_key="cli:direct", channel="cli", chat_id="direct"
+    response = await loop._process_message(
+        RuntimeRequest(
+            session_key="cli:direct",
+            channel="cli",
+            sender_id="user",
+            chat_id="direct",
+            message_id="",
+            content="hello",
+            timestamp=session_store.get_or_create("cli:direct").updated_at,
+        )
     )
 
-    assert response == "done"
+    assert response is not None
+    assert response.content == "done"
     await asyncio.sleep(0)
 
     transcript_entries = transcript_store.read_entries("cli:direct")

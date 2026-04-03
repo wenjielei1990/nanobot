@@ -22,6 +22,7 @@ from nanobot.core.contracts import (
     MemoryItem,
     MemoryQuery,
 )
+from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.providers.base import LLMResponse
 from nanobot.session.jsonl_session_store import JsonlSessionStore
@@ -126,6 +127,24 @@ class FakeMemoryQueryPlanner:
     def plan(self, **kwargs) -> MemoryQuery:
         self.calls.append(kwargs)
         return self.query
+
+
+def _make_request(
+    content: str,
+    *,
+    session_key: str = "cli:direct",
+    channel: str = "cli",
+    chat_id: str = "direct",
+) -> RuntimeRequest:
+    return RuntimeRequest(
+        session_key=session_key,
+        channel=channel,
+        chat_id=chat_id,
+        sender_id="user",
+        message_id="",
+        content=content,
+        timestamp=Session(key=session_key).updated_at,
+    )
 
 
 def _make_workspace(tmp_path: Path) -> Path:
@@ -246,11 +265,10 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
         context_assembler=DefaultContextAssembler(workspace),
     )
 
-    response = await loop._process_direct_for_tests(
-        "hello", session_key="cli:direct", channel="cli", chat_id="direct"
-    )
+    response = await loop._process_message(_make_request("hello"))
 
-    assert response == "done"
+    assert response is not None
+    assert response.content == "done"
     assert len(planner.calls) == 1
     assert planner.calls[0]["session_key"] == "cli:direct"
     assert planner.calls[0]["user_text"] == "hello"
@@ -281,11 +299,10 @@ async def test_agent_loop_uses_default_planner_from_injected_default_query(tmp_p
         context_assembler=DefaultContextAssembler(workspace),
     )
 
-    response = await loop._process_direct_for_tests(
-        "hello", session_key="cli:direct", channel="cli", chat_id="direct"
-    )
+    response = await loop._process_message(_make_request("hello"))
 
-    assert response == "done"
+    assert response is not None
+    assert response.content == "done"
     assert len(memory_backend.context_calls) == 1
     assert memory_backend.context_calls[0]["query"] == memory_query
 
@@ -308,10 +325,9 @@ async def test_agent_loop_ingests_completed_turns_into_memory_backend(tmp_path: 
         memory_backend=memory_backend,
     )
 
-    response = await loop._process_direct_for_tests(
-        "hello", session_key="cli:direct", channel="cli", chat_id="direct"
-    )
-    assert response == "done"
+    response = await loop._process_message(_make_request("hello"))
+    assert response is not None
+    assert response.content == "done"
 
     await asyncio.sleep(0)
 
@@ -350,11 +366,10 @@ async def test_agent_loop_triggers_consolidation_after_turn_persistence(tmp_path
         side_effect=_record_after_persist
     )
 
-    response = await loop._process_direct_for_tests(
-        "hello", session_key="cli:direct", channel="cli", chat_id="direct"
-    )
+    response = await loop._process_message(_make_request("hello"))
 
-    assert response == "done"
+    assert response is not None
+    assert response.content == "done"
     loop.memory_coordinator.maybe_trigger_consolidation.assert_called_once()
     assert observed_lengths == [2]
 

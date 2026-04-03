@@ -14,8 +14,7 @@ from __future__ import annotations
 
 import json
 import time
-from datetime import datetime
-from typing import TYPE_CHECKING, Any, Awaitable, Callable
+from typing import TYPE_CHECKING, Awaitable, Callable
 
 from loguru import logger
 
@@ -318,28 +317,3 @@ class AgentLoop:
             content=final_content,
             metadata=request.metadata or {},
         )
-
-    async def _process_direct_for_tests(
-        self,
-        content: str,
-        session_key: str = "cli:direct",
-        channel: str = "cli",
-        chat_id: str = "direct",
-        on_progress: Callable[[str], Awaitable[None]] | None = None,
-    ) -> str:
-        """Test-only helper that bypasses runner dispatch and session locking.
-
-        External callers should use ``AgentRunner.process_direct()`` instead so
-        command routing, session locking, and routing context are applied.
-        """
-        request = RuntimeRequest(
-            session_key=session_key,
-            channel=channel,
-            chat_id=chat_id,
-            sender_id="user",
-            message_id="",
-            content=content,
-            timestamp=datetime.now(),
-        )
-        response = await self._process_message(request, on_progress=on_progress)
-        return response.content if response else ""

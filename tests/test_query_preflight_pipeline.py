@@ -225,11 +225,20 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(tmp_path: Path)
         query_preflight_pipeline=pipeline,
     )
 
-    response = await loop._process_direct_for_tests(
-        "hello", session_key="cli:direct", channel="cli", chat_id="direct"
+    response = await loop._process_message(
+        RuntimeRequest(
+            session_key="cli:direct",
+            channel="cli",
+            sender_id="user",
+            chat_id="direct",
+            message_id="",
+            content="hello",
+            timestamp=session.updated_at,
+        )
     )
 
-    assert response == "done"
+    assert response is not None
+    assert response.content == "done"
     assert len(pipeline.calls) == 1
     assert pipeline.calls[0]["session"] is session
     assert pipeline.calls[0]["request"].session_key == "cli:direct"
