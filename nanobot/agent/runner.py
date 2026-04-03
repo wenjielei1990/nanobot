@@ -61,6 +61,13 @@ class AgentRunner:
         subagents: "SubagentManager | None" = None,
         mcp_manager: "McpManager | None" = None,
     ) -> None:
+        """Initialize the outer runtime gateway around an ``AgentLoop``.
+
+        ``AgentRunner`` owns the components that should live outside the
+        cognitive loop itself: the message bus, channel configuration,
+        subagent lifecycle hooks, MCP lifecycle hooks, task tracking, and
+        trace collection.
+        """
         self._loop = agent_loop
         self._bus = bus
         self._channels_config = channels_config
@@ -178,7 +185,13 @@ class AgentRunner:
         on_progress: Callable[[str], Awaitable[None]] | None = None,
         trace_collector: TraceCollector | None = None,
     ) -> RuntimeEvent | None:
-        """Run the cognitive engine under the per-session lock with routing context set."""
+        """Run one request inside the per-session critical section.
+
+        The runner is responsible for session serialization and for seeding the
+        request-scoped ``context_vars`` that stateless tools read for routing.
+        Once those invariants are in place, control is handed to
+        ``AgentLoop._process_message``.
+        """
         session_lock = self._get_session_lock(request.session_key)
 
         async with session_lock:
@@ -199,7 +212,12 @@ class AgentRunner:
     # ------------------------------------------------------------------
 
     async def run(self) -> None:
-        """Consume the inbound bus and dispatch messages until ``stop()``."""
+        """Drive the long-lived inbound bus consumer until ``stop()`` is called.
+
+        This is the daemon-style entrypoint used by interactive/server modes.
+        It connects MCP once, continuously consumes inbound messages, and fans
+        each one out into a tracked asyncio task.
+        """
         self._running = True
 
         if self._mcp_manager:
@@ -220,7 +238,7 @@ class AgentRunner:
             self._track_task(msg.session_key, task)
 
     def stop(self) -> None:
-        """Signal the run-loop to exit and cancel every in-flight task."""
+        """Stop accepting new work and cancel all currently tracked tasks."""
         self._running = False
         logger.info("AgentRunner stopping — cancelling all active tasks")
         self._loop.memory_coordinator.stop()
@@ -232,7 +250,11 @@ class AgentRunner:
         self._active_tasks.clear()
 
     async def close(self) -> None:
-        """Stop the runner and wait for background coordinator tasks to settle."""
+        """Shut down runner-owned background resources in a safe order.
+
+        The runner first stops and cancels active work, then closes MCP
+        connections, and finally waits for memory maintenance tasks to settle.
+        """
         self.stop()
         await self._close_mcp_if_needed()
         await self._loop.memory_coordinator.close()
@@ -256,7 +278,7 @@ class AgentRunner:
         return cancelled + sub_cancelled
 
     async def reset_session(self, session_key: str) -> bool:
-        """Consolidate (archive) and clear all session history."""
+        """Archive and reset one session via the memory maintenance subsystem."""
         return await self._loop.memory_coordinator.reset_and_archive(session_key)
 
     async def _close_mcp_if_needed(self) -> None:
@@ -268,7 +290,13 @@ class AgentRunner:
                 pass  # MCP SDK cancel scope cleanup is noisy but harmless
 
     async def _dispatch(self, msg: InboundMessage) -> None:
-        """Handle *msg*: run command shortcuts or call the cognitive engine."""
+        """Handle one inbound bus message end-to-end.
+
+        Command shortcuts are resolved first. Normal user messages are then
+        translated into ``RuntimeRequest``, traced, executed under the
+        per-session lock, and finally published back to the bus as outbound
+        events.
+        """
         # Fast-path: system commands (/stop, /new, /help …)
         handled, cm_resp = await self.command_dispatcher.dispatch(msg)
         if handled:
@@ -321,10 +349,11 @@ class AgentRunner:
         chat_id: str = "direct",
         on_progress: Callable[[str], Awaitable[None]] | None = None,
     ) -> str:
-        """Process a message directly (for CLI or cron usage).
+        """Process one message without going through the message bus.
 
-        Handles MCP connection, command dispatch, and session-lock acquisition
-        before calling the cognitive engine.
+        This path is used by direct-call surfaces such as CLI and cron. It
+        still goes through the same command dispatch, trace collection, MCP
+        setup, and session-locking logic as the bus-driven path.
         """
         if self._mcp_manager:
             await self._mcp_manager.connect()

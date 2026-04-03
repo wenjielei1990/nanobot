@@ -66,16 +66,27 @@ class AgentLoop:
         *,
         max_iterations: int = 40,
     ):
+        """Initialize the cognitive loop with fully-constructed runtime dependencies.
+
+        ``AgentLoop`` intentionally does not assemble defaults on its own.
+        The caller is expected to inject the provider, context/preflight
+        subsystems, persistence pipeline, and tool registry that define one
+        concrete runtime stack.
+        """
         self.provider = provider
         self.llm_options = llm_options
+
         self.max_iterations = max_iterations
-        self.context_assembler = context_assembler
+
         self.session_store = session_store
         self.transcript_store = transcript_store
+
         self.query_preflight_pipeline = query_preflight_pipeline
+        self.turn_persistence_pipeline = turn_persistence_pipeline
+
+        self.context_assembler = context_assembler
         self.tools = tools
         self.memory_coordinator = memory_coordinator
-        self.turn_persistence_pipeline = turn_persistence_pipeline
 
     async def _run_agent_loop(
         self,
@@ -83,7 +94,20 @@ class AgentLoop:
         on_progress: Callable[..., Awaitable[None]] | None = None,
         trace_collector: "TraceCollector | None" = None,
     ) -> tuple[str | None, list[str], list[RuntimeMessage]]:
-        """Run the agent iteration loop. Returns (final_content, tools_used, messages)."""
+        """Run the internal ReAct loop until completion or iteration cap.
+
+        The loop operates only on canonical ``RuntimeMessage`` objects. On each
+        iteration it:
+        1. normalizes messages for the provider,
+        2. calls the model,
+        3. emits optional progress callbacks,
+        4. executes tool calls and appends tool results, or
+        5. finalizes with a plain assistant response.
+
+        Returns a tuple of ``(final_content, tools_used, messages)`` where
+        ``messages`` is the fully-expanded runtime transcript for the completed
+        turn.
+        """
         messages = initial_messages
         iteration = 0
         final_content = None
@@ -214,7 +238,20 @@ class AgentLoop:
         on_progress: Callable[[str], Awaitable[None]] | None = None,
         trace_collector: "TraceCollector | None" = None,
     ) -> RuntimeEvent | None:
-        """Process a single inbound message and return the response."""
+        """Process one runtime request from preflight through persistence.
+
+        This is the main entry point for the cognitive engine. It is responsible
+        for:
+        1. eagerly appending accepted user input to the transcript,
+        2. loading the active session checkpoint,
+        3. running the query preflight pipeline,
+        4. executing the LLM/tool loop, and
+        5. delegating post-turn persistence to ``TurnPersistencePipeline``.
+
+        The return value is an internal ``RuntimeEvent`` for the outer runner to
+        publish, or ``None`` when a tool has already emitted the user-visible
+        response for this turn and only an explicit completion signal is needed.
+        """
         is_system = request.is_system
         channel, chat_id = request.channel, request.chat_id
         key = request.session_key
