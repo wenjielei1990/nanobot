@@ -58,7 +58,6 @@ def _make_loop(tmp_path: Path) -> AgentLoop:
         memory_window=10,
     )
     return AgentLoop(
-        bus=bus,
         provider=provider,
         llm_options=llm_options,
         max_iterations=40,

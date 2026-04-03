@@ -106,7 +106,6 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     mock_mcp.assert_called_once_with(config.tools.mcp_servers, tools)
 
     loop_kwargs = mock_loop.call_args.kwargs
-    assert loop_kwargs["bus"] is bus
     assert loop_kwargs["provider"] is provider
     assert loop_kwargs["context_assembler"] is context_assembler
     assert loop_kwargs["session_store"] is session_store
@@ -120,4 +119,4 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     assert loop_kwargs["max_iterations"] == config.agents.defaults.max_tool_iterations
     assert loop_kwargs["llm_options"].model == config.agents.defaults.model
 
-    mock_runner.assert_called_once_with(agent_loop)
+    mock_runner.assert_called_once_with(agent_loop, bus)

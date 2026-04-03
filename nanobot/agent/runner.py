@@ -27,6 +27,7 @@ from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_message_id
 from nanobot.agent.dispatcher import CommandDispatcher
 from nanobot.agent.loop import AgentLoop
 from nanobot.bus.events import InboundMessage
+from nanobot.bus.queue import MessageBus
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.trace_collector import TraceCollector
@@ -47,8 +48,9 @@ class AgentRunner:
         ``agent_loop._process_message`` after acquiring the per-session lock.
     """
 
-    def __init__(self, agent_loop: "AgentLoop") -> None:
+    def __init__(self, agent_loop: "AgentLoop", bus: MessageBus) -> None:
         self._loop = agent_loop
+        self._bus = bus
         self._running = False
 
         # Per-session lock pool.  WeakValueDictionary automatically evicts
@@ -77,7 +79,7 @@ class AgentRunner:
 
     @property
     def bus(self):
-        return self._loop.bus
+        return self._bus
 
     @property
     def channels_config(self):
@@ -119,6 +121,32 @@ class AgentRunner:
             content="",
             metadata=dict(request.metadata or {}),
         )
+
+    def _make_bus_progress_callback(
+        self,
+        request: RuntimeRequest,
+    ) -> Callable[..., Awaitable[None]]:
+        """Build a progress callback that publishes via the runner-owned bus."""
+
+        async def _publish_progress(content: str, *, tool_hint: bool = False) -> None:
+            if request.is_system:
+                return
+
+            meta = dict(request.metadata or {})
+            meta["_tool_hint"] = tool_hint
+            await self._bus.publish_outbound(
+                RuntimeEventNormalizer.to_outbound_message(
+                    RuntimeEvent(
+                        event_type="progress",
+                        channel=request.channel,
+                        chat_id=request.chat_id,
+                        content=content,
+                        metadata=meta,
+                    )
+                )
+            )
+
+        return _publish_progress
 
     def get_recent_traces(self, *, limit: int | None = None) -> list[TurnTrace]:
         """Return recent collected turn traces, newest first."""
@@ -166,7 +194,7 @@ class AgentRunner:
 
         while self._running:
             try:
-                msg = await asyncio.wait_for(self._loop.bus.consume_inbound(), timeout=1.0)
+                msg = await asyncio.wait_for(self._bus.consume_inbound(), timeout=1.0)
             except asyncio.TimeoutError:
                 continue
             except Exception as exc:
@@ -228,7 +256,7 @@ class AgentRunner:
         handled, cm_resp = await self.command_dispatcher.dispatch(msg)
         if handled:
             if cm_resp:
-                await self._loop.bus.publish_outbound(cm_resp)
+                await self._bus.publish_outbound(cm_resp)
             return
 
         request = RuntimeRequest.from_inbound(msg)
@@ -237,17 +265,18 @@ class AgentRunner:
         try:
             response = await self._invoke_loop_under_session_lock(
                 request,
+                on_progress=self._make_bus_progress_callback(request),
                 trace_collector=trace_collector,
             )
             if response is not None:
                 self.trace_manager.finish(trace_collector, response)
-                await self._loop.bus.publish_outbound(
+                await self._bus.publish_outbound(
                     RuntimeEventNormalizer.to_outbound_message(response)
                 )
             else:
                 completion_event = self._build_completion_event(request)
                 self.trace_manager.finish(trace_collector, completion_event)
-                await self._loop.bus.publish_outbound(
+                await self._bus.publish_outbound(
                     RuntimeEventNormalizer.to_outbound_message(completion_event)
                 )
         except asyncio.CancelledError:
@@ -263,7 +292,7 @@ class AgentRunner:
                 content="Sorry, I encountered an error.",
             )
             self.trace_manager.finish(trace_collector, error_event)
-            await self._loop.bus.publish_outbound(
+            await self._bus.publish_outbound(
                 RuntimeEventNormalizer.to_outbound_message(error_event)
             )
 

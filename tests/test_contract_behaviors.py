@@ -134,7 +134,6 @@ def _make_loop(
         memory_window=memory_window,
     )
     return AgentLoop(
-        bus=MessageBus(),
         provider=provider,
         llm_options=llm_options,
         max_iterations=40,

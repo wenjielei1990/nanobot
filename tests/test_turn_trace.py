@@ -141,7 +141,6 @@ def _make_runner():
         memory_window=100,
     )
     loop = AgentLoop(
-        bus=bus,
         provider=provider,
         llm_options=llm_options,
         max_iterations=40,
@@ -158,7 +157,7 @@ def _make_runner():
             memory_coordinator=memory_coordinator,
         ),
     )
-    runner = AgentRunner(loop)
+    runner = AgentRunner(loop, bus)
     return runner, bus
 
 
@@ -292,7 +291,6 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
     )
     collector = TraceCollector(request, enabled=True)
     loop = AgentLoop(
-        bus=MessageBus(),
         provider=provider,
         llm_options=LLMOptions(model="test-model"),
         max_iterations=40,

@@ -24,7 +24,6 @@ from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.subagent import SubagentManager
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
-from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import (
     ContextAssembler,
     LLMOptions,
@@ -32,7 +31,7 @@ from nanobot.core.contracts import (
     TranscriptStore,
 )
 from nanobot.core.runtime_request import RuntimeRequest
-from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
+from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.providers.base import LLMProvider
 from nanobot.utils.formatting import format_tool_hint, strip_think
@@ -58,7 +57,6 @@ class AgentLoop:
 
     def __init__(
         self,
-        bus: MessageBus,
         provider: LLMProvider,
         llm_options: LLMOptions,
         session_store: SessionStore,
@@ -74,7 +72,6 @@ class AgentLoop:
         mcp_manager: "McpManager | None" = None,
         channels_config: ChannelsConfig | None = None,
     ):
-        self.bus = bus
         self.channels_config = channels_config
         self.provider = provider
         self.llm_options = llm_options
@@ -261,27 +258,9 @@ class AgentLoop:
             trace_collector=trace_collector,
         )
 
-        async def _bus_progress(content: str, *, tool_hint: bool = False) -> None:
-            if is_system:
-                return  # System messages operate silently
-
-            meta = dict(request.metadata or {})
-            meta["_tool_hint"] = tool_hint
-            await self.bus.publish_outbound(
-                RuntimeEventNormalizer.to_outbound_message(
-                    RuntimeEvent(
-                        event_type="progress",
-                        channel=channel,
-                        chat_id=chat_id,
-                        content=content,
-                        metadata=meta,
-                    )
-                )
-            )
-
         final_content, _, all_msgs = await self._run_agent_loop(
             prepared_turn.runtime_messages,
-            on_progress=on_progress or _bus_progress,
+            on_progress=on_progress,
             trace_collector=trace_collector,
         )
 

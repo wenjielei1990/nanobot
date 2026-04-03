@@ -195,7 +195,6 @@ def _make_loop(
         memory_window=memory_window,
     )
     return AgentLoop(
-        bus=bus,
         provider=provider,
         llm_options=llm_options,
         max_iterations=40,

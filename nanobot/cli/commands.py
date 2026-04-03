@@ -371,7 +371,6 @@ def _build_agent_runtime(
         memory_coordinator=memory_coordinator,
     )
     agent_loop = AgentLoop(
-        bus=bus,
         provider=provider,
         llm_options=llm_options,
         max_iterations=config.agents.defaults.max_tool_iterations,
@@ -386,7 +385,7 @@ def _build_agent_runtime(
         turn_persistence_pipeline=turn_persistence_pipeline,
         mcp_manager=mcp_manager,
     )
-    runner = AgentRunner(agent_loop)
+    runner = AgentRunner(agent_loop, bus)
 
     return _AgentRuntimeBundle(
         bus=bus,

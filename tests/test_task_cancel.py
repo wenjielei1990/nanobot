@@ -60,7 +60,6 @@ def _make_runner():
         memory_window=100,
     )
     loop = AgentLoop(
-        bus=bus,
         provider=provider,
         llm_options=llm_options,
         max_iterations=40,
@@ -77,7 +76,7 @@ def _make_runner():
             memory_coordinator=memory_coordinator,
         ),
     )
-    runner = AgentRunner(loop)
+    runner = AgentRunner(loop, bus)
     return runner, bus
 
 

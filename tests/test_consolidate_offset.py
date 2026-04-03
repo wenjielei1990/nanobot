@@ -56,7 +56,6 @@ def _make_loop(tmp_path: Path, provider, *, memory_window: int = 100):
         memory_window=memory_window,
     )
     return AgentLoop(
-        bus=bus,
         provider=provider,
         llm_options=llm_options,
         max_iterations=40,
@@ -597,7 +596,7 @@ class TestConsolidationDeduplicationGuard:
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
         loop = _make_loop(tmp_path, provider, memory_window=10)
-        runner = AgentRunner(loop)
+        runner = AgentRunner(loop, MessageBus())
 
         loop.provider.chat_with_retry = AsyncMock(
             return_value=LLMResponse(content="ok", tool_calls=[])
@@ -738,7 +737,7 @@ class TestConsolidationDeduplicationGuard:
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
         loop = _make_loop(tmp_path, provider, memory_window=10)
-        runner = AgentRunner(loop)
+        runner = AgentRunner(loop, MessageBus())
 
         loop.provider.chat_with_retry = AsyncMock(
             return_value=LLMResponse(content="ok", tool_calls=[])
@@ -796,7 +795,7 @@ class TestConsolidationDeduplicationGuard:
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
         loop = _make_loop(tmp_path, provider, memory_window=10)
-        runner = AgentRunner(loop)
+        runner = AgentRunner(loop, MessageBus())
 
         loop.provider.chat_with_retry = AsyncMock(
             return_value=LLMResponse(content="ok", tool_calls=[])
@@ -839,7 +838,7 @@ class TestConsolidationDeduplicationGuard:
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
         loop = _make_loop(tmp_path, provider, memory_window=10)
-        runner = AgentRunner(loop)
+        runner = AgentRunner(loop, MessageBus())
 
         loop.provider.chat_with_retry = AsyncMock(
             return_value=LLMResponse(content="ok", tool_calls=[])
@@ -899,7 +898,7 @@ class TestConsolidationDeduplicationGuard:
         provider = MagicMock()
         provider.get_default_model.return_value = "test-model"
         loop = _make_loop(tmp_path, provider, memory_window=10)
-        runner = AgentRunner(loop)
+        runner = AgentRunner(loop, MessageBus())
         loop.provider.chat = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
         loop.tools.get_definitions = MagicMock(return_value=[])
 
