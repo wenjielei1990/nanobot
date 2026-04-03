@@ -3,12 +3,16 @@ import {
   extractMedia,
   extractText,
   makeSessionStart,
+  makeTraceGet,
   makeUserMessage,
   parseEvent,
   randomId,
 } from "./protocol.js";
 
 const STORAGE_KEY = "nanobot.localWebUi.v1";
+const DEBUG_PANEL_WIDTH_KEY = "nanobot.localWebUi.debugPanelWidth";
+const DEBUG_PANEL_MIN_WIDTH = 280;
+const DEBUG_PANEL_MAX_WIDTH = 2400;
 
 const elements = {
   wsUrl: document.getElementById("ws-url"),
@@ -18,7 +22,14 @@ const elements = {
   chatList: document.getElementById("chat-list"),
   activeChatTitle: document.getElementById("active-chat-title"),
   activeChatMeta: document.getElementById("active-chat-meta"),
+  contentShell: document.querySelector(".content-shell"),
   transcript: document.getElementById("transcript"),
+  debugResizer: document.getElementById("debug-resizer"),
+  debugPanel: document.getElementById("debug-panel"),
+  debugTitle: document.getElementById("debug-title"),
+  debugStatus: document.getElementById("debug-status"),
+  debugContent: document.getElementById("debug-content"),
+  debugCloseBtn: document.getElementById("debug-close-btn"),
   composerInput: document.getElementById("composer-input"),
   sendBtn: document.getElementById("send-btn"),
   imageInput: document.getElementById("image-input"),
@@ -28,6 +39,39 @@ const elements = {
 
 const state = loadState();
 let ws = null;
+const pendingTraceRequests = new Map();
+const debugSectionViewModes = {
+  Request: "raw",
+  Preflight: "raw",
+  "Assembled Context": "raw",
+  "Final Event": "raw",
+  Errors: "raw",
+};
+const debugSectionOpenStates = {
+  Request: false,
+  Preflight: false,
+  "Assembled Context": true,
+  "Final Event": true,
+  Errors: false,
+};
+
+function clampDebugPanelWidth(width) {
+  return Math.max(DEBUG_PANEL_MIN_WIDTH, Math.min(DEBUG_PANEL_MAX_WIDTH, width));
+}
+
+function loadDebugPanelWidth() {
+  const raw = window.localStorage.getItem(DEBUG_PANEL_WIDTH_KEY);
+  const parsed = Number.parseInt(raw || "", 10);
+  return Number.isFinite(parsed) ? clampDebugPanelWidth(parsed) : 360;
+}
+
+function setDebugPanelWidth(width) {
+  const next = clampDebugPanelWidth(width);
+  window.localStorage.setItem(DEBUG_PANEL_WIDTH_KEY, String(next));
+  if (state.activeTraceId) {
+    elements.debugPanel.style.width = `${next}px`;
+  }
+}
 
 function isSocketOpen() {
   return ws && ws.readyState === WebSocket.OPEN;
@@ -60,6 +104,8 @@ function loadState() {
           activeSessionId: activeSessionId || sessions[0].id,
           messagesBySession,
           pendingFiles: [],
+          tracesById: {},
+          activeTraceId: null,
         };
       }
     } catch {
@@ -74,6 +120,8 @@ function loadState() {
     activeSessionId: sessionId,
     messagesBySession: { [sessionId]: [] },
     pendingFiles: [],
+    tracesById: {},
+    activeTraceId: null,
   };
 }
 
@@ -154,6 +202,10 @@ function connect() {
   });
 
   ws.addEventListener("close", () => {
+    for (const pending of pendingTraceRequests.values()) {
+      pending.reject(new Error("WebSocket disconnected before trace response arrived."));
+    }
+    pendingTraceRequests.clear();
     setConnectionState("disconnected", "Disconnected");
   });
 
@@ -217,6 +269,24 @@ function handleEvent(event) {
         (item) => ({ ...item, status: "accepted" }),
       );
       return;
+    case "debug.trace.detail": {
+      const requestId =
+        typeof event.payload?.request_id === "string" ? event.payload.request_id : null;
+      const pending = requestId ? pendingTraceRequests.get(requestId) : null;
+      if (requestId) {
+        pendingTraceRequests.delete(requestId);
+      }
+      if (event.payload?.found && event.payload?.trace && event.traceId) {
+        state.tracesById[event.traceId] = event.payload.trace;
+      }
+      if (pending) {
+        pending.resolve(event.payload?.trace || null);
+      }
+      if (event.traceId && state.activeTraceId === event.traceId) {
+        renderDebugPanel();
+      }
+      return;
+    }
     case "progress": {
       const text = extractText(event);
       const existing = (state.messagesBySession[sessionId] || []).find(
@@ -234,6 +304,7 @@ function handleEvent(event) {
           roleLabel: "progress",
           text,
           turnId: event.turnId,
+          traceId: event.traceId,
         });
       }
       return;
@@ -246,6 +317,7 @@ function handleEvent(event) {
         text: extractText(event),
         media: extractMedia(event),
         turnId: event.turnId,
+        traceId: event.traceId,
       });
       saveState();
       renderTranscript();
@@ -261,6 +333,7 @@ function handleEvent(event) {
         roleLabel: "error",
         text: extractText(event) || event.payload?.message || "Unknown error",
         turnId: event.turnId,
+        traceId: event.traceId,
       });
       return;
     default:
@@ -291,10 +364,33 @@ function renderTranscript() {
   for (const entry of messages) {
     const node = elements.messageTemplate.content.firstElementChild.cloneNode(true);
     node.classList.add(entry.kind);
-    node.querySelector(".message-meta").innerHTML = `
+    const meta = node.querySelector(".message-meta");
+    const metaMain = document.createElement("div");
+    metaMain.className = "message-meta-main";
+    metaMain.innerHTML = `
       <span>${entry.roleLabel || entry.kind}</span>
       <span>${new Date(entry.timestamp).toLocaleTimeString()}</span>
     `;
+    meta.appendChild(metaMain);
+
+    const metaActions = document.createElement("div");
+    metaActions.className = "message-meta-actions";
+    if (entry.traceId) {
+      const debugBtn = document.createElement("button");
+      debugBtn.className = "message-debug-btn";
+      debugBtn.type = "button";
+      debugBtn.textContent = "Debug";
+      debugBtn.addEventListener("click", () => {
+        openTrace(entry.traceId, entry.turnId).catch((error) => {
+          showDebugPanelShell(
+            entry.turnId || entry.traceId,
+            error.message || "Failed to load trace.",
+          );
+        });
+      });
+      metaActions.appendChild(debugBtn);
+    }
+    meta.appendChild(metaActions);
 
     const body = node.querySelector(".message-body");
     body.textContent = entry.text || "";
@@ -342,12 +438,473 @@ function renderHeader() {
   elements.activeChatMeta.textContent = session ? session.id : "";
 }
 
+function formatDebugLabel(value) {
+  return String(value).replaceAll("_", " ");
+}
+
+function createDebugJsonBlock(value) {
+  const pre = document.createElement("pre");
+  pre.className = "debug-code";
+  pre.textContent = JSON.stringify(value, null, 2);
+  return pre;
+}
+
+function createDebugStringBlock(value) {
+  const pre = document.createElement("pre");
+  pre.className = "debug-string-block";
+  pre.textContent = value;
+  return pre;
+}
+
+function createDebugScalar(value) {
+  const code = document.createElement("code");
+  code.className = "debug-inline-code";
+  code.textContent = value === null ? "null" : String(value);
+  return code;
+}
+
+function isMessageLike(value) {
+  return Boolean(
+    value &&
+      typeof value === "object" &&
+      typeof value.role === "string" &&
+      ("content" in value || "tool_calls" in value || "metadata" in value),
+  );
+}
+
+function renderDebugMessageCard(message) {
+  const card = document.createElement("details");
+  card.className = "debug-message-card";
+
+  const header = document.createElement("summary");
+  header.className = "debug-message-header";
+
+  const role = document.createElement("span");
+  role.className = `debug-role-badge role-${message.role || "unknown"}`;
+  role.textContent = message.role || "unknown";
+  header.appendChild(role);
+
+  if (typeof message.message_id === "string" && message.message_id) {
+    const id = document.createElement("code");
+    id.className = "debug-message-id";
+    id.textContent = message.message_id;
+    header.appendChild(id);
+  }
+
+  const preview = document.createElement("span");
+  preview.className = "debug-message-preview";
+  if (typeof message.content === "string" && message.content.trim()) {
+    const normalized = message.content.replaceAll(/\s+/g, " ").trim();
+    preview.textContent = normalized.length > 96 ? `${normalized.slice(0, 96)}...` : normalized;
+  } else if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
+    preview.textContent = `${message.tool_calls.length} tool call${
+      message.tool_calls.length === 1 ? "" : "s"
+    }`;
+  } else if (message.metadata && Object.keys(message.metadata).length) {
+    preview.textContent = "metadata";
+  } else {
+    preview.textContent = "details";
+  }
+  header.appendChild(preview);
+
+  card.appendChild(header);
+
+  const body = document.createElement("div");
+  body.className = "debug-message-body";
+
+  if (typeof message.content === "string" && message.content) {
+    body.appendChild(createDebugStringBlock(message.content));
+  }
+
+  if (Array.isArray(message.content) && message.content.length) {
+    const contentJson = document.createElement("div");
+    contentJson.className = "debug-subsection";
+    const title = document.createElement("div");
+    title.className = "debug-subsection-title";
+    title.textContent = "content blocks";
+    contentJson.appendChild(title);
+    contentJson.appendChild(createDebugJsonBlock(message.content));
+    body.appendChild(contentJson);
+  }
+
+  if (Array.isArray(message.tool_calls) && message.tool_calls.length) {
+    const tools = document.createElement("div");
+    tools.className = "debug-subsection";
+    const title = document.createElement("div");
+    title.className = "debug-subsection-title";
+    title.textContent = "tool calls";
+    tools.appendChild(title);
+    tools.appendChild(createDebugJsonBlock(message.tool_calls));
+    body.appendChild(tools);
+  }
+
+  if (message.metadata && Object.keys(message.metadata).length) {
+    const meta = document.createElement("div");
+    meta.className = "debug-subsection";
+    const title = document.createElement("div");
+    title.className = "debug-subsection-title";
+    title.textContent = "metadata";
+    meta.appendChild(title);
+    meta.appendChild(createDebugJsonBlock(message.metadata));
+    body.appendChild(meta);
+  }
+
+  const remainder = { ...message };
+  delete remainder.role;
+  delete remainder.content;
+  delete remainder.message_id;
+  delete remainder.tool_calls;
+  delete remainder.metadata;
+  if (Object.keys(remainder).length) {
+    const extra = document.createElement("div");
+    extra.className = "debug-subsection";
+    const title = document.createElement("div");
+    title.className = "debug-subsection-title";
+    title.textContent = "extra";
+    extra.appendChild(title);
+    extra.appendChild(createDebugJsonBlock(remainder));
+    body.appendChild(extra);
+  }
+
+  card.appendChild(body);
+
+  return card;
+}
+
+function renderDebugMessageList(messages) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "debug-message-list";
+  for (const message of messages) {
+    wrapper.appendChild(renderDebugMessageCard(message));
+  }
+  return wrapper;
+}
+
+function isComplexDebugValue(value) {
+  if (typeof value === "string") {
+    return value.length > 120 || value.includes("\n");
+  }
+  if (Array.isArray(value)) {
+    return value.length > 0;
+  }
+  return Boolean(value && typeof value === "object" && Object.keys(value).length);
+}
+
+function renderDebugFieldValue(value, key, depth = 0) {
+  if (typeof value === "string") {
+    return createDebugStringBlock(value);
+  }
+  if (typeof value === "number" || typeof value === "boolean" || value === null) {
+    return createDebugScalar(value);
+  }
+  if (Array.isArray(value)) {
+    if (!value.length) {
+      return createDebugScalar("[]");
+    }
+    if (value.every(isMessageLike)) {
+      return renderDebugMessageList(value);
+    }
+    if (value.every((item) => typeof item === "string")) {
+      const list = document.createElement("ul");
+      list.className = "debug-list";
+      for (const item of value) {
+        const li = document.createElement("li");
+        li.appendChild(createDebugStringBlock(item));
+        list.appendChild(li);
+      }
+      return list;
+    }
+    if (depth >= 1) {
+      return createDebugJsonBlock(value);
+    }
+    const container = document.createElement("div");
+    container.className = "debug-array";
+    value.forEach((item, index) => {
+      const row = document.createElement("div");
+      row.className = "debug-array-item";
+      const label = document.createElement("div");
+      label.className = "debug-field-label";
+      label.textContent = `${formatDebugLabel(key || "item")} ${index + 1}`;
+      row.appendChild(label);
+      row.appendChild(renderDebugFieldValue(item, `${key || "item"}_${index}`, depth + 1));
+      container.appendChild(row);
+    });
+    return container;
+  }
+  if (value && typeof value === "object") {
+    if (isMessageLike(value)) {
+      return renderDebugMessageCard(value);
+    }
+    if (depth >= 2) {
+      return createDebugJsonBlock(value);
+    }
+    return renderDebugObject(value, depth + 1);
+  }
+  return createDebugScalar(String(value));
+}
+
+function renderDebugObject(payload, depth = 0, options = {}) {
+  const container = document.createElement("div");
+  container.className = "debug-object";
+  for (const [key, value] of Object.entries(payload || {})) {
+    const labelText = options.labelOverrides?.[key] || formatDebugLabel(key);
+    const shouldCollapse =
+      depth === 0 && options.collapsibleTopLevelFields && isComplexDebugValue(value);
+
+    if (shouldCollapse) {
+      const details = document.createElement("details");
+      details.className = "debug-field debug-field-fold";
+      details.open = Boolean(options.openTopLevelFields);
+
+      const summary = document.createElement("summary");
+      summary.className = "debug-field-summary";
+      summary.textContent = labelText;
+      details.appendChild(summary);
+
+      const valueNode = document.createElement("div");
+      valueNode.className = "debug-field-value";
+      valueNode.appendChild(renderDebugFieldValue(value, key, depth));
+      details.appendChild(valueNode);
+
+      container.appendChild(details);
+      continue;
+    }
+
+    const row = document.createElement("div");
+    row.className = "debug-field";
+
+    const label = document.createElement("div");
+    label.className = "debug-field-label";
+    label.textContent = labelText;
+    row.appendChild(label);
+
+    const valueNode = document.createElement("div");
+    valueNode.className = "debug-field-value";
+    valueNode.appendChild(renderDebugFieldValue(value, key, depth));
+    row.appendChild(valueNode);
+
+    container.appendChild(row);
+  }
+  if (!container.children.length) {
+    container.appendChild(createDebugScalar("{}"));
+  }
+  return container;
+}
+
+function renderDebugSectionBody(title, payload) {
+  if (title === "Assembled Context" && payload && typeof payload === "object") {
+    const wrapper = document.createElement("div");
+    wrapper.className = "debug-section-body";
+
+    const note = document.createElement("p");
+    note.className = "debug-note";
+    note.textContent =
+      "Internal runtime messages are nanobot's canonical context. Provider payload messages are the final message shape sent to the model. System prompt preview is a shortened view of the first system message.";
+    wrapper.appendChild(note);
+
+    wrapper.appendChild(
+      renderDebugObject(payload, 0, {
+        collapsibleTopLevelFields: true,
+        labelOverrides: {
+          runtime_messages: "Internal runtime messages",
+          provider_messages: "Provider payload messages",
+          system_prompt_preview: "System prompt preview",
+        },
+      }),
+    );
+    return wrapper;
+  }
+  return renderDebugFieldValue(payload, title.toLowerCase().replaceAll(" ", "_"));
+}
+
+function setDebugSectionViewMode(title, mode) {
+  debugSectionViewModes[title] = mode;
+  renderDebugPanel();
+}
+
+function createDebugModeToggle(title) {
+  const group = document.createElement("div");
+  group.className = "debug-mode-toggle";
+
+  for (const mode of ["rendered", "raw"]) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = `debug-mode-btn ${
+      debugSectionViewModes[title] === mode ? "active" : ""
+    }`;
+    button.textContent = mode === "rendered" ? "Rendered" : "Raw";
+    button.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+    });
+    button.addEventListener("click", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setDebugSectionViewMode(title, mode);
+    });
+    group.appendChild(button);
+  }
+
+  return group;
+}
+
+function renderDebugPanel() {
+  const traceId = state.activeTraceId;
+  if (!traceId) {
+    applyDebugLayout(false);
+    elements.debugStatus.textContent = "No trace selected";
+    elements.debugContent.innerHTML = "";
+    return;
+  }
+
+  applyDebugLayout(true);
+  elements.debugTitle.textContent = traceId;
+  const trace = state.tracesById[traceId];
+  if (!trace) {
+    elements.debugStatus.textContent = "Trace not available.";
+    elements.debugContent.innerHTML = "";
+    return;
+  }
+
+  elements.debugStatus.textContent = `session: ${trace.session_key || state.activeSessionId || "-"}`;
+  const sections = [
+    ["Request", trace.request || {}],
+    ["Preflight", trace.preflight || {}],
+    ["Assembled Context", trace.assembled_context || {}],
+    ["Final Event", trace.final_event || {}],
+    ["Errors", trace.errors || []],
+  ];
+
+  elements.debugContent.innerHTML = "";
+  for (const [title, payload] of sections) {
+    const details = document.createElement("details");
+    details.className = "debug-section";
+    details.open = Boolean(debugSectionOpenStates[title]);
+    details.addEventListener("toggle", () => {
+      debugSectionOpenStates[title] = details.open;
+    });
+    const summary = document.createElement("summary");
+    summary.className = "debug-section-summary";
+
+    const summaryTitle = document.createElement("span");
+    summaryTitle.className = "debug-section-title";
+    summaryTitle.textContent = title;
+    summary.appendChild(summaryTitle);
+
+    summary.appendChild(createDebugModeToggle(title));
+    details.appendChild(summary);
+    if (debugSectionViewModes[title] === "raw") {
+      details.appendChild(createDebugJsonBlock(payload));
+    } else {
+      details.appendChild(renderDebugSectionBody(title, payload));
+    }
+    elements.debugContent.appendChild(details);
+  }
+}
+
+function applyDebugLayout(isOpen) {
+  if (!isOpen) {
+    elements.debugResizer.classList.add("hidden");
+    elements.debugPanel.classList.add("hidden");
+    elements.debugPanel.style.width = "";
+    return;
+  }
+
+  const width = loadDebugPanelWidth();
+  elements.debugPanel.style.width = `${width}px`;
+  elements.debugResizer.classList.remove("hidden");
+  elements.debugPanel.classList.remove("hidden");
+}
+
+function showDebugPanelShell(title, statusText) {
+  applyDebugLayout(true);
+  elements.debugTitle.textContent = title;
+  elements.debugStatus.textContent = statusText;
+}
+
+async function requestTrace(traceId) {
+  if (state.tracesById[traceId]) {
+    return state.tracesById[traceId];
+  }
+  if (!isSocketOpen()) {
+    throw new Error("WebSocket is not connected.");
+  }
+
+  const requestId = randomId("trace-req-");
+  const promise = new Promise((resolve, reject) => {
+    pendingTraceRequests.set(requestId, { resolve, reject });
+    window.setTimeout(() => {
+      if (!pendingTraceRequests.has(requestId)) {
+        return;
+      }
+      pendingTraceRequests.delete(requestId);
+      reject(new Error("Timed out waiting for trace response."));
+    }, 5000);
+  });
+
+  ws.send(
+    JSON.stringify(
+      makeTraceGet({
+        sessionId: state.activeSessionId,
+        traceId,
+        requestId,
+      }),
+    ),
+  );
+
+  return promise;
+}
+
+async function openTrace(traceId, turnId) {
+  state.activeTraceId = traceId;
+  showDebugPanelShell(turnId ? `${turnId}` : traceId, "Loading trace...");
+  elements.debugContent.innerHTML = "";
+  await requestTrace(traceId);
+  renderDebugPanel();
+}
+
+function bindDebugResizer() {
+  let dragging = false;
+
+  const onMove = (event) => {
+    if (!dragging) {
+      return;
+    }
+    const shellRect = elements.contentShell.getBoundingClientRect();
+    const desiredWidth = shellRect.right - event.clientX;
+    setDebugPanelWidth(desiredWidth);
+  };
+
+  const stopDragging = () => {
+    if (!dragging) {
+      return;
+    }
+    dragging = false;
+    elements.debugResizer.classList.remove("dragging");
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", stopDragging);
+  };
+
+  elements.debugResizer.addEventListener("pointerdown", (event) => {
+    if (window.innerWidth <= 960) {
+      return;
+    }
+    dragging = true;
+    elements.debugResizer.classList.add("dragging");
+    elements.debugResizer.setPointerCapture?.(event.pointerId);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", stopDragging);
+    event.preventDefault();
+  });
+}
+
 function render() {
   elements.wsUrl.value = state.wsUrl;
   renderChatList();
   renderHeader();
   renderTranscript();
   renderAttachmentPreview();
+  renderDebugPanel();
 }
 
 async function stageFile(file) {
@@ -455,7 +1012,12 @@ elements.imageInput.addEventListener("change", (event) => {
     handleImageSelection(target.files);
   }
 });
+elements.debugCloseBtn.addEventListener("click", () => {
+  state.activeTraceId = null;
+  renderDebugPanel();
+});
 
+bindDebugResizer();
 render();
 setConnectionState("connecting", "Connecting...");
 connect();

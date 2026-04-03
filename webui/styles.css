@@ -1,5 +1,6 @@
 :root {
   --bg: #f5efe1;
+  --debug-panel-width: 360px;
   --panel: rgba(255, 251, 241, 0.88);
   --panel-strong: rgba(255, 249, 235, 0.98);
   --ink: #1f1b16;
@@ -155,6 +156,13 @@ body {
   min-height: 100vh;
 }
 
+.content-shell {
+  display: flex;
+  flex-direction: row;
+  min-height: 0;
+  overflow: hidden;
+}
+
 .main-header {
   display: flex;
   justify-content: space-between;
@@ -165,8 +173,373 @@ body {
 }
 
 .transcript {
+  flex: 1 1 0;
+  min-width: 0;
   padding: 24px 28px;
   overflow-y: auto;
+}
+
+.debug-panel {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  gap: 12px;
+  padding: 20px 22px;
+  border-left: 1px solid var(--line);
+  background: rgba(255, 250, 240, 0.82);
+  backdrop-filter: blur(12px);
+  overflow-y: auto;
+}
+
+.debug-resizer {
+  position: relative;
+  flex-shrink: 0;
+  width: 12px;
+  cursor: col-resize;
+  background: rgba(62, 48, 31, 0.04);
+}
+
+.debug-resizer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--line);
+}
+
+.debug-resizer:hover,
+.debug-resizer.dragging {
+  background: rgba(181, 77, 22, 0.1);
+}
+
+.debug-resizer:hover::before,
+.debug-resizer.dragging::before {
+  background: rgba(181, 77, 22, 0.45);
+}
+
+.debug-panel-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: start;
+  gap: 12px;
+}
+
+.debug-panel h3 {
+  margin: 0;
+  font-family: "Iowan Old Style", "Palatino Linotype", serif;
+  font-size: 1.1rem;
+}
+
+.debug-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.debug-section-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.debug-note {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(62, 48, 31, 0.08);
+  background: rgba(181, 77, 22, 0.08);
+  color: var(--muted);
+  font-size: 0.84rem;
+  line-height: 1.5;
+}
+
+.debug-section {
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 14px;
+  background: var(--panel);
+}
+
+.debug-section-summary {
+  margin: 0;
+  font-size: 0.96rem;
+  font-weight: 600;
+  cursor: pointer;
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  user-select: none;
+}
+
+.debug-section-title {
+  min-width: 0;
+}
+
+.debug-section-summary::-webkit-details-marker {
+  display: none;
+}
+
+.debug-section-summary::before {
+  content: "▶";
+  font-size: 0.7rem;
+  color: var(--muted);
+  transition: transform 150ms ease;
+}
+
+.debug-section[open] > .debug-section-summary::before {
+  transform: rotate(90deg);
+}
+
+.debug-section[open] > .debug-section-summary {
+  margin-bottom: 8px;
+}
+
+.debug-mode-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+  padding-left: 12px;
+}
+
+.debug-mode-btn {
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.66);
+  color: var(--muted);
+  border-radius: 999px;
+  padding: 4px 8px;
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.68rem;
+  cursor: pointer;
+}
+
+.debug-mode-btn:hover {
+  color: var(--ink);
+  border-color: rgba(181, 77, 22, 0.35);
+}
+
+.debug-mode-btn.active {
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  border-color: rgba(181, 77, 22, 0.28);
+}
+
+.debug-code {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.79rem;
+  line-height: 1.5;
+}
+
+.debug-string-block {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid rgba(62, 48, 31, 0.08);
+  background: rgba(255, 255, 255, 0.56);
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--ink);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.79rem;
+  line-height: 1.55;
+}
+
+.debug-inline-code {
+  display: inline-block;
+  padding: 4px 8px;
+  border-radius: 999px;
+  background: rgba(62, 48, 31, 0.08);
+  color: var(--ink);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.76rem;
+}
+
+.debug-object,
+.debug-array {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.debug-field,
+.debug-array-item {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.debug-field-fold {
+  padding: 10px 12px;
+  border: 1px solid rgba(62, 48, 31, 0.1);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.38);
+}
+
+.debug-field-summary {
+  cursor: pointer;
+  list-style: none;
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.74rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  user-select: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.debug-field-summary::-webkit-details-marker {
+  display: none;
+}
+
+.debug-field-summary::before {
+  content: "▶";
+  font-size: 0.65rem;
+  transition: transform 150ms ease;
+}
+
+.debug-field-fold[open] > .debug-field-summary::before {
+  transform: rotate(90deg);
+}
+
+.debug-field-fold[open] > .debug-field-summary {
+  margin-bottom: 8px;
+}
+
+.debug-field-label {
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.74rem;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+}
+
+.debug-field-value {
+  min-width: 0;
+}
+
+.debug-list {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.debug-list li {
+  min-width: 0;
+}
+
+.debug-message-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.debug-message-card {
+  display: block;
+  padding: 0;
+  border-radius: 14px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.debug-message-header {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.debug-message-header::-webkit-details-marker {
+  display: none;
+}
+
+.debug-message-header::before {
+  content: "▶";
+  font-size: 0.65rem;
+  color: var(--muted);
+  transition: transform 150ms ease;
+}
+
+.debug-message-card[open] > .debug-message-header::before {
+  transform: rotate(90deg);
+}
+
+.debug-message-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 0 12px 12px;
+}
+
+.debug-role-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 999px;
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.72rem;
+  text-transform: lowercase;
+  color: #fff7ef;
+  background: #7a644f;
+}
+
+.debug-role-badge.role-system {
+  background: #7b4b2a;
+}
+
+.debug-role-badge.role-user {
+  background: #b54d16;
+}
+
+.debug-role-badge.role-assistant {
+  background: #355c39;
+}
+
+.debug-role-badge.role-tool {
+  background: #5c4a93;
+}
+
+.debug-message-id {
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.72rem;
+}
+
+.debug-message-preview {
+  min-width: 0;
+  flex: 1 1 180px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.4;
+}
+
+.debug-subsection {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.debug-subsection-title {
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.72rem;
+  text-transform: uppercase;
 }
 
 .message {
@@ -196,6 +569,29 @@ body {
   justify-content: space-between;
   gap: 12px;
   margin-bottom: 8px;
+}
+
+.message-meta-main,
+.message-meta-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.message-debug-btn {
+  padding: 4px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(255, 255, 255, 0.72);
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.72rem;
+  cursor: pointer;
+}
+
+.message-debug-btn:hover {
+  color: var(--ink);
+  border-color: rgba(181, 77, 22, 0.35);
 }
 
 .message-body {
@@ -318,5 +714,11 @@ body {
   .sidebar {
     border-right: 0;
     border-bottom: 1px solid var(--line);
+  }
+}
+
+@media (max-width: 720px) {
+  .debug-resizer {
+    display: none;
   }
 }
