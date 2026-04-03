@@ -12,7 +12,7 @@ from typing import Any
 
 from nanobot.agent.skills import SkillsLoader
 from nanobot.core.contracts import MemoryItem
-from nanobot.core.runtime_messages import RuntimeMessage
+from nanobot.core.runtime_messages import RuntimeMessage, create_message_uuid
 from nanobot.utils.helpers import detect_image_mime
 
 
@@ -122,6 +122,7 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         self,
         history: list[dict[str, Any]],
         current_message: str,
+        current_message_id: str | None = None,
         skill_names: list[str] | None = None,
         media: list[str] | None = None,
         channel: str | None = None,
@@ -142,10 +143,15 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         return [
             RuntimeMessage(
                 role="system",
+                message_id=create_message_uuid(),
                 content=self.build_system_prompt(skill_names, external_memory),
             ),
             *[RuntimeMessage.from_dict(message) for message in history],
-            RuntimeMessage(role="user", content=merged),
+            RuntimeMessage(
+                role="user",
+                message_id=current_message_id or create_message_uuid(),
+                content=merged,
+            ),
         ]
 
     def _build_user_content(self, text: str, media: list[str] | None) -> str | list[dict[str, Any]]:
@@ -181,6 +187,7 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         messages.append(
             RuntimeMessage(
                 role="tool",
+                message_id=create_message_uuid(),
                 content=result,
                 tool_call_id=tool_call_id,
                 name=tool_name,
@@ -200,6 +207,7 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         messages.append(
             RuntimeMessage(
                 role="assistant",
+                message_id=create_message_uuid(),
                 content=content,
                 tool_calls=[dict(tool_call) for tool_call in tool_calls] if tool_calls else [],
                 reasoning_content=reasoning_content,

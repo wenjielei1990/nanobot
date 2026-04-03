@@ -270,12 +270,10 @@ class TestDispatch:
         )
 
         assert response == "ok"
-        assert seen == {
-            "channel": "ws",
-            "chat_id": "chat42",
-            "message_id": None,
-            "session_key": "custom:session",
-        }
+        assert isinstance(seen["message_id"], str)
+        assert seen["channel"] == "ws"
+        assert seen["chat_id"] == "chat42"
+        assert seen["session_key"] == "custom:session"
 
 
 class TestSubagentCancellation:

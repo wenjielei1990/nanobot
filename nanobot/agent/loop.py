@@ -264,6 +264,7 @@ class AgentLoop:
         if not is_system:
             self.transcript_store.append_user_message(
                 key,
+                message_id=request.metadata["message_id"],
                 content=request.content,
                 media=list(request.media),
                 timestamp=request.timestamp,

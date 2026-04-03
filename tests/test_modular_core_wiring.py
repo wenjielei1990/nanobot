@@ -242,6 +242,7 @@ async def test_agent_loop_normalizes_runtime_messages_before_provider_call(tmp_p
         [
             RuntimeMessage(
                 role="user",
+                message_id="msg-user",
                 content="hello",
                 timestamp="2026-04-01T12:00:00",
                 metadata={"trace_id": "trace-1"},
@@ -252,6 +253,7 @@ async def test_agent_loop_normalizes_runtime_messages_before_provider_call(tmp_p
     assert messages[-1].content == "done"
     sent_messages = provider.chat_with_retry.await_args.kwargs["messages"]
     assert sent_messages == [{"role": "user", "content": "hello"}]
+    assert messages[0].message_id == "msg-user"
 
 
 @pytest.mark.asyncio

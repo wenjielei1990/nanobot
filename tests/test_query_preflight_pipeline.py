@@ -134,6 +134,7 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
     assert prepared.external_memory == backend.items
     assert prepared.runtime_messages[0].role == "system"
     assert prepared.runtime_messages[-1].role == "user"
+    assert isinstance(prepared.runtime_messages[-1].message_id, str)
     assert prepared.metadata["stages"] == [
         "session_snapshot",
         "memory_retrieval_planning",
@@ -183,3 +184,4 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(tmp_path: Path)
     assert pipeline.calls[0]["session"] is session
     assert pipeline.calls[0]["request"].session_key == "cli:direct"
     assert pipeline.calls[0]["request"].content == "hello"
+    assert isinstance(pipeline.calls[0]["request"].metadata["message_id"], str)

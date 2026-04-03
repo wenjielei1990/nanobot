@@ -150,7 +150,10 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
         "context_assembly",
     ]
     assert "timings_ms" in trace.preflight["metadata"]
+    assert isinstance(trace.request["metadata"]["message_id"], str)
+    assert isinstance(trace.assembled_context["runtime_messages"][-1]["message_id"], str)
     assert trace.assembled_context["provider_messages"][-1]["role"] == "user"
+    assert "message_id" not in trace.assembled_context["provider_messages"][-1]
 
 
 @pytest.mark.asyncio

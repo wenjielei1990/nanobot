@@ -26,6 +26,7 @@ class JsonlTranscriptStore:
         self,
         key: str,
         *,
+        message_id: str,
         content: str,
         media: list[str],
         timestamp: Any,
@@ -44,6 +45,7 @@ class JsonlTranscriptStore:
 
         entry = {
             "role": "user",
+            "message_id": message_id,
             "content": entry_content,
             "timestamp": timestamp.isoformat() if isinstance(timestamp, datetime) else str(timestamp),
         }

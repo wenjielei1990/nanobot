@@ -26,6 +26,7 @@ class _RecordingTranscriptStore:
         self,
         key: str,
         *,
+        message_id: str,
         content: str,
         media: list[str],
         timestamp,
@@ -42,6 +43,7 @@ class _RecordingTranscriptStore:
             [
                 {
                     "role": "user",
+                    "message_id": message_id,
                     "content": entry_content,
                     "timestamp": str(timestamp),
                 }
@@ -130,6 +132,7 @@ def test_transcript_store_contract_appends_exact_entries(tmp_path: Path) -> None
     transcript_store = JsonlTranscriptStore(workspace)
     transcript_store.append_user_message(
         "cli:direct",
+        message_id="msg-1",
         content="hello transcript",
         media=[],
         timestamp="2026-03-27T10:00:00",
@@ -148,6 +151,7 @@ def test_transcript_store_contract_appends_exact_entries(tmp_path: Path) -> None
         "hello transcript",
         "hi there",
     ]
+    assert transcript_store.read_entries("cli:direct")[0]["message_id"] == "msg-1"
 
 
 def test_session_store_contract_physically_compacts_after_consolidation(tmp_path: Path) -> None:
@@ -307,12 +311,14 @@ async def test_agent_loop_records_exact_transcript_separately_from_session_check
         ("user", "hello"),
         ("assistant", "done"),
     ]
+    assert isinstance(transcript_entries[0]["message_id"], str)
     session = session_store.get_or_create("cli:direct")
     history = session_store.get_history(session, max_messages=10)
     assert [(entry["role"], entry["content"]) for entry in history] == [
         ("user", "hello"),
         ("assistant", "done"),
     ]
+    assert transcript_entries[0]["message_id"] == history[0]["message_id"]
 
 
 @pytest.mark.asyncio

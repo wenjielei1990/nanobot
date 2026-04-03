@@ -5,10 +5,12 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
+from uuid import uuid4
 
 
 _RUNTIME_MESSAGE_KNOWN_KEYS = {
     "role",
+    "message_id",
     "content",
     "timestamp",
     "metadata",
@@ -31,6 +33,7 @@ class RuntimeMessage:
     """
 
     role: str
+    message_id: str | None = None
     content: Any = ""
     timestamp: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -49,6 +52,7 @@ class RuntimeMessage:
         thinking_blocks = data.get("thinking_blocks")
         return cls(
             role=str(data.get("role", "")),
+            message_id=data.get("message_id") if isinstance(data.get("message_id"), str) else None,
             content=data.get("content", ""),
             timestamp=data.get("timestamp") if isinstance(data.get("timestamp"), str) else None,
             metadata=dict(metadata) if isinstance(metadata, dict) else {},
@@ -92,6 +96,8 @@ class MessageNormalizer:
                 "role": message.role,
                 "content": message.content,
             }
+            if message.message_id:
+                entry["message_id"] = message.message_id
             if message.timestamp is not None:
                 entry["timestamp"] = message.timestamp
             if message.metadata:
@@ -162,6 +168,8 @@ class MessageNormalizer:
     @staticmethod
     def _message_to_session_entry(message: RuntimeMessage) -> dict[str, Any]:
         entry: dict[str, Any] = {"role": message.role, "content": message.content}
+        if message.message_id:
+            entry["message_id"] = message.message_id
         if message.timestamp is not None:
             entry["timestamp"] = message.timestamp
         if message.metadata:
@@ -229,3 +237,8 @@ class MessageNormalizer:
 
 
 _SKIP_ENTRY = object()
+
+
+def create_message_uuid() -> str:
+    """Generate a stable id for a canonical conversation message."""
+    return f"msg-{uuid4().hex}"

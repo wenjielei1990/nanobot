@@ -8,6 +8,7 @@ def test_to_provider_messages_keeps_runtime_semantics_but_drops_transport_fields
     messages = [
         RuntimeMessage(
             role="assistant",
+            message_id="msg-1",
             content="hello",
             timestamp="2026-04-01T12:00:00",
             metadata={"trace_id": "trace-1"},
@@ -49,6 +50,7 @@ def test_to_session_entries_strips_runtime_context_and_normalizes_images() -> No
     messages = [
         RuntimeMessage(
             role="user",
+            message_id="msg-user",
             content=[
                 {"type": "text", "text": runtime},
                 {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}},
@@ -64,6 +66,7 @@ def test_to_session_entries_strips_runtime_context_and_normalizes_images() -> No
 
     assert len(entries) == 1
     assert entries[0]["role"] == "user"
+    assert entries[0]["message_id"] == "msg-user"
     assert entries[0]["content"] == [{"type": "text", "text": "[image]"}]
     assert isinstance(entries[0]["timestamp"], str)
 
@@ -73,6 +76,7 @@ def test_to_session_entries_truncates_tool_results_and_keeps_extras() -> None:
         [
             RuntimeMessage(
                 role="tool",
+                message_id="msg-tool",
                 content="x" * 600,
                 name="bash",
                 tool_call_id="call_1",
@@ -83,6 +87,7 @@ def test_to_session_entries_truncates_tool_results_and_keeps_extras() -> None:
         tool_result_max_chars=50,
     )
 
+    assert entries[0]["message_id"] == "msg-tool"
     assert entries[0]["name"] == "bash"
     assert entries[0]["tool_call_id"] == "call_1"
     assert entries[0]["source"] == "test"
