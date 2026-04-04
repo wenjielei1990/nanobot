@@ -383,8 +383,13 @@ def main(argv: list[str] | None = None) -> int:
     print(f"staging uploads in {upload_dir}")
 
     import signal
-    signal.signal(signal.SIGINT, lambda *_: server.shutdown())
-    signal.signal(signal.SIGTERM, lambda *_: server.shutdown())
+    import threading
+
+    def _signal_shutdown(*_: object) -> None:
+        threading.Thread(target=server.shutdown, daemon=True).start()
+
+    signal.signal(signal.SIGINT, _signal_shutdown)
+    signal.signal(signal.SIGTERM, _signal_shutdown)
 
     try:
         server.serve_forever()

@@ -532,12 +532,26 @@ def serve(
             await cron.start()
             await ws_gateway.start()
             runner_task = asyncio.create_task(runner.run())
-            await shutdown.wait()
-            runner_task.cancel()
-            try:
-                await runner_task
-            except asyncio.CancelledError:
-                pass
+            shutdown_task = asyncio.create_task(shutdown.wait())
+
+            done, _ = await asyncio.wait(
+                [runner_task, shutdown_task],
+                return_when=asyncio.FIRST_COMPLETED,
+            )
+
+            if runner_task in done:
+                shutdown_task.cancel()
+                exc = runner_task.exception()
+                if exc:
+                    from loguru import logger as _logger
+                    _logger.error("runner.run() exited with error: {}", exc)
+                    raise exc
+            else:
+                runner_task.cancel()
+                try:
+                    await runner_task
+                except asyncio.CancelledError:
+                    pass
         finally:
             from loguru import logger as _logger
             _logger.info("Stopping cron service…")
