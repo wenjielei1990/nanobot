@@ -282,8 +282,8 @@ def test_load_traces_payload_lists_recent_traces_for_one_session(tmp_path: Path)
     payload = load_traces_payload(workspace_path=workspace, session_key="ws:chat-1")
 
     assert payload["workspace_path"] == str(workspace.resolve())
-    assert [item["trace_id"] for item in payload["traces"]] == ["trace-2", "trace-1"]
-    assert payload["traces"][0]["request_summary"] == "second"
+    assert [item["trace_id"] for item in payload["traces"]] == ["trace-1", "trace-2"]
+    assert payload["traces"][1]["request_summary"] == "second"
     assert payload["session_key"] == "ws:chat-1"
 
 

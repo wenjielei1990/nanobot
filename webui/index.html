@@ -99,12 +99,75 @@
             <aside id="debug-panel" class="debug-panel hidden">
               <div class="debug-panel-header">
                 <div>
-                  <p class="eyebrow">Turn Debug</p>
-                  <h3 id="debug-title">Trace</h3>
+                  <h3>Debug</h3>
                 </div>
-                <button id="debug-close-btn" class="button button-subtle">Close</button>
+                <button
+                  id="debug-close-btn"
+                  class="button button-subtle icon-button debug-icon-btn"
+                  type="button"
+                  aria-label="Close debug panel"
+                  title="Close"
+                >
+                  <svg class="icon-button-svg" viewBox="0 0 24 24" aria-hidden="true">
+                    <path
+                      d="M6 6l12 12M18 6 6 18"
+                      fill="none"
+                      stroke="currentColor"
+                      stroke-linecap="round"
+                      stroke-width="1.9"
+                    />
+                  </svg>
+                </button>
               </div>
-              <div id="debug-status" class="status disconnected">No trace selected</div>
+              <section id="debug-trace-nav" class="debug-trace-nav hidden">
+                <div class="debug-trace-nav-header">
+                  <div>
+                    <h4>Recent Traces</h4>
+                  </div>
+                  <button
+                    id="debug-trace-refresh-btn"
+                    class="button button-subtle icon-button debug-icon-btn debug-trace-refresh-btn"
+                    type="button"
+                    aria-label="Refresh recent traces"
+                    title="Refresh"
+                  >
+                    <svg class="icon-button-svg" viewBox="0 0 24 24" aria-hidden="true">
+                      <path
+                        d="M20 11a8 8 0 1 1-2.34-5.66"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-linecap="round"
+                        stroke-width="1.9"
+                      />
+                      <path
+                        d="M20 4v6h-6"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        stroke-width="1.9"
+                      />
+                    </svg>
+                  </button>
+                </div>
+                <div class="debug-trace-select-row">
+                  <select
+                    id="debug-trace-select"
+                    class="debug-trace-select"
+                    aria-label="Recent traces"
+                  ></select>
+                </div>
+                <div id="debug-trace-list-status" class="status disconnected">
+                  Recent traces not loaded
+                </div>
+              </section>
+              <div id="debug-trace-divider" class="debug-trace-divider hidden" aria-hidden="true"></div>
+              <section class="debug-trace-current">
+                <p class="eyebrow">Selected Trace</p>
+                <p id="debug-session-meta" class="debug-trace-meta-line">session: -</p>
+                <p id="debug-turn-meta" class="debug-trace-meta-line">turn: -</p>
+                <p id="debug-trace-meta" class="debug-trace-meta-line">trace: -</p>
+              </section>
               <div id="debug-content" class="debug-content"></div>
             </aside>
           </section>

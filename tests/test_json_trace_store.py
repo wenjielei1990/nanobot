@@ -33,12 +33,27 @@ def test_save_writes_trace_under_workspace_debug_tree(tmp_path: Path) -> None:
     path = store.save(trace)
 
     expected = tmp_path / "debug" / "traces" / "ws_chat-1" / "trace-123.json"
+    index_path = tmp_path / "debug" / "traces" / "ws_chat-1" / "index.jsonl"
     assert path == expected
     assert path.exists()
+    assert index_path.exists()
 
     payload = json.loads(path.read_text(encoding="utf-8"))
     assert payload["session_key"] == "ws:chat-1"
     assert payload["trace_id"] == "trace-123"
+
+    index_rows = [json.loads(line) for line in index_path.read_text(encoding="utf-8").splitlines()]
+    assert index_rows == [
+        {
+            "trace_id": "trace-123",
+            "turn_id": "turn-123",
+            "session_key": "ws:chat-1",
+            "created_at": trace.created_at,
+            "request_summary": "hello",
+            "completed": True,
+            "error_count": 0,
+        }
+    ]
 
 
 def test_get_round_trips_persisted_trace(tmp_path: Path) -> None:
@@ -80,11 +95,26 @@ def test_list_recent_returns_sorted_summaries_for_one_session(tmp_path: Path) ->
 
     traces = store.list_recent(session_key="ws:chat-1")
 
-    assert [item["trace_id"] for item in traces] == ["trace-newer", "trace-older"]
+    assert [item["trace_id"] for item in traces] == ["trace-older", "trace-newer"]
     assert traces[0]["session_key"] == "ws:chat-1"
-    assert traces[0]["request_summary"] == "newer"
-    assert traces[0]["error_count"] == 1
-    assert traces[1]["error_count"] == 0
+    assert traces[1]["request_summary"] == "newer"
+    assert traces[1]["error_count"] == 1
+    assert traces[0]["error_count"] == 0
+
+
+def test_list_recent_reads_index_without_parsing_trace_detail_files(tmp_path: Path) -> None:
+    store = JsonTraceStore(tmp_path)
+    trace = _make_trace(session_key="ws:chat-1", trace_id="trace-123")
+    trace.created_at = "2026-04-04T19:00:00+00:00"
+    store.save(trace)
+
+    detail_path = tmp_path / "debug" / "traces" / "ws_chat-1" / "trace-123.json"
+    detail_path.write_text("{not-valid-json", encoding="utf-8")
+
+    traces = store.list_recent(session_key="ws:chat-1")
+
+    assert [item["trace_id"] for item in traces] == ["trace-123"]
+    assert traces[0]["request_summary"] == "hello"
 
 
 def test_list_recent_filters_by_session_key_and_limit(tmp_path: Path) -> None:
@@ -99,7 +129,7 @@ def test_list_recent_filters_by_session_key_and_limit(tmp_path: Path) -> None:
 
     traces = store.list_recent(session_key="ws:chat-1", limit=2)
 
-    assert [item["trace_id"] for item in traces] == ["trace-2", "trace-1"]
+    assert [item["trace_id"] for item in traces] == ["trace-1", "trace-2"]
     assert {item["session_key"] for item in traces} == {"ws:chat-1"}
 
 

@@ -42,8 +42,14 @@ const elements = {
   transcript: document.getElementById("transcript"),
   debugResizer: document.getElementById("debug-resizer"),
   debugPanel: document.getElementById("debug-panel"),
-  debugTitle: document.getElementById("debug-title"),
-  debugStatus: document.getElementById("debug-status"),
+  debugSessionMeta: document.getElementById("debug-session-meta"),
+  debugTurnMeta: document.getElementById("debug-turn-meta"),
+  debugTraceMeta: document.getElementById("debug-trace-meta"),
+  debugTraceNav: document.getElementById("debug-trace-nav"),
+  debugTraceDivider: document.getElementById("debug-trace-divider"),
+  debugTraceSelect: document.getElementById("debug-trace-select"),
+  debugTraceListStatus: document.getElementById("debug-trace-list-status"),
+  debugTraceRefreshBtn: document.getElementById("debug-trace-refresh-btn"),
   debugContent: document.getElementById("debug-content"),
   debugCloseBtn: document.getElementById("debug-close-btn"),
   composerInput: document.getElementById("composer-input"),
@@ -71,7 +77,7 @@ const debugSectionOpenStates = {
   "Assembled Context": false,
   "Provider Calls": false,
   "Tool Steps": false,
-  "Final Event": true,
+  "Final Event": false,
   Errors: false,
 };
 const debugSectionDescriptions = {
@@ -170,6 +176,8 @@ function loadState() {
           currentView: "chat",
           pendingFiles: [],
           tracesById: {},
+          traceSummariesBySession: {},
+          traceListStatusBySession: {},
           activeTraceId: null,
           settingsData: null,
           recoveredChatsWorkspacePath: "",
@@ -197,6 +205,8 @@ function loadState() {
     currentView: "chat",
     pendingFiles: [],
     tracesById: {},
+    traceSummariesBySession: {},
+    traceListStatusBySession: {},
     activeTraceId: null,
     settingsData: null,
     recoveredChatsWorkspacePath: "",
@@ -307,6 +317,7 @@ function createChat() {
   });
   ensureSession(sessionId);
   state.activeSessionId = sessionId;
+  state.activeTraceId = null;
   sortSessions();
   saveState();
   render();
@@ -315,6 +326,7 @@ function createChat() {
 
 function switchChat(sessionId) {
   state.activeSessionId = sessionId;
+  state.activeTraceId = null;
   saveState();
   render();
   bindActiveSession();
@@ -432,6 +444,17 @@ function handleEvent(event) {
       }
       if (event.payload?.found && event.payload?.trace && event.traceId) {
         state.tracesById[event.traceId] = event.payload.trace;
+        upsertTraceSummary({
+          trace_id: event.payload.trace.trace_id || event.traceId,
+          turn_id: event.payload.trace.turn_id || null,
+          session_key: event.payload.trace.session_key || event.sessionId || null,
+          created_at: event.payload.trace.created_at || null,
+          request_summary: event.payload.trace.request_summary || "",
+          completed: Boolean(event.payload.trace.completed),
+          error_count: Array.isArray(event.payload.trace.errors)
+            ? event.payload.trace.errors.length
+            : 0,
+        });
       }
       if (pending) {
         pending.resolve(event.payload?.trace || null);
@@ -589,6 +612,217 @@ function toggleActiveSessionTrace() {
 function setSettingsStatus(kind, text) {
   elements.settingsStatus.textContent = text;
   elements.settingsStatus.className = `status ${kind}`;
+}
+
+function getDebugPanelSessionId() {
+  const activeTrace = state.activeTraceId ? state.tracesById[state.activeTraceId] : null;
+  return activeTrace?.session_key || state.activeSessionId || null;
+}
+
+function getTraceListStatus(sessionId) {
+  return (
+    state.traceListStatusBySession[sessionId] || {
+      kind: "disconnected",
+      text: "Recent traces not loaded.",
+    }
+  );
+}
+
+function setTraceListStatus(sessionId, kind, text) {
+  if (!sessionId) {
+    return;
+  }
+  state.traceListStatusBySession[sessionId] = { kind, text };
+  renderDebugTraceNav();
+}
+
+function summarizeTraceListItem(item) {
+  const summary = String(item?.request_summary || "").trim();
+  if (!summary) {
+    return "No request summary captured.";
+  }
+  return summary.length > 96 ? `${summary.slice(0, 93)}...` : summary;
+}
+
+function formatTraceTimestamp(value) {
+  if (!value) {
+    return "";
+  }
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) {
+    return "";
+  }
+  return date.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+}
+
+function upsertTraceSummary(summary) {
+  if (!summary || typeof summary !== "object") {
+    return;
+  }
+  const sessionId = typeof summary.session_key === "string" ? summary.session_key : null;
+  const traceId = typeof summary.trace_id === "string" ? summary.trace_id : null;
+  if (!sessionId || !traceId) {
+    return;
+  }
+
+  const existing = Array.isArray(state.traceSummariesBySession[sessionId])
+    ? [...state.traceSummariesBySession[sessionId]]
+    : [];
+  const index = existing.findIndex((item) => item.trace_id === traceId);
+  if (index >= 0) {
+    existing[index] = { ...existing[index], ...summary };
+  } else {
+    existing.push(summary);
+  }
+  existing.sort((a, b) =>
+    String(a.created_at || "").localeCompare(String(b.created_at || "")),
+  );
+  state.traceSummariesBySession[sessionId] = existing;
+}
+
+async function loadRecentTraces(sessionId, { force = false } = {}) {
+  if (!sessionId) {
+    return [];
+  }
+  const cached = state.traceSummariesBySession[sessionId];
+  if (!force && Array.isArray(cached)) {
+    return cached;
+  }
+
+  setTraceListStatus(sessionId, "connecting", "Loading recent traces...");
+
+  try {
+    const endpoint = new URL("/debug/traces", window.location.origin);
+    endpoint.searchParams.set("session_key", sessionId);
+    endpoint.searchParams.set("limit", "50");
+    const response = await fetch(endpoint, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to load recent traces (${response.status})`);
+    }
+    const payload = await response.json();
+    const traces = Array.isArray(payload.traces) ? payload.traces : [];
+    state.traceSummariesBySession[sessionId] = traces;
+    setTraceListStatus(
+      sessionId,
+      "connected",
+      traces.length
+        ? `${traces.length} recent trace${traces.length === 1 ? "" : "s"}`
+        : "No recent traces for this chat.",
+    );
+    return traces;
+  } catch (error) {
+    setTraceListStatus(
+      sessionId,
+      "disconnected",
+      error.message || "Failed to load recent traces.",
+    );
+    throw error;
+  }
+}
+
+function refreshActiveTraceList() {
+  const sessionId = getDebugPanelSessionId();
+  if (!sessionId) {
+    return;
+  }
+  loadRecentTraces(sessionId, { force: true }).catch(() => {
+    // status is already rendered via loadRecentTraces
+  });
+}
+
+function renderDebugTraceNav() {
+  const sessionId = getDebugPanelSessionId();
+  if (!state.activeTraceId || !sessionId) {
+    elements.debugTraceNav.classList.add("hidden");
+    elements.debugTraceDivider.classList.add("hidden");
+    elements.debugTraceSelect.innerHTML = "";
+    elements.debugTraceSelect.disabled = true;
+    elements.debugTraceListStatus.textContent = "Recent traces not loaded.";
+    elements.debugTraceListStatus.className = "status disconnected";
+    return;
+  }
+
+  elements.debugTraceNav.classList.remove("hidden");
+  elements.debugTraceDivider.classList.remove("hidden");
+  const status = getTraceListStatus(sessionId);
+  elements.debugTraceListStatus.textContent = status.text;
+  elements.debugTraceListStatus.className = `status ${status.kind}`;
+  elements.debugTraceSelect.innerHTML = "";
+
+  const summaries = Array.isArray(state.traceSummariesBySession[sessionId])
+    ? state.traceSummariesBySession[sessionId]
+    : [];
+  if (!summaries.length) {
+    const option = document.createElement("option");
+    option.value = "";
+    option.textContent = "Open a turn trace to populate recent history";
+    elements.debugTraceSelect.appendChild(option);
+    elements.debugTraceSelect.disabled = true;
+    return;
+  }
+
+  elements.debugTraceSelect.disabled = false;
+  for (const item of summaries) {
+    const traceId = typeof item.trace_id === "string" ? item.trace_id : null;
+    if (!traceId) {
+      continue;
+    }
+    const option = document.createElement("option");
+    option.value = traceId;
+    option.selected = traceId === state.activeTraceId;
+    option.textContent = formatTraceSelectLabel(item);
+    elements.debugTraceSelect.appendChild(option);
+  }
+}
+
+function formatTraceSelectTurn(value) {
+  if (!value) {
+    return "";
+  }
+  const text = String(value);
+  if (text.startsWith("turn-") && text.length > 13) {
+    return text.slice(0, 13);
+  }
+  return text.length > 13 ? `${text.slice(0, 13)}...` : text;
+}
+
+function formatTraceSelectLabel(item) {
+  const parts = [];
+  const time = formatTraceTimestamp(item.created_at);
+  if (time) {
+    parts.push(time);
+  }
+  const turn = formatTraceSelectTurn(item.turn_id || item.trace_id || "");
+  if (turn) {
+    parts.push(turn);
+  }
+  const summary = summarizeTraceListItem(item);
+  if (summary) {
+    parts.push(summary);
+  }
+  const label = parts.join(" · ");
+  return label.length > 100 ? `${label.slice(0, 97)}...` : label;
+}
+
+function setDebugSelectionMeta(sessionKey, turnId, traceId) {
+  elements.debugSessionMeta.textContent = `session: ${sessionKey || "-"}`;
+  elements.debugTurnMeta.textContent = `turn: ${turnId || "-"}`;
+  elements.debugTraceMeta.textContent = `trace: ${traceId || "-"}`;
+}
+
+function showDebugPanelNote(message, kind = "neutral") {
+  elements.debugContent.innerHTML = "";
+  if (!message) {
+    return;
+  }
+  const note = document.createElement("p");
+  note.className = `debug-panel-note${kind === "error" ? " error" : ""}`;
+  note.textContent = message;
+  elements.debugContent.appendChild(note);
 }
 
 function formatDebugLabel(value) {
@@ -970,21 +1204,26 @@ function renderDebugPanel() {
   const traceId = state.activeTraceId;
   if (!traceId) {
     applyDebugLayout(false);
-    elements.debugStatus.textContent = "No trace selected";
-    elements.debugContent.innerHTML = "";
+    renderDebugTraceNav();
+    setDebugSelectionMeta(state.activeSessionId, null, null);
+    showDebugPanelNote("");
     return;
   }
 
   applyDebugLayout(true);
-  elements.debugTitle.textContent = traceId;
+  renderDebugTraceNav();
   const trace = state.tracesById[traceId];
   if (!trace) {
-    elements.debugStatus.textContent = "Trace not available.";
-    elements.debugContent.innerHTML = "";
+    setDebugSelectionMeta(state.activeSessionId, null, traceId);
+    showDebugPanelNote("Loading trace...");
     return;
   }
 
-  elements.debugStatus.textContent = `session: ${trace.session_key || state.activeSessionId || "-"}`;
+  setDebugSelectionMeta(
+    trace.session_key || state.activeSessionId,
+    trace.turn_id || "-",
+    trace.trace_id || traceId,
+  );
   const sections = [
     ["Request", trace.request || {}],
     ["Preflight", trace.preflight || {}],
@@ -1173,8 +1412,8 @@ function applyDebugLayout(isOpen) {
 
 function showDebugPanelShell(title, statusText) {
   applyDebugLayout(true);
-  elements.debugTitle.textContent = title;
-  elements.debugStatus.textContent = statusText;
+  setDebugSelectionMeta(getDebugPanelSessionId() || state.activeSessionId, null, title);
+  showDebugPanelNote(statusText, statusText && statusText !== "Loading trace..." ? "error" : "neutral");
 }
 
 async function requestTrace(traceId) {
@@ -1210,10 +1449,15 @@ async function requestTrace(traceId) {
   return promise;
 }
 
-async function openTrace(traceId, turnId) {
+async function openTrace(traceId, turnId, sessionId = state.activeSessionId) {
   state.activeTraceId = traceId;
+  if (sessionId) {
+    loadRecentTraces(sessionId).catch(() => {
+      // keep the trace panel usable even if the recent-list fetch fails
+    });
+  }
   showDebugPanelShell(turnId ? `${turnId}` : traceId, "Loading trace...");
-  elements.debugContent.innerHTML = "";
+  renderDebugTraceNav();
   await requestTrace(traceId);
   renderDebugPanel();
 }
@@ -1930,6 +2174,21 @@ elements.imageInput.addEventListener("change", (event) => {
   if (target.files) {
     handleImageSelection(target.files);
   }
+});
+elements.debugTraceRefreshBtn.addEventListener("click", refreshActiveTraceList);
+elements.debugTraceSelect.addEventListener("change", (event) => {
+  const traceId = event.target.value;
+  const sessionId = getDebugPanelSessionId();
+  if (!traceId || !sessionId) {
+    return;
+  }
+  const summaries = Array.isArray(state.traceSummariesBySession[sessionId])
+    ? state.traceSummariesBySession[sessionId]
+    : [];
+  const selected = summaries.find((item) => item.trace_id === traceId);
+  openTrace(traceId, selected?.turn_id || traceId, sessionId).catch((error) => {
+    showDebugPanelShell(selected?.turn_id || traceId, error.message || "Failed to load trace.");
+  });
 });
 elements.debugCloseBtn.addEventListener("click", () => {
   state.activeTraceId = null;
