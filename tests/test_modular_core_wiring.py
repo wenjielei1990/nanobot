@@ -191,7 +191,6 @@ def _make_loop(
         provider=provider,
         llm_options=llm_options,
         max_iterations=40,
-        session_store=resolved_session_store,
         context_assembler=resolved_context_assembler,
         transcript_store=resolved_transcript_store,
         query_preflight_pipeline=resolved_query_preflight_pipeline,
@@ -259,7 +258,7 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
     request = _make_request("hello")
     response = await loop._process_message(
         request,
-        loop.session_store.get_or_create(request.session_key),
+        session_store.get_or_create(request.session_key),
     )
 
     assert response is not None
@@ -297,7 +296,7 @@ async def test_agent_loop_uses_default_planner_from_injected_default_query(tmp_p
     request = _make_request("hello")
     response = await loop._process_message(
         request,
-        loop.session_store.get_or_create(request.session_key),
+        session_store.get_or_create(request.session_key),
     )
 
     assert response is not None
@@ -327,7 +326,7 @@ async def test_agent_loop_ingests_completed_turns_into_memory_backend(tmp_path: 
     request = _make_request("hello")
     response = await loop._process_message(
         request,
-        loop.session_store.get_or_create(request.session_key),
+        session_store.get_or_create(request.session_key),
     )
     assert response is not None
     assert response.content == "done"
@@ -372,7 +371,7 @@ async def test_agent_loop_triggers_consolidation_after_turn_persistence(tmp_path
     request = _make_request("hello")
     response = await loop._process_message(
         request,
-        loop.session_store.get_or_create(request.session_key),
+        session_store.get_or_create(request.session_key),
     )
 
     assert response is not None
@@ -447,5 +446,4 @@ def test_agent_loop_exposes_modular_core_primary_fields(tmp_path: Path) -> None:
 
     loop = _make_loop(workspace=workspace, provider=provider, bus=bus)
 
-    assert isinstance(loop.session_store, JsonlSessionStore)
     assert isinstance(loop.context_assembler, DefaultContextAssembler)

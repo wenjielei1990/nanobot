@@ -26,7 +26,6 @@ from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.core.contracts import (
     ContextAssembler,
     LLMOptions,
-    SessionStore,
     TranscriptStore,
 )
 from nanobot.core.runtime_request import RuntimeRequest
@@ -56,7 +55,6 @@ class AgentLoop:
         self,
         provider: LLMProvider,
         llm_options: LLMOptions,
-        session_store: SessionStore,
         context_assembler: ContextAssembler,
         transcript_store: TranscriptStore,
         query_preflight_pipeline: QueryPreflightPipeline,
@@ -78,7 +76,6 @@ class AgentLoop:
 
         self.max_iterations = max_iterations
 
-        self.session_store = session_store
         self.transcript_store = transcript_store
 
         self.query_preflight_pipeline = query_preflight_pipeline
@@ -265,7 +262,7 @@ class AgentLoop:
             )
             logger.info("Processing message from {}:{}: {}", channel, request.sender_id, preview)
 
-        session_key_value = self.session_store.get_key(session)
+        session_key_value = session.key
 
         if not is_system:
             self.transcript_store.append_user_message(

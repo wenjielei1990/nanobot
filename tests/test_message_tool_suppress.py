@@ -24,7 +24,7 @@ from nanobot.providers.base import LLMResponse, ToolCallRequest
 from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 
-def _make_loop(tmp_path: Path) -> AgentLoop:
+def _make_loop(tmp_path: Path):
     bus = MessageBus()
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
@@ -50,11 +50,10 @@ def _make_loop(tmp_path: Path) -> AgentLoop:
         model=llm_options.model,
         memory_window=10,
     )
-    return AgentLoop(
+    loop = AgentLoop(
         provider=provider,
         llm_options=llm_options,
         max_iterations=40,
-        session_store=session_store,
         context_assembler=context_assembler,
         transcript_store=transcript_store,
         query_preflight_pipeline=query_preflight_pipeline,
@@ -66,6 +65,7 @@ def _make_loop(tmp_path: Path) -> AgentLoop:
             memory_coordinator=memory_coordinator,
         ),
     )
+    return loop, session_store
 
 
 class TestMessageToolSuppressLogic:
@@ -73,7 +73,7 @@ class TestMessageToolSuppressLogic:
 
     @pytest.mark.asyncio
     async def test_suppress_when_sent_to_same_target(self, tmp_path: Path) -> None:
-        loop = _make_loop(tmp_path)
+        loop, session_store = _make_loop(tmp_path)
         # Set ContextVar so MessageTool knows the routing context
         ctx_channel.set("feishu")
         ctx_chat_id.set("chat123")
@@ -102,7 +102,7 @@ class TestMessageToolSuppressLogic:
         request = RuntimeRequest.from_inbound(msg)
         result = await loop._process_message(
             request,
-            loop.session_store.get_or_create(request.session_key),
+            session_store.get_or_create(request.session_key),
         )
 
         assert len(sent) == 1
@@ -110,7 +110,7 @@ class TestMessageToolSuppressLogic:
 
     @pytest.mark.asyncio
     async def test_not_suppress_when_sent_to_different_target(self, tmp_path: Path) -> None:
-        loop = _make_loop(tmp_path)
+        loop, session_store = _make_loop(tmp_path)
         # Set ContextVar — message will be sent to a different target
         ctx_channel.set("feishu")
         ctx_chat_id.set("chat123")
@@ -145,7 +145,7 @@ class TestMessageToolSuppressLogic:
         request = RuntimeRequest.from_inbound(msg)
         result = await loop._process_message(
             request,
-            loop.session_store.get_or_create(request.session_key),
+            session_store.get_or_create(request.session_key),
         )
 
         assert len(sent) == 1
@@ -155,7 +155,7 @@ class TestMessageToolSuppressLogic:
 
     @pytest.mark.asyncio
     async def test_not_suppress_when_no_message_tool_used(self, tmp_path: Path) -> None:
-        loop = _make_loop(tmp_path)
+        loop, session_store = _make_loop(tmp_path)
         ctx_msg_sent_in_turn.set(False)
 
         loop.provider.chat_with_retry = AsyncMock(
@@ -167,7 +167,7 @@ class TestMessageToolSuppressLogic:
         request = RuntimeRequest.from_inbound(msg)
         result = await loop._process_message(
             request,
-            loop.session_store.get_or_create(request.session_key),
+            session_store.get_or_create(request.session_key),
         )
 
         assert result is not None

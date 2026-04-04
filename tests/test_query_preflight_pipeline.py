@@ -122,7 +122,6 @@ def _make_loop(
         provider=provider,
         llm_options=LLMOptions(model="test-model"),
         max_iterations=40,
-        session_store=session_store,
         context_assembler=context_assembler,
         transcript_store=transcript_store,
         query_preflight_pipeline=query_preflight_pipeline,

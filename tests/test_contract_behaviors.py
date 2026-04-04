@@ -136,7 +136,6 @@ def _make_loop(
         provider=provider,
         llm_options=llm_options,
         max_iterations=40,
-        session_store=session_store,
         context_assembler=context_assembler,
         transcript_store=transcript_store,
         query_preflight_pipeline=QueryPreflightPipeline(
