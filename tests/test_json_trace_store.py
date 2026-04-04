@@ -32,7 +32,7 @@ def test_save_writes_trace_under_workspace_debug_tree(tmp_path: Path) -> None:
 
     path = store.save(trace)
 
-    expected = tmp_path / ".nanobot" / "debug" / "traces" / "ws_chat-1" / "trace-123.json"
+    expected = tmp_path / "debug" / "traces" / "ws_chat-1" / "trace-123.json"
     assert path == expected
     assert path.exists()
 

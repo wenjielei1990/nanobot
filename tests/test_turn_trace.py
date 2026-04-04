@@ -321,7 +321,7 @@ def test_trace_manager_does_not_persist_when_trace_collection_disabled(tmp_path:
         ),
     )
 
-    persisted = list((tmp_path / ".nanobot" / "debug" / "traces").rglob("*.json"))
+    persisted = list((tmp_path / "debug" / "traces").rglob("*.json"))
     assert persisted == []
 
 

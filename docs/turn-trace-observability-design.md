@@ -530,7 +530,7 @@ Claude Code 更值得借鉴的不是“字段级开关”，而是：
 
 建议目录：
 
-- `/Users/wenjielei/Projects/claw/nanobot/<workspace>/.nanobot/debug/traces/`
+- `/Users/wenjielei/Projects/claw/nanobot/<workspace>/debug/traces/`
 
 推荐文件组织：
 
@@ -540,7 +540,7 @@ Claude Code 更值得借鉴的不是“字段级开关”，而是：
 示例：
 
 ```text
-.nanobot/debug/traces/
+debug/traces/
   ws_debug-123/
     turn-001.json
     turn-002.json
@@ -860,7 +860,7 @@ Claude Code 还有一条很重要的边界：
 
 建议目录：
 
-1. `.nanobot/debug/traces/<session_key>/<turn_id>.json`
+1. `debug/traces/<session_key>/<turn_id>.json`
 
 实现内容：
 

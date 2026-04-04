@@ -150,7 +150,7 @@ trace 文件应放在 workspace 局部目录，而不是混进：
 
 推荐目录：
 
-- `<workspace>/.nanobot/debug/traces/<safe_session_key>/`
+- `<workspace>/debug/traces/<safe_session_key>/`
 
 这样更符合：
 
@@ -173,7 +173,7 @@ trace 文件应放在 workspace 局部目录，而不是混进：
 推荐：
 
 ```text
-<workspace>/.nanobot/debug/traces/
+<workspace>/debug/traces/
   <safe_session_key>/
     <trace_id>.json
 ```
@@ -181,7 +181,7 @@ trace 文件应放在 workspace 局部目录，而不是混进：
 示例：
 
 ```text
-.nanobot/debug/traces/
+debug/traces/
   ws_chat-1/
     trace-abc123.json
     trace-def456.json
@@ -191,7 +191,7 @@ trace 文件应放在 workspace 局部目录，而不是混进：
 
 虽然已有设计稿中也提过：
 
-- `.nanobot/debug/traces/<session_key>/<turn_id>.json`
+- `debug/traces/<session_key>/<turn_id>.json`
 
 但对当前代码来说，V1 更推荐在 **每个 session 目录内** 用 `trace_id` 作为文件名。
 
@@ -465,7 +465,7 @@ Web UI 再补：
 
 ### 3. 仓库与 `.gitignore`
 
-`<workspace>/.nanobot/debug/traces/` 一般为 **本地调试产物**。若仓库或文档中存在「示例 workspace」目录，宜在模板或说明中提示 **勿提交** 该目录（与 transcript/session 工件同类处理）。
+`<workspace>/debug/traces/` 一般为 **本地调试产物**。若仓库或文档中存在「示例 workspace」目录，宜在模板或说明中提示 **勿提交** 该目录（与 transcript/session 工件同类处理）。
 
 ### 4. 列表与「从未启用 trace」的会话
 
@@ -525,6 +525,6 @@ V1 可继续让 `get_recent_traces()` **仅反映当前进程内存**（见上�
 
 推荐把 nanobot 的 trace 持久化 V1 做成：
 
-**“trace 启用时把 `TurnTrace` best-effort 写到 `<workspace>/.nanobot/debug/traces/<safe_session_key>/<trace_id>.json`；查询时用 `(session_key, trace_id)`，先查内存，再 fallback 同一路径的磁盘文件。”**
+**“trace 启用时把 `TurnTrace` best-effort 写到 `<workspace>/debug/traces/<safe_session_key>/<trace_id>.json`；查询时用 `(session_key, trace_id)`，先查内存，再 fallback 同一路径的磁盘文件。”**
 
 这一步复杂度低、收益高，而且非常符合当前 transcript / session / trace 三层边界。
