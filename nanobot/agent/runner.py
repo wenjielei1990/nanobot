@@ -289,8 +289,11 @@ class AgentRunner:
         finally flushes any pending session checkpoints.
         """
         self.stop()
+        logger.info("Closing runner-owned MCP connections…")
         await self._close_mcp_if_needed()
+        logger.info("Closing memory coordinator…")
         await self._loop.memory_coordinator.close()
+        logger.info("Flushing pending session checkpoints…")
         self._loop.turn_persistence_pipeline.flush_pending_checkpoints()
 
     async def cancel_session(self, session_key: str) -> int:

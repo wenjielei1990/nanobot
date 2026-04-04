@@ -520,6 +520,8 @@ def serve(
         def _on_shutdown_signal():
             if shutdown.is_set():
                 return
+            from loguru import logger as _logger
+            _logger.info("Shutdown signal received, initiating graceful shutdown…")
             runner.stop()
             shutdown.set()
 
@@ -537,11 +539,16 @@ def serve(
             except asyncio.CancelledError:
                 pass
         finally:
+            from loguru import logger as _logger
+            _logger.info("Stopping cron service…")
             cron.stop()
+            _logger.info("Closing agent runner (flush checkpoints, close memory)…")
             await runner.close()
+            _logger.info("Closing MCP connections…")
             await mcp_manager.close()
+            _logger.info("Stopping WebSocket gateway…")
             await ws_gateway.stop()
-            console.print("Graceful shutdown complete.")
+            _logger.info("Graceful shutdown complete.")
 
     asyncio.run(run())
 

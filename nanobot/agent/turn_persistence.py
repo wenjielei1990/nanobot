@@ -111,12 +111,13 @@ class TurnPersistencePipeline:
         Call this during shutdown to ensure no in-memory changes are lost.
         """
         if not self._pending_sessions:
+            logger.info("No pending session checkpoints to flush")
             return
         count = len(self._pending_sessions)
-        logger.debug("Flushing {} pending session checkpoint(s)", count)
+        logger.info("Flushing {} pending session checkpoint(s)…", count)
         for key, session in self._pending_sessions.items():
             self.session_store.save(session)
-            logger.debug("Checkpoint flushed for {} on shutdown", key)
+            logger.info("Checkpoint flushed for {} on shutdown", key)
         self._pending_sessions.clear()
         self._turns_since_checkpoint.clear()
 
