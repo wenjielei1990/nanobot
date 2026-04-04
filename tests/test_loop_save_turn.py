@@ -16,7 +16,7 @@ class _FakeSessionStore:
         runtime_context_tag: str,
         tool_result_max_chars: int,
     ) -> None:
-        from datetime import datetime
+        from datetime import datetime, timezone
 
         new_entries: list[dict] = []
         for message in messages[skip:]:
@@ -51,7 +51,7 @@ class _FakeSessionStore:
                     if not filtered:
                         continue
                     entry["content"] = filtered
-            entry.setdefault("timestamp", datetime.now().isoformat())
+            entry.setdefault("timestamp", datetime.now(timezone.utc).isoformat())
             new_entries.append(entry)
         if new_entries:
             self.append_entries(session, new_entries)

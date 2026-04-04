@@ -1,7 +1,6 @@
 """Utility functions for nanobot."""
 
 import re
-from datetime import datetime
 from pathlib import Path
 
 
@@ -33,11 +32,6 @@ def get_workspace_path(workspace: str | None = None) -> Path:
     """Resolve and ensure workspace path. Defaults to ~/.nanobot/workspace."""
     path = Path(workspace).expanduser() if workspace else Path.home() / ".nanobot" / "workspace"
     return ensure_dir(path)
-
-
-def timestamp() -> str:
-    """Current ISO timestamp."""
-    return datetime.now().isoformat()
 
 
 _UNSAFE_CHARS = re.compile(r'[<>:"/\\|?*]')

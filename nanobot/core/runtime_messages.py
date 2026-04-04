@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
@@ -161,7 +161,7 @@ class MessageNormalizer:
             if normalized_content is _SKIP_ENTRY:
                 continue
             entry["content"] = normalized_content
-            entry.setdefault("timestamp", message.timestamp or datetime.now().isoformat())
+            entry.setdefault("timestamp", message.timestamp or datetime.now(timezone.utc).isoformat())
             entries.append(entry)
         return entries
 

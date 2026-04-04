@@ -99,9 +99,12 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
     @staticmethod
     def _build_runtime_context(channel: str | None, chat_id: str | None) -> str:
         """Build untrusted runtime metadata block for injection before the user message."""
-        now = datetime.now().strftime("%Y-%m-%d %H:%M (%A)")
-        tz = time.strftime("%Z") or "UTC"
-        lines = [f"Current Time: {now} ({tz})"]
+        local_now = datetime.now().astimezone()
+        now = local_now.strftime("%Y-%m-%d %H:%M (%A)")
+        tz = local_now.strftime("%Z") or "UTC"
+        utc_offset = local_now.strftime("%z")
+        utc_offset_formatted = f"{utc_offset[:3]}:{utc_offset[3:]}" if len(utc_offset) == 5 else utc_offset
+        lines = [f"Current Time: {now} ({tz}, UTC{utc_offset_formatted})"]
         if channel and chat_id:
             lines += [f"Channel: {channel}", f"Chat ID: {chat_id}"]
         return DefaultContextAssembler._RUNTIME_CONTEXT_TAG + "\n" + "\n".join(lines)

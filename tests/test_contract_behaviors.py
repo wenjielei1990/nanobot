@@ -260,6 +260,28 @@ def test_transcript_store_contract_shards_by_day_and_reads_recent_entries(tmp_pa
     ]
 
 
+def test_transcript_store_contract_normalizes_timestamps_to_utc_for_sharding(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    transcript_store = JsonlTranscriptStore(workspace)
+
+    transcript_store.append_entries(
+        "cli:direct",
+        [
+            {
+                "role": "assistant",
+                "content": "late local",
+                "timestamp": "2026-03-27T23:30:00-07:00",
+            },
+        ],
+    )
+
+    session_dir = workspace / "transcripts" / "cli_direct"
+    assert (session_dir / "2026-03-28.jsonl").exists()
+
+    entries = transcript_store.read_entries("cli:direct")
+    assert entries[0]["timestamp"] == "2026-03-28T06:30:00+00:00"
+
+
 def test_session_store_contract_physically_compacts_after_consolidation(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     store = JsonlSessionStore(workspace)

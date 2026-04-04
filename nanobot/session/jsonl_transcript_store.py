@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -15,36 +15,63 @@ class JsonlTranscriptStore:
     """Append-only transcript storage for full session history."""
 
     def __init__(self, workspace: Path):
+        """Create a transcript store rooted under the workspace transcript directory."""
         self.workspace = workspace
         self.transcripts_dir = ensure_dir(self.workspace / "transcripts")
 
     def _get_session_dir(self, key: str) -> Path:
+        """Return the per-session directory used to store daily transcript shards."""
         safe_key = safe_filename(key.replace(":", "_"))
         return self.transcripts_dir / safe_key
 
     def _get_shard_path(self, key: str, day: str) -> Path:
+        """Return the daily shard path for a session and UTC calendar day."""
         return self._get_session_dir(key) / f"{day}.jsonl"
 
     def _get_shard_paths(self, key: str) -> list[Path]:
+        """List all shard files for a session in ascending day order."""
         session_dir = self._get_session_dir(key)
         return sorted(path for path in session_dir.glob("*.jsonl") if path.is_file())
 
     @staticmethod
-    def _resolve_entry_day(entry: dict[str, Any]) -> str:
-        timestamp = entry.get("timestamp")
+    def _local_timezone():
+        """Return the current local timezone for interpreting naive legacy timestamps."""
+        return datetime.now().astimezone().tzinfo or timezone.utc
+
+    @classmethod
+    def _normalize_timestamp_to_utc(cls, timestamp: Any) -> str:
+        """Normalize an arbitrary timestamp input into a UTC-aware ISO string."""
         if isinstance(timestamp, datetime):
-            return timestamp.date().isoformat()
-        if isinstance(timestamp, str):
+            dt = timestamp
+        elif isinstance(timestamp, str):
             normalized = timestamp.replace("Z", "+00:00")
             try:
-                return datetime.fromisoformat(normalized).date().isoformat()
+                dt = datetime.fromisoformat(normalized)
             except ValueError:
-                if len(timestamp) >= 10 and timestamp[4] == "-" and timestamp[7] == "-":
-                    return timestamp[:10]
-        return datetime.now().date().isoformat()
+                return datetime.now(timezone.utc).isoformat()
+        else:
+            return datetime.now(timezone.utc).isoformat()
+
+        if dt.tzinfo is None or dt.utcoffset() is None:
+            dt = dt.replace(tzinfo=cls._local_timezone())
+        return dt.astimezone(timezone.utc).isoformat()
+
+    @classmethod
+    def _normalize_entry_for_transcript(cls, entry: dict[str, Any]) -> dict[str, Any]:
+        """Copy an entry and rewrite its canonical transcript timestamp into UTC."""
+        normalized = dict(entry)
+        normalized["timestamp"] = cls._normalize_timestamp_to_utc(normalized.get("timestamp"))
+        return normalized
+
+    @classmethod
+    def _resolve_entry_day(cls, entry: dict[str, Any]) -> str:
+        """Resolve the UTC shard day for a transcript entry."""
+        timestamp = cls._normalize_timestamp_to_utc(entry.get("timestamp"))
+        return datetime.fromisoformat(timestamp).date().isoformat()
 
     @staticmethod
     def _read_entries_from_path(path: Path) -> list[dict[str, Any]]:
+        """Read one shard file and return only transcript entries, skipping metadata rows."""
         entries: list[dict[str, Any]] = []
         with open(path, encoding="utf-8") as f:
             for line in f:
@@ -58,6 +85,7 @@ class JsonlTranscriptStore:
         return entries
 
     def _append_entries_to_shard(self, key: str, day: str, entries: list[dict[str, Any]]) -> None:
+        """Append already-normalized entries into one daily shard, creating it if needed."""
         if not entries:
             return
 
@@ -84,7 +112,7 @@ class JsonlTranscriptStore:
         media: list[str],
         timestamp: Any,
     ) -> None:
-        """Append an accepted raw user message to the transcript."""
+        """Append an accepted raw user message using transcript-safe content blocks."""
         entry_content: str | list[dict[str, Any]] = content
         if media:
             content_blocks: list[dict[str, Any]] = []
@@ -111,32 +139,33 @@ class JsonlTranscriptStore:
         *,
         skip: int,
     ) -> None:
-        """Append exact transcript entries from runtime messages."""
+        """Append exact transcript entries converted from runtime messages after `skip`."""
         entries = [dict(entry) for entry in MessageNormalizer.to_message_dicts(messages[skip:])]
         self.append_entries(key, entries)
 
     def append_entries(self, key: str, entries: list[dict[str, Any]]) -> None:
-        """Append exact transcript entries for a session."""
+        """Append exact transcript entries, normalizing timestamps and sharding by UTC day."""
         if not entries:
             return
 
         grouped_entries: dict[str, list[dict[str, Any]]] = {}
         for entry in entries:
-            day = self._resolve_entry_day(entry)
-            grouped_entries.setdefault(day, []).append(entry)
+            normalized_entry = self._normalize_entry_for_transcript(entry)
+            day = self._resolve_entry_day(normalized_entry)
+            grouped_entries.setdefault(day, []).append(normalized_entry)
 
         for day in sorted(grouped_entries):
             self._append_entries_to_shard(key, day, grouped_entries[day])
 
     def read_entries(self, key: str) -> list[dict[str, Any]]:
-        """Read archived transcript entries for a session."""
+        """Read the full transcript for a session by stitching all daily shards together."""
         entries: list[dict[str, Any]] = []
         for path in self._get_shard_paths(key):
             entries.extend(self._read_entries_from_path(path))
         return entries
 
     def read_recent_entries(self, key: str, *, target_count: int) -> list[dict[str, Any]]:
-        """Read the most recent transcript entries without scanning all shards eagerly."""
+        """Read the newest transcript entries by scanning shards from most recent to oldest."""
         if target_count <= 0:
             return []
 

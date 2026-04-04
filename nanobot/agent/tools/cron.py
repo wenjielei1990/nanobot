@@ -60,7 +60,7 @@ class CronTool(Tool):
                 },
                 "at": {
                     "type": "string",
-                    "description": "ISO datetime for one-time execution (e.g. '2026-02-12T10:30:00')",
+                    "description": "ISO datetime with timezone offset for one-time execution (e.g. '2026-02-12T10:30:00-07:00'). Always include the UTC offset from the runtime context.",
                 },
                 "job_id": {"type": "string", "description": "Job ID (for remove)"},
             },
@@ -124,7 +124,7 @@ class CronTool(Tool):
             try:
                 dt = datetime.fromisoformat(at)
             except ValueError:
-                return f"Error: invalid ISO datetime format '{at}'. Expected format: YYYY-MM-DDTHH:MM:SS"
+                return f"Error: invalid ISO datetime format '{at}'. Expected format: YYYY-MM-DDTHH:MM:SS+HH:MM"
             at_ms = int(dt.timestamp() * 1000)
             schedule = CronSchedule(kind="at", at_ms=at_ms)
             delete_after = True

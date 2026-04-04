@@ -2,7 +2,7 @@
 
 import json
 import shutil
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -118,7 +118,7 @@ class JsonlSessionStore:
 
         session.messages = list(session.messages[consolidated_count:])
         session.last_consolidated = 0
-        session.updated_at = datetime.now()
+        session.updated_at = datetime.now(timezone.utc)
         return True
 
     def append_entries(self, session: Session, entries: list[dict[str, object]]) -> None:
@@ -127,7 +127,7 @@ class JsonlSessionStore:
             return
 
         session.messages.extend(entries)
-        session.updated_at = datetime.now()
+        session.updated_at = datetime.now(timezone.utc)
 
     def persist_turn_messages(
         self,
@@ -191,7 +191,7 @@ class JsonlSessionStore:
             return Session(
                 key=key,
                 messages=messages,
-                created_at=created_at or datetime.now(),
+                created_at=created_at or datetime.now(timezone.utc),
                 metadata=metadata,
                 last_consolidated=last_consolidated,
             )

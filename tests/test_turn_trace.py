@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -285,7 +285,7 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
         chat_id="direct",
         message_id=create_message_uuid(),
         content="hello",
-        timestamp=datetime.now(),
+        timestamp=datetime.now(timezone.utc),
         metadata={"debug_mode": "metadata", "turn_id": "turn-2", "trace_id": "trace-2"},
     )
     collector = TraceCollector(request, enabled=True)
