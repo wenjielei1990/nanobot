@@ -55,7 +55,6 @@ def _make_loop(tmp_path: Path):
         llm_options=llm_options,
         max_iterations=40,
         context_assembler=context_assembler,
-        transcript_store=transcript_store,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=tools,
         memory_coordinator=memory_coordinator,

@@ -64,7 +64,6 @@ def _make_runner():
         llm_options=llm_options,
         max_iterations=40,
         context_assembler=context_assembler,
-        transcript_store=transcript_store,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=ToolRegistry(),
         memory_coordinator=memory_coordinator,
@@ -74,7 +73,7 @@ def _make_runner():
             memory_coordinator=memory_coordinator,
         ),
     )
-    runner = AgentRunner(loop, bus, subagents=_NoopSubagents(), session_store=session_store)
+    runner = AgentRunner(loop, bus, subagents=_NoopSubagents(), session_store=session_store, transcript_store=transcript_store)
     return runner, bus
 
 

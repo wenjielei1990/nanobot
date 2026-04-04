@@ -383,7 +383,6 @@ def _build_agent_runtime(
         llm_options=llm_options,
         max_iterations=config.agents.defaults.max_tool_iterations,
         context_assembler=context_assembler,
-        transcript_store=transcript_store,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=tools,
         memory_coordinator=memory_coordinator,
@@ -396,6 +395,7 @@ def _build_agent_runtime(
         subagents,
         mcp_manager,
         session_store=session_store,
+        transcript_store=transcript_store,
         session_recovery_loader=session_recovery_loader,
     )
 

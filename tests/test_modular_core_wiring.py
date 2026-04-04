@@ -192,7 +192,6 @@ def _make_loop(
         llm_options=llm_options,
         max_iterations=40,
         context_assembler=resolved_context_assembler,
-        transcript_store=resolved_transcript_store,
         query_preflight_pipeline=resolved_query_preflight_pipeline,
         tools=resolved_tools,
         memory_coordinator=memory_coordinator,

@@ -145,7 +145,6 @@ def _make_runner():
         llm_options=llm_options,
         max_iterations=40,
         context_assembler=context_assembler,
-        transcript_store=transcript_store,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=ToolRegistry(),
         memory_coordinator=memory_coordinator,
@@ -155,7 +154,7 @@ def _make_runner():
             memory_coordinator=memory_coordinator,
         ),
     )
-    runner = AgentRunner(loop, bus, subagents=_NoopSubagents(), session_store=session_store)
+    runner = AgentRunner(loop, bus, subagents=_NoopSubagents(), session_store=session_store, transcript_store=transcript_store)
     return runner, bus
 
 
@@ -293,7 +292,6 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
         llm_options=LLMOptions(model="test-model"),
         max_iterations=40,
         context_assembler=context_assembler,
-        transcript_store=transcript_store,
         query_preflight_pipeline=QueryPreflightPipeline(
             session_store=session_store,
             memory_query_planner=planner,

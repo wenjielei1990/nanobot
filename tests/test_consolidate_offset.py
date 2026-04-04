@@ -53,7 +53,6 @@ def _make_loop(tmp_path: Path, provider, *, memory_window: int = 100):
         llm_options=llm_options,
         max_iterations=40,
         context_assembler=context_assembler,
-        transcript_store=transcript_store,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=ToolRegistry(),
         memory_coordinator=memory_coordinator,

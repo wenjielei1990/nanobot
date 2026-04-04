@@ -137,7 +137,6 @@ def _make_loop(
         llm_options=llm_options,
         max_iterations=40,
         context_assembler=context_assembler,
-        transcript_store=transcript_store,
         query_preflight_pipeline=QueryPreflightPipeline(
             session_store=session_store,
             memory_query_planner=resolved_memory_query_planner,
@@ -532,6 +531,13 @@ async def test_agent_loop_records_exact_transcript_separately_from_session_check
         session_store=session_store,
         transcript_store=transcript_store,
     ).maybe_recover(session)
+    transcript_store.append_user_message(
+        request.session_key,
+        message_id=request.message_id,
+        content=request.content,
+        media=list(request.media),
+        timestamp=request.timestamp,
+    )
     response = await loop._process_message(
         request,
         session,
@@ -585,6 +591,13 @@ async def test_agent_loop_keeps_main_flow_alive_when_turn_ingest_fails(tmp_path:
         session_store=session_store,
         transcript_store=transcript_store,
     ).maybe_recover(session)
+    transcript_store.append_user_message(
+        request.session_key,
+        message_id=request.message_id,
+        content=request.content,
+        media=list(request.media),
+        timestamp=request.timestamp,
+    )
     response = await loop._process_message(
         request,
         session,

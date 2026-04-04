@@ -113,7 +113,6 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     loop_kwargs = mock_loop.call_args.kwargs
     assert loop_kwargs["provider"] is provider
     assert loop_kwargs["context_assembler"] is context_assembler
-    assert loop_kwargs["transcript_store"] is transcript_store
     assert loop_kwargs["query_preflight_pipeline"] is query_preflight_pipeline
     assert loop_kwargs["tools"] is tools
     assert loop_kwargs["memory_coordinator"] is memory_coordinator
@@ -128,4 +127,5 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
         mcp_manager,
         session_recovery_loader=session_recovery_loader,
         session_store=session_store,
+        transcript_store=transcript_store,
     )

@@ -26,7 +26,6 @@ from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.core.contracts import (
     ContextAssembler,
     LLMOptions,
-    TranscriptStore,
 )
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_events import RuntimeEvent
@@ -56,7 +55,6 @@ class AgentLoop:
         provider: LLMProvider,
         llm_options: LLMOptions,
         context_assembler: ContextAssembler,
-        transcript_store: TranscriptStore,
         query_preflight_pipeline: QueryPreflightPipeline,
         tools: ToolRegistry,
         memory_coordinator: MemoryCoordinator,
@@ -75,8 +73,6 @@ class AgentLoop:
         self.llm_options = llm_options
 
         self.max_iterations = max_iterations
-
-        self.transcript_store = transcript_store
 
         self.query_preflight_pipeline = query_preflight_pipeline
         self.turn_persistence_pipeline = turn_persistence_pipeline
@@ -240,11 +236,10 @@ class AgentLoop:
 
         This is the main entry point for the cognitive engine. It is responsible
         for:
-        1. eagerly appending accepted user input to the transcript,
-        2. consuming the already-loaded active session,
-        3. running the query preflight pipeline,
-        4. executing the LLM/tool loop, and
-        5. delegating post-turn persistence to ``TurnPersistencePipeline``.
+        1. consuming the already-loaded active session,
+        2. running the query preflight pipeline,
+        3. executing the LLM/tool loop, and
+        4. delegating post-turn persistence to ``TurnPersistencePipeline``.
 
         The return value is an internal ``RuntimeEvent`` for the outer runner to
         publish, or ``None`` when a tool has already emitted the user-visible
@@ -263,15 +258,6 @@ class AgentLoop:
             logger.info("Processing message from {}:{}: {}", channel, request.sender_id, preview)
 
         session_key_value = session.key
-
-        if not is_system:
-            self.transcript_store.append_user_message(
-                key,
-                message_id=request.message_id,
-                content=request.content,
-                media=list(request.media),
-                timestamp=request.timestamp,
-            )
 
         # Reset per-turn tracking via ContextVar (stateless tools read this)
         if not is_system:

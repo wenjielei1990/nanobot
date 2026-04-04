@@ -28,7 +28,7 @@ from nanobot.agent.dispatcher import CommandDispatcher
 from nanobot.agent.loop import AgentLoop
 from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import SessionStore
+from nanobot.core.contracts import SessionStore, TranscriptStore
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.trace_collector import TraceCollector
@@ -63,6 +63,7 @@ class AgentRunner:
         subagents: "SubagentManager | None" = None,
         mcp_manager: "McpManager | None" = None,
         session_store: SessionStore | None = None,
+        transcript_store: TranscriptStore | None = None,
         session_recovery_loader: SessionRecoveryLoader | None = None,
     ) -> None:
         """Initialize the outer runtime gateway around an ``AgentLoop``.
@@ -78,9 +79,10 @@ class AgentRunner:
         self._subagents = subagents
         self._mcp_manager = mcp_manager
         self.session_store = session_store
+        self.transcript_store = transcript_store
         self._session_recovery_loader = session_recovery_loader or SessionRecoveryLoader(
             session_store=self.session_store,
-            transcript_store=self._loop.transcript_store,
+            transcript_store=self.transcript_store,
         )
         self._running = False
 
@@ -212,6 +214,15 @@ class AgentRunner:
 
             session = self.session_store.get_or_create(request.session_key)
             self._session_recovery_loader.maybe_recover(session)
+
+            if not request.is_system:
+                self.transcript_store.append_user_message(
+                    request.session_key,
+                    message_id=request.message_id,
+                    content=request.content,
+                    media=list(request.media),
+                    timestamp=request.timestamp,
+                )
 
             return await self._loop._process_message(
                 request,
