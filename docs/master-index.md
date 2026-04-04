@@ -35,6 +35,8 @@ Purpose: Single entry point for all design docs and recommended implementation s
    Core/product/replay evaluation framework and CI/CD gates.
 10. [Local Debug Web UI Design](./local-web-ui-design.md)  
    Minimal in-repo Web UI for local debugging with multimodal-ready input and chat-space isolation.
+11. [Chat Turn UI Projection Design](./chat-turn-ui-projection-design.md)  
+   Unified turn-level chat rendering for real-time updates and transcript-backed recovery, with collapsible intermediate process display.
 
 ## 4. Future Topics
 

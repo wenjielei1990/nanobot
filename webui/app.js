@@ -21,6 +21,7 @@ const elements = {
   newChatBtn: document.getElementById("new-chat-btn"),
   settingsBtn: document.getElementById("settings-btn"),
   chatList: document.getElementById("chat-list"),
+  chatListStatus: document.getElementById("chat-list-status"),
   activeChatTitle: document.getElementById("active-chat-title"),
   activeChatMeta: document.getElementById("active-chat-meta"),
   settingsBtnIcon: document.getElementById("settings-btn-icon"),
@@ -59,7 +60,7 @@ const debugSectionViewModes = {
 const debugSectionOpenStates = {
   Request: false,
   Preflight: false,
-  "Assembled Context": true,
+  "Assembled Context": false,
   "Provider Calls": false,
   "Tool Steps": false,
   "Final Event": true,
@@ -140,6 +141,8 @@ function loadState() {
           tracesById: {},
           activeTraceId: null,
           settingsData: null,
+          recoveredChatsWorkspacePath: "",
+          chatListStatus: { kind: "connecting", text: "Loading chats..." },
         };
       }
     } catch {
@@ -158,6 +161,8 @@ function loadState() {
     tracesById: {},
     activeTraceId: null,
     settingsData: null,
+    recoveredChatsWorkspacePath: "",
+    chatListStatus: { kind: "connecting", text: "Loading chats..." },
   };
 }
 
@@ -177,6 +182,63 @@ function newSessionId() {
   return `debug-${randomId()}`;
 }
 
+function sortSessions() {
+  state.sessions.sort((a, b) =>
+    String(b.updatedAt || b.createdAt || "").localeCompare(String(a.updatedAt || a.createdAt || "")),
+  );
+}
+
+function findSession(sessionId) {
+  return state.sessions.find((item) => item.id === sessionId) || null;
+}
+
+function upsertSession(nextSession) {
+  const existingIndex = state.sessions.findIndex((item) => item.id === nextSession.id);
+  if (existingIndex >= 0) {
+    state.sessions[existingIndex] = {
+      ...state.sessions[existingIndex],
+      ...nextSession,
+    };
+  } else {
+    state.sessions.push(nextSession);
+  }
+  sortSessions();
+}
+
+function setChatListStatus(kind, text) {
+  state.chatListStatus = { kind, text };
+  elements.chatListStatus.textContent = text;
+  elements.chatListStatus.className = `status ${kind}`;
+  elements.chatListStatus.title = state.recoveredChatsWorkspacePath || "";
+}
+
+function isSyntheticChatTitle(title) {
+  return typeof title === "string" && /^Chat \d+$/.test(title);
+}
+
+function summarizeMessageText(text, fallback = "Untitled chat") {
+  const normalized = String(text || "").replaceAll(/\s+/g, " ").trim();
+  if (!normalized) {
+    return fallback;
+  }
+  return normalized.length > 48 ? `${normalized.slice(0, 45)}...` : normalized;
+}
+
+function touchSessionFromMessage(sessionId, message) {
+  const session = findSession(sessionId);
+  if (!session) {
+    return;
+  }
+  session.updatedAt = message.timestamp || new Date().toISOString();
+  if (typeof message.text === "string" && message.text.trim()) {
+    session.preview = summarizeMessageText(message.text, "");
+    if (!session.title || isSyntheticChatTitle(session.title)) {
+      session.title = summarizeMessageText(message.text);
+    }
+  }
+  sortSessions();
+}
+
 function ensureSession(sessionId) {
   if (!state.messagesBySession[sessionId]) {
     state.messagesBySession[sessionId] = [];
@@ -190,9 +252,13 @@ function createChat() {
     id: sessionId,
     title: `Chat ${nextIndex}`,
     createdAt: new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+    source: "local",
+    loadedFromBackend: false,
   });
   ensureSession(sessionId);
   state.activeSessionId = sessionId;
+  sortSessions();
   saveState();
   render();
   bindActiveSession();
@@ -203,6 +269,12 @@ function switchChat(sessionId) {
   saveState();
   render();
   bindActiveSession();
+  const session = findSession(sessionId);
+  if (session && session.source === "recovered" && !session.loadedFromBackend) {
+    loadRecoveredSession(sessionId).catch((error) => {
+      setChatListStatus("disconnected", error.message || "Failed to load chat history.");
+    });
+  }
 }
 
 function setConnectionState(kind, text) {
@@ -257,11 +329,15 @@ function connect() {
 
 function appendMessage(sessionId, message) {
   ensureSession(sessionId);
-  state.messagesBySession[sessionId].push({
+  const stored = {
     id: message.id || randomId("msg-"),
     timestamp: message.timestamp || new Date().toISOString(),
     ...message,
-  });
+  };
+  state.messagesBySession[sessionId].push(stored);
+  if (stored.kind !== "progress") {
+    touchSessionFromMessage(sessionId, stored);
+  }
   saveState();
   renderTranscript();
 }
@@ -280,13 +356,6 @@ function updateMessage(sessionId, predicate, updater) {
     saveState();
     renderTranscript();
   }
-}
-
-function removeProgressForTurn(sessionId, turnId) {
-  const items = state.messagesBySession[sessionId] || [];
-  state.messagesBySession[sessionId] = items.filter(
-    (item) => !(item.kind === "progress" && item.turnId === turnId),
-  );
 }
 
 function handleEvent(event) {
@@ -346,7 +415,6 @@ function handleEvent(event) {
       return;
     }
     case "assistant.final":
-      removeProgressForTurn(sessionId, event.turnId);
       appendMessage(sessionId, {
         kind: "assistant",
         roleLabel: "assistant",
@@ -359,7 +427,6 @@ function handleEvent(event) {
       renderTranscript();
       return;
     case "turn.complete":
-      removeProgressForTurn(sessionId, event.turnId);
       saveState();
       renderTranscript();
       return;
@@ -385,67 +452,13 @@ function renderChatList() {
     button.type = "button";
     button.innerHTML = `
       <span class="chat-item-title">${session.title}</span>
-      <span class="chat-item-meta">${session.id}</span>
+      <span class="chat-item-meta">${
+        session.preview || session.updatedAt || session.id
+      }</span>
     `;
     button.addEventListener("click", () => switchChat(session.id));
     elements.chatList.appendChild(button);
   }
-}
-
-function renderTranscript() {
-  const sessionId = state.activeSessionId;
-  const messages = sessionId ? state.messagesBySession[sessionId] || [] : [];
-  elements.transcript.innerHTML = "";
-
-  for (const entry of messages) {
-    const node = elements.messageTemplate.content.firstElementChild.cloneNode(true);
-    node.classList.add(entry.kind);
-    const meta = node.querySelector(".message-meta");
-    const metaMain = document.createElement("div");
-    metaMain.className = "message-meta-main";
-    metaMain.innerHTML = `
-      <span>${entry.roleLabel || entry.kind}</span>
-      <span>${new Date(entry.timestamp).toLocaleTimeString()}</span>
-    `;
-    meta.appendChild(metaMain);
-
-    const metaActions = document.createElement("div");
-    metaActions.className = "message-meta-actions";
-    if (entry.traceId) {
-      const debugBtn = document.createElement("button");
-      debugBtn.className = "message-debug-btn";
-      debugBtn.type = "button";
-      debugBtn.textContent = "Debug";
-      debugBtn.addEventListener("click", () => {
-        openTrace(entry.traceId, entry.turnId).catch((error) => {
-          showDebugPanelShell(
-            entry.turnId || entry.traceId,
-            error.message || "Failed to load trace.",
-          );
-        });
-      });
-      metaActions.appendChild(debugBtn);
-    }
-    meta.appendChild(metaActions);
-
-    const body = node.querySelector(".message-body");
-    body.textContent = entry.text || "";
-    for (const item of entry.media || []) {
-      const img = document.createElement("img");
-      img.src = item.previewUrl || item;
-      img.alt = "attachment preview";
-      body.appendChild(img);
-    }
-    if (entry.status) {
-      const status = document.createElement("div");
-      status.className = "message-meta";
-      status.textContent = `status: ${entry.status}`;
-      body.appendChild(status);
-    }
-    elements.transcript.appendChild(node);
-  }
-
-  elements.transcript.scrollTop = elements.transcript.scrollHeight;
 }
 
 function renderAttachmentPreview() {
@@ -1164,6 +1177,8 @@ function bindDebugResizer() {
 
 function render() {
   elements.wsUrl.value = state.wsUrl;
+  elements.chatListStatus.textContent = state.chatListStatus.text;
+  elements.chatListStatus.className = `status ${state.chatListStatus.kind}`;
   renderChatList();
   renderHeader();
   const showingSettings = state.currentView === "settings";
@@ -1177,6 +1192,521 @@ function render() {
   renderTranscript();
   renderAttachmentPreview();
   renderDebugPanel();
+}
+
+function extractTranscriptContent(content) {
+  if (typeof content === "string") {
+    return { text: content, media: [] };
+  }
+  if (!Array.isArray(content)) {
+    return { text: "", media: [] };
+  }
+
+  const textParts = [];
+  const media = [];
+  for (const item of content) {
+    if (!item || typeof item !== "object") {
+      continue;
+    }
+    if (item.type === "text" && typeof item.text === "string") {
+      textParts.push(item.text);
+    } else if (
+      item.type === "image_url" &&
+      item.image_url &&
+      typeof item.image_url.url === "string"
+    ) {
+      media.push(item.image_url.url);
+    }
+  }
+  return { text: textParts.join("\n\n"), media };
+}
+
+function transcriptEntryToUiMessage(entry) {
+  const { text, media } = extractTranscriptContent(entry.content);
+  const role = typeof entry.role === "string" ? entry.role : "unknown";
+  if (role === "system") {
+    return null;
+  }
+  return {
+    id: entry.message_id || randomId("msg-"),
+    kind: role,
+    roleLabel: role,
+    text,
+    media,
+    timestamp: entry.timestamp || new Date().toISOString(),
+    toolCalls: Array.isArray(entry.tool_calls) ? entry.tool_calls : [],
+    toolCallId: typeof entry.tool_call_id === "string" ? entry.tool_call_id : null,
+    name: typeof entry.name === "string" ? entry.name : null,
+    metadata: entry.metadata && typeof entry.metadata === "object" ? entry.metadata : {},
+  };
+}
+
+function hasVisibleContent(entry) {
+  return Boolean(
+    (typeof entry.text === "string" && entry.text.trim()) || (Array.isArray(entry.media) && entry.media.length),
+  );
+}
+
+function isAssistantToolCallEntry(entry) {
+  return entry.kind === "assistant" && Array.isArray(entry.toolCalls) && entry.toolCalls.length > 0;
+}
+
+function isFinalAssistantEntry(entry) {
+  return entry.kind === "assistant" && !isAssistantToolCallEntry(entry) && hasVisibleContent(entry);
+}
+
+function createTurnCard(baseEntry) {
+  return {
+    id: baseEntry.turnId || baseEntry.id || randomId("turn-"),
+    turnId: baseEntry.turnId || null,
+    traceId: baseEntry.traceId || null,
+    startedAt: baseEntry.timestamp || null,
+    completedAt: null,
+    userMessage: null,
+    processItems: [],
+    finalMessage: null,
+  };
+}
+
+function collectToolNames(entry) {
+  if (entry.kind === "tool" && entry.name) {
+    return [entry.name];
+  }
+  if (!Array.isArray(entry.toolCalls) || !entry.toolCalls.length) {
+    return [];
+  }
+  return entry.toolCalls
+    .map((toolCall) => toolCall?.function?.name || toolCall?.name || "")
+    .filter(Boolean);
+}
+
+function summarizeProcessItem(entry) {
+  if (entry.kind === "progress") {
+    return summarizeMessageText(entry.text || "Working...", "Working...");
+  }
+  if (entry.kind === "tool") {
+    return entry.name ? `Tool: ${entry.name}` : "Tool activity";
+  }
+  if (isAssistantToolCallEntry(entry)) {
+    const toolNames = collectToolNames(entry);
+    if (toolNames.length) {
+      return `Assistant requested ${toolNames.join(", ")}`;
+    }
+    return "Assistant requested tool calls";
+  }
+  if (entry.kind === "error") {
+    return summarizeMessageText(entry.text || "Error", "Error");
+  }
+  if (hasVisibleContent(entry)) {
+    return summarizeMessageText(entry.text || "", "Intermediate activity");
+  }
+  return "Intermediate activity";
+}
+
+function buildProcessSummary(turn) {
+  const toolNames = new Set();
+  for (const item of turn.processItems) {
+    for (const name of collectToolNames(item)) {
+      toolNames.add(name);
+    }
+  }
+  if (toolNames.size) {
+    return `Used tools: ${Array.from(toolNames).join(", ")}`;
+  }
+  if (turn.processItems.length) {
+    return summarizeProcessItem(turn.processItems[turn.processItems.length - 1]);
+  }
+  return "Intermediate activity";
+}
+
+function buildTurnCards(messages) {
+  const turns = [];
+  let currentTurn = null;
+
+  const ensureTurn = (entry) => {
+    if (currentTurn) {
+      return currentTurn;
+    }
+    currentTurn = createTurnCard(entry);
+    return currentTurn;
+  };
+
+  for (const entry of messages) {
+    if (entry.kind === "user") {
+      if (currentTurn) {
+        turns.push(currentTurn);
+      }
+      currentTurn = createTurnCard(entry);
+      currentTurn.userMessage = entry;
+      continue;
+    }
+
+    const turn = ensureTurn(entry);
+    turn.turnId = turn.turnId || entry.turnId || null;
+    turn.traceId = turn.traceId || entry.traceId || null;
+
+    if (entry.kind === "error") {
+      turn.finalMessage = entry;
+      turn.completedAt = entry.timestamp || turn.completedAt;
+      continue;
+    }
+
+    if (isFinalAssistantEntry(entry)) {
+      if (turn.finalMessage && turn.finalMessage.kind === "assistant") {
+        turn.processItems.push(turn.finalMessage);
+      }
+      turn.finalMessage = entry;
+      turn.completedAt = entry.timestamp || turn.completedAt;
+      continue;
+    }
+
+    turn.processItems.push(entry);
+  }
+
+  if (currentTurn) {
+    turns.push(currentTurn);
+  }
+  return turns;
+}
+
+function createTurnDebugButton(traceId, turnId) {
+  const debugBtn = document.createElement("button");
+  debugBtn.className = "message-debug-btn";
+  debugBtn.type = "button";
+  debugBtn.textContent = "Debug";
+  debugBtn.addEventListener("click", () => {
+    openTrace(traceId, turnId).catch((error) => {
+      showDebugPanelShell(turnId || traceId, error.message || "Failed to load trace.");
+    });
+  });
+  return debugBtn;
+}
+
+function renderConversationBubble(
+  entry,
+  {
+    traceId = null,
+    turnId = null,
+    showDebug = false,
+    bodyPrefixExtras = [],
+    bodyExtras = [],
+  } = {},
+) {
+  const node = elements.messageTemplate.content.firstElementChild.cloneNode(true);
+  node.classList.add(entry.kind);
+  const meta = node.querySelector(".message-meta");
+  const metaMain = document.createElement("div");
+  metaMain.className = "message-meta-main";
+  metaMain.innerHTML = `
+    <span>${entry.roleLabel || entry.kind}</span>
+    <span>${new Date(entry.timestamp).toLocaleTimeString()}</span>
+  `;
+  meta.appendChild(metaMain);
+
+  const metaActions = document.createElement("div");
+  metaActions.className = "message-meta-actions";
+  if (showDebug && traceId) {
+    metaActions.appendChild(createTurnDebugButton(traceId, turnId));
+  }
+  meta.appendChild(metaActions);
+
+  const body = node.querySelector(".message-body");
+  for (const extraNode of bodyPrefixExtras) {
+    body.appendChild(extraNode);
+  }
+  if (entry.text) {
+    const textBlock = document.createElement("div");
+    textBlock.className = "message-text";
+    textBlock.textContent = entry.text;
+    body.appendChild(textBlock);
+  }
+  for (const item of entry.media || []) {
+    const img = document.createElement("img");
+    img.src = item.previewUrl || item;
+    img.alt = "attachment preview";
+    body.appendChild(img);
+  }
+  if (entry.status) {
+    const status = document.createElement("div");
+    status.className = "message-meta";
+    status.textContent = `status: ${entry.status}`;
+    body.appendChild(status);
+  }
+  for (const extraNode of bodyExtras) {
+    body.appendChild(extraNode);
+  }
+  return node;
+}
+
+function renderProcessItem(entry) {
+  const item = document.createElement("div");
+  item.className = `process-item ${entry.kind || "unknown"}`;
+
+  const meta = document.createElement("div");
+  meta.className = "process-item-meta";
+
+  const label = document.createElement("span");
+  label.className = `process-item-label role-${entry.kind || "unknown"}`;
+  if (entry.kind === "progress") {
+    label.textContent = "progress";
+  } else if (entry.kind === "tool" && entry.name) {
+    label.textContent = `tool: ${entry.name}`;
+  } else if (isAssistantToolCallEntry(entry)) {
+    const names = collectToolNames(entry);
+    label.textContent = names.length ? `assistant tool call: ${names.join(", ")}` : "assistant tool call";
+  } else {
+    label.textContent = entry.roleLabel || entry.kind || "process";
+  }
+  meta.appendChild(label);
+
+  const time = document.createElement("span");
+  time.className = "process-item-time";
+  time.textContent = new Date(entry.timestamp).toLocaleTimeString();
+  meta.appendChild(time);
+
+  item.appendChild(meta);
+
+  if (entry.text) {
+    const body = document.createElement("div");
+    body.className = "process-item-body";
+    body.textContent = entry.text;
+    item.appendChild(body);
+  }
+
+  if (Array.isArray(entry.media) && entry.media.length) {
+    const mediaWrap = document.createElement("div");
+    mediaWrap.className = "process-item-media";
+    for (const media of entry.media) {
+      const img = document.createElement("img");
+      img.src = media.previewUrl || media;
+      img.alt = "attachment preview";
+      mediaWrap.appendChild(img);
+    }
+    item.appendChild(mediaWrap);
+  }
+
+  return item;
+}
+
+function renderProcessFold(turn, { showDebug = false } = {}) {
+  const details = document.createElement("details");
+  details.className = "turn-process";
+
+  const summary = document.createElement("summary");
+  summary.className = "turn-process-summary";
+
+  const summaryMain = document.createElement("span");
+  summaryMain.className = "turn-process-summary-main";
+
+  const badge = document.createElement("span");
+  badge.className = "turn-process-badge";
+  badge.textContent = turn.finalMessage ? "Process" : "Running";
+  summaryMain.appendChild(badge);
+
+  const text = document.createElement("span");
+  text.className = "turn-process-summary-text";
+  text.textContent = buildProcessSummary(turn);
+  summaryMain.appendChild(text);
+
+  summary.appendChild(summaryMain);
+
+  const count = document.createElement("span");
+  count.className = "turn-process-count";
+  count.textContent = `${turn.processItems.length} step${turn.processItems.length === 1 ? "" : "s"}`;
+  summary.appendChild(count);
+
+  details.appendChild(summary);
+
+  const body = document.createElement("div");
+  body.className = "turn-process-body";
+  if (showDebug && turn.traceId) {
+    const actions = document.createElement("div");
+    actions.className = "turn-process-actions";
+    actions.appendChild(createTurnDebugButton(turn.traceId, turn.turnId));
+    body.appendChild(actions);
+  }
+  for (const item of turn.processItems) {
+    body.appendChild(renderProcessItem(item));
+  }
+  details.appendChild(body);
+  return details;
+}
+
+function renderTranscript() {
+  const sessionId = state.activeSessionId;
+  const messages = sessionId ? state.messagesBySession[sessionId] || [] : [];
+  const turns = buildTurnCards(messages);
+  elements.transcript.innerHTML = "";
+
+  for (const turn of turns) {
+    const card = document.createElement("section");
+    card.className = "turn-card";
+
+    if (turn.userMessage) {
+      const showDebug = !turn.finalMessage && !turn.processItems.length && Boolean(turn.traceId);
+      card.appendChild(
+        renderConversationBubble(turn.userMessage, {
+          traceId: turn.traceId,
+          turnId: turn.turnId,
+          showDebug,
+        }),
+      );
+    }
+
+    if (turn.processItems.length) {
+      if (turn.finalMessage) {
+        const assistantNode = renderConversationBubble(turn.finalMessage, {
+          traceId: turn.traceId,
+          turnId: turn.turnId,
+          showDebug: Boolean(turn.traceId),
+          bodyPrefixExtras: [renderProcessFold(turn, { showDebug: false })],
+        });
+        card.appendChild(assistantNode);
+      } else {
+        const showDebug = Boolean(turn.traceId);
+        card.appendChild(renderProcessFold(turn, { showDebug }));
+      }
+    } else if (turn.finalMessage) {
+      card.appendChild(
+        renderConversationBubble(turn.finalMessage, {
+          traceId: turn.traceId,
+          turnId: turn.turnId,
+          showDebug: Boolean(turn.traceId),
+        }),
+      );
+    }
+
+    elements.transcript.appendChild(card);
+  }
+
+  elements.transcript.scrollTop = elements.transcript.scrollHeight;
+}
+
+function shouldReplaceDefaultPlaceholder(remoteSessions) {
+  if (!remoteSessions.length || state.sessions.length !== 1) {
+    return false;
+  }
+  const session = state.sessions[0];
+  const messages = state.messagesBySession[session.id] || [];
+  return messages.length === 0 && isSyntheticChatTitle(session.title);
+}
+
+function mergeRecoveredSessions(remoteSessions) {
+  const existingById = new Map(state.sessions.map((session) => [session.id, session]));
+  const mergedRemote = remoteSessions.map((session) => ({
+    ...existingById.get(session.id),
+    ...session,
+    source: "recovered",
+    loadedFromBackend: Boolean(existingById.get(session.id)?.loadedFromBackend),
+  }));
+
+  const remoteIds = new Set(mergedRemote.map((session) => session.id));
+  const localSessions = state.sessions.filter((session) => !remoteIds.has(session.id));
+  const keepLocalSessions = shouldReplaceDefaultPlaceholder(mergedRemote)
+    ? localSessions.filter((session) => (state.messagesBySession[session.id] || []).length)
+    : localSessions;
+
+  state.sessions = [...mergedRemote, ...keepLocalSessions];
+  sortSessions();
+}
+
+async function loadRecoverableSessions() {
+  setChatListStatus("connecting", "Loading chats...");
+  try {
+    const response = await fetch("/debug/sessions", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to load chats (${response.status})`);
+    }
+    const payload = await response.json();
+    state.recoveredChatsWorkspacePath =
+      typeof payload.workspace_path === "string" ? payload.workspace_path : "";
+    const remoteSessions = Array.isArray(payload.sessions)
+      ? payload.sessions.map((session) => ({
+          id: session.key,
+          title: session.title || session.key,
+          preview: session.preview || "",
+          createdAt: session.created_at || new Date().toISOString(),
+          updatedAt: session.updated_at || session.created_at || new Date().toISOString(),
+        }))
+      : [];
+    mergeRecoveredSessions(remoteSessions);
+
+    if (remoteSessions.length) {
+      const activeMessages = state.activeSessionId
+        ? state.messagesBySession[state.activeSessionId] || []
+        : [];
+      const activeSessionIsPlaceholder =
+        state.activeSessionId &&
+        isSyntheticChatTitle(findSession(state.activeSessionId)?.title || "") &&
+        activeMessages.length === 0;
+      if (!state.activeSessionId || activeSessionIsPlaceholder) {
+        state.activeSessionId = remoteSessions[0].id;
+      }
+    }
+
+    if (remoteSessions.length) {
+      setChatListStatus(
+        "connected",
+        `Loaded ${remoteSessions.length} chat${remoteSessions.length === 1 ? "" : "s"} from transcript history`,
+      );
+    } else if (state.recoveredChatsWorkspacePath) {
+      setChatListStatus(
+        "connected",
+        `No transcript-backed chats found in ${state.recoveredChatsWorkspacePath}`,
+      );
+    } else {
+      setChatListStatus("connected", "No transcript-backed chats found in the configured workspace");
+    }
+    saveState();
+    render();
+
+    const activeSession = findSession(state.activeSessionId);
+    if (
+      activeSession &&
+      activeSession.source === "recovered" &&
+      !(state.messagesBySession[activeSession.id] || []).length
+    ) {
+      await loadRecoveredSession(activeSession.id);
+    }
+  } catch (error) {
+    setChatListStatus("disconnected", error.message || "Failed to load chats.");
+    render();
+  }
+}
+
+async function loadRecoveredSession(sessionId) {
+  const response = await fetch(`/debug/sessions/${encodeURIComponent(sessionId)}`, {
+    method: "GET",
+    headers: { Accept: "application/json" },
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to load chat (${response.status})`);
+  }
+
+  const payload = await response.json();
+  const session = payload.session || {};
+  const entries = Array.isArray(session.entries) ? session.entries : [];
+  const recoveredMessages = entries
+    .map(transcriptEntryToUiMessage)
+    .filter((entry) => entry !== null);
+
+  state.messagesBySession[sessionId] = recoveredMessages;
+  upsertSession({
+    id: sessionId,
+    title: session.title || sessionId,
+    preview: session.preview || "",
+    createdAt: session.created_at || new Date().toISOString(),
+    updatedAt: session.updated_at || session.created_at || new Date().toISOString(),
+    source: "recovered",
+    loadedFromBackend: true,
+  });
+  saveState();
+  render();
 }
 
 async function stageFile(file) {
@@ -1299,3 +1829,7 @@ bindDebugResizer();
 render();
 setConnectionState("connecting", "Connecting...");
 connect();
+loadRecoverableSessions().catch((error) => {
+  setChatListStatus("disconnected", error.message || "Failed to load chats.");
+  render();
+});

@@ -133,6 +133,30 @@
 
 1. [Turn Trace Observability 设计](/Users/wenjielei/Projects/claw/nanobot/docs/turn-trace-observability-design.md)
 
+### 2.4 Chat Turn UI Projection
+
+状态：已形成独立设计，未实现  
+优先级：P1
+
+背景：
+
+1. transcript 现在已经可以用于 chat recovery
+2. 但直接把 raw transcript entries 渲染到聊天页会很乱
+3. 实时聊天和 reload 恢复如果各走一套显示逻辑，后续会越来越难维护
+
+目标：
+
+1. 为聊天页建立统一的 turn-level projection
+2. 默认显示：
+   - user
+   - collapsible process
+   - final assistant
+3. 让实时流和 transcript reload 共用同一套 `ChatTurnView` 规则
+
+相关文档：
+
+1. [Chat Turn UI Projection Design](/Users/wenjielei/Projects/claw/nanobot/docs/chat-turn-ui-projection-design.md)
+
 ## 3. 当前中优先级任务
 
 ### 3.1 Prompt 内容外置

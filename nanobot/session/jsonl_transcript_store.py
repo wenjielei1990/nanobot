@@ -34,6 +34,20 @@ class JsonlTranscriptStore:
         return sorted(path for path in session_dir.glob("*.jsonl") if path.is_file())
 
     @staticmethod
+    def _read_shard_metadata(path: Path) -> dict[str, Any]:
+        """Read the first metadata row from a shard file, if present."""
+        with open(path, encoding="utf-8") as f:
+            for line in f:
+                line = line.strip()
+                if not line:
+                    continue
+                data = json.loads(line)
+                if data.get("_type") == "metadata":
+                    return data
+                break
+        return {}
+
+    @staticmethod
     def _local_timezone():
         """Return the current local timezone for interpreting naive legacy timestamps."""
         return datetime.now().astimezone().tzinfo or timezone.utc
@@ -178,3 +192,18 @@ class JsonlTranscriptStore:
                     return collected[-target_count:]
 
         return collected[-target_count:]
+
+    def list_session_keys(self) -> list[str]:
+        """List session keys that currently have transcript shards on disk."""
+        keys: list[str] = []
+        for session_dir in sorted(self.transcripts_dir.iterdir()):
+            if not session_dir.is_dir():
+                continue
+            shard_paths = sorted(path for path in session_dir.glob("*.jsonl") if path.is_file())
+            if not shard_paths:
+                continue
+            metadata = self._read_shard_metadata(shard_paths[0])
+            key = metadata.get("key")
+            if isinstance(key, str) and key:
+                keys.append(key)
+        return keys

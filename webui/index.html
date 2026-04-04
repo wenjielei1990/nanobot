@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>nanobot local debug UI</title>
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./styles.css?v=2" />
   </head>
   <body>
     <div class="shell">
@@ -31,6 +31,7 @@
             <h2>Chats</h2>
             <button id="new-chat-btn" class="button button-subtle">New Chat</button>
           </div>
+          <p id="chat-list-status" class="status disconnected">Loading chats...</p>
           <div id="chat-list" class="chat-list"></div>
         </section>
       </aside>

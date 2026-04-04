@@ -1,8 +1,31 @@
+import json
 from pathlib import Path
 
 import pytest
 
-from nanobot.webui_server import MAX_UPLOAD_BYTES, load_settings_payload, stage_upload
+from nanobot.webui_server import (
+    MAX_UPLOAD_BYTES,
+    load_session_payload,
+    load_sessions_payload,
+    load_settings_payload,
+    stage_upload,
+)
+
+
+def _write_transcript_shard(
+    workspace: Path,
+    session_key: str,
+    day: str,
+    entries: list[dict[str, object]],
+) -> None:
+    safe_key = session_key.replace(":", "_")
+    path = workspace / "transcripts" / safe_key / f"{day}.jsonl"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    lines = [
+        json.dumps({"_type": "metadata", "key": session_key, "day": day}, ensure_ascii=False),
+        *[json.dumps(entry, ensure_ascii=False) for entry in entries],
+    ]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
 
 
 def test_stage_upload_writes_image_file(tmp_path: Path) -> None:
@@ -80,3 +103,82 @@ def test_load_settings_payload_redacts_config_and_loads_bootstrap_files(tmp_path
     assert files[1]["name"] == "AGENTS.md"
     assert files[1]["exists"] is False
     assert files[1]["content"] == ""
+
+
+def test_load_sessions_payload_lists_recoverable_transcripts(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    _write_transcript_shard(
+        workspace,
+        "ws:chat-1",
+        "2026-04-03",
+        [
+            {
+                "role": "user",
+                "message_id": "msg-1",
+                "content": "How is the weather today at Santa Clara?",
+                "timestamp": "2026-04-03T18:10:00+00:00",
+            },
+            {
+                "role": "assistant",
+                "content": "Sunny and mild.",
+                "timestamp": "2026-04-03T18:10:02+00:00",
+            },
+        ],
+    )
+    _write_transcript_shard(
+        workspace,
+        "ws:chat-2",
+        "2026-04-03",
+        [
+            {
+                "role": "user",
+                "message_id": "msg-2",
+                "content": "Show me the latest trace output",
+                "timestamp": "2026-04-03T19:10:00+00:00",
+            }
+        ],
+    )
+
+    payload = load_sessions_payload(workspace_path=workspace)
+
+    sessions = payload["sessions"]
+    assert payload["workspace_path"] == str(workspace.resolve())
+    assert [item["key"] for item in sessions] == ["ws:chat-2", "ws:chat-1"]
+    assert sessions[0]["title"] == "Show me the latest trace output"
+    assert sessions[0]["preview"] == "Show me the latest trace output"
+    assert sessions[1]["preview"] == "Sunny and mild."
+
+
+def test_load_session_payload_returns_full_transcript_entries(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    _write_transcript_shard(
+        workspace,
+        "ws:chat-1",
+        "2026-04-03",
+        [
+            {
+                "role": "user",
+                "message_id": "msg-1",
+                "content": [
+                    {"type": "text", "text": "Look at this image"},
+                    {"type": "image_url", "image_url": {"url": "/tmp/demo.png"}},
+                ],
+                "timestamp": "2026-04-03T18:10:00+00:00",
+            },
+            {
+                "role": "assistant",
+                "content": "I can see the image.",
+                "timestamp": "2026-04-03T18:10:02+00:00",
+            },
+        ],
+    )
+
+    payload = load_session_payload("ws:chat-1", workspace_path=workspace)
+
+    session = payload["session"]
+    assert session["key"] == "ws:chat-1"
+    assert session["message_count"] == 2
+    assert session["title"] == "Look at this image"
+    assert len(session["entries"]) == 2
+    assert session["entries"][0]["message_id"] == "msg-1"
+    assert session["entries"][0]["content"][1]["image_url"]["url"] == "/tmp/demo.png"

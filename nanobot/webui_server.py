@@ -12,10 +12,11 @@ from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Mapping
 from uuid import uuid4
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.config.loader import get_config_path, load_config
+from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 DEFAULT_UPLOAD_DIR = Path.home() / ".nanobot" / "debug_uploads"
@@ -117,6 +118,152 @@ def load_settings_payload(
     }
 
 
+def _resolve_runtime_paths(
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+) -> tuple[Path, Path]:
+    """Resolve config and workspace paths for local debug API reads."""
+    resolved_config_path = (config_path or get_config_path()).expanduser().resolve()
+    if workspace_path is not None:
+        return resolved_config_path, workspace_path.expanduser().resolve()
+
+    config = load_config(resolved_config_path)
+    workspace = config.workspace_path.expanduser().resolve()
+    return resolved_config_path, workspace
+
+
+def _extract_entry_text(entry: dict[str, object]) -> str:
+    """Extract a short text preview from a transcript entry."""
+    content = entry.get("content")
+    if isinstance(content, str):
+        return " ".join(content.split())
+    if isinstance(content, list):
+        parts: list[str] = []
+        image_count = 0
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            if item.get("type") == "text":
+                text = item.get("text")
+                if isinstance(text, str) and text.strip():
+                    parts.append(" ".join(text.split()))
+            elif item.get("type") == "image_url":
+                image_count += 1
+        if parts:
+            return " ".join(parts)
+        if image_count:
+            return f"[{image_count} image{'s' if image_count != 1 else ''}]"
+    return ""
+
+
+def _short_preview(text: str, *, limit: int = 72) -> str:
+    """Build a compact single-line preview."""
+    normalized = " ".join(text.split())
+    if len(normalized) <= limit:
+        return normalized
+    return f"{normalized[: limit - 3]}..."
+
+
+def _find_title(entries: list[dict[str, object]], session_key: str) -> str:
+    """Choose a human-readable chat title from transcript entries."""
+    for entry in entries:
+        if entry.get("role") != "user":
+            continue
+        text = _extract_entry_text(entry)
+        if text:
+            return _short_preview(text, limit=48)
+    for entry in entries:
+        text = _extract_entry_text(entry)
+        if text:
+            return _short_preview(text, limit=48)
+    return session_key
+
+
+def _find_preview(entries: list[dict[str, object]]) -> str:
+    """Choose a latest meaningful preview string from transcript entries."""
+    for entry in reversed(entries):
+        if entry.get("role") == "system":
+            continue
+        text = _extract_entry_text(entry)
+        if text:
+            return _short_preview(text)
+    return ""
+
+
+def _build_session_summary(
+    *,
+    key: str,
+    entries: list[dict[str, object]],
+) -> dict[str, object]:
+    """Build chat-list-friendly summary metadata from transcript entries."""
+    created_at = entries[0].get("timestamp") if entries else None
+    updated_at = entries[-1].get("timestamp") if entries else None
+    return {
+        "key": key,
+        "title": _find_title(entries, key),
+        "preview": _find_preview(entries),
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "message_count": len(entries),
+    }
+
+
+def load_sessions_payload(
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+    recent_preview_entries: int = 20,
+) -> dict[str, object]:
+    """Load recoverable session summaries from transcript history."""
+    _, workspace = _resolve_runtime_paths(
+        config_path=config_path,
+        workspace_path=workspace_path,
+    )
+    transcript_store = JsonlTranscriptStore(workspace)
+
+    sessions: list[dict[str, object]] = []
+    for key in transcript_store.list_session_keys():
+        recent_entries = transcript_store.read_recent_entries(
+            key,
+            target_count=recent_preview_entries,
+        )
+        if not recent_entries:
+            continue
+        sessions.append(_build_session_summary(key=key, entries=recent_entries))
+
+    sessions.sort(key=lambda item: str(item.get("updated_at") or ""), reverse=True)
+    return {
+        "workspace_path": str(workspace),
+        "sessions": sessions,
+    }
+
+
+def load_session_payload(
+    session_key: str,
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+) -> dict[str, object]:
+    """Load one session transcript for local chat recovery."""
+    _, workspace = _resolve_runtime_paths(
+        config_path=config_path,
+        workspace_path=workspace_path,
+    )
+    transcript_store = JsonlTranscriptStore(workspace)
+    entries = transcript_store.read_entries(session_key)
+    if not entries:
+        raise FileNotFoundError(f"No transcript found for session: {session_key}")
+
+    return {
+        "workspace_path": str(workspace),
+        "session": {
+            **_build_session_summary(key=session_key, entries=entries),
+            "entries": entries,
+        },
+    }
+
+
 class DebugWebUiHandler(SimpleHTTPRequestHandler):
     """Serve static UI files and stage local debug uploads."""
 
@@ -180,14 +327,32 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/debug/settings":
             self._send_json(HTTPStatus.OK, load_settings_payload())
             return
+        if parsed.path == "/debug/sessions":
+            self._send_json(HTTPStatus.OK, load_sessions_payload())
+            return
+        if parsed.path.startswith("/debug/sessions/"):
+            session_key = unquote(parsed.path.removeprefix("/debug/sessions/"))
+            if not session_key:
+                self.send_error(HTTPStatus.BAD_REQUEST, "Missing session key")
+                return
+            try:
+                payload = load_session_payload(session_key)
+            except FileNotFoundError:
+                self.send_error(HTTPStatus.NOT_FOUND, "Transcript not found")
+                return
+            self._send_json(HTTPStatus.OK, payload)
+            return
         return super().do_GET()
+
+    def end_headers(self) -> None:
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
 
     def _send_json(self, status: HTTPStatus, payload: dict[str, object]) -> None:
         encoded = json.dumps(payload).encode("utf-8")
         self.send_response(status)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(encoded)))
-        self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(encoded)
 

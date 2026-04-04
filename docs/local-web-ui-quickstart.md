@@ -153,6 +153,14 @@ Currently implemented:
 7. final response rendering
 8. `turn.complete` handling
 9. per-turn debug trace panel via the `Debug` button on traced messages
+10. transcript-backed chat recovery in the left chat list
+
+Recovered chats:
+
+1. the local UI now loads recoverable sessions from transcript history
+2. on a fresh page load, the most recent saved chat can be restored automatically
+3. clicking a recovered chat loads its saved transcript into the main view
+4. sending a new message after recovery continues using the same `session_id`
 
 ## 8. Turn Debug / Trace Mode
 
