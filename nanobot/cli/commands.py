@@ -313,6 +313,7 @@ def _build_agent_runtime(
     from nanobot.agent.turn_persistence import TurnPersistencePipeline
     from nanobot.bus.queue import MessageBus
     from nanobot.cron.service import CronService
+    from nanobot.core.json_trace_store import JsonTraceStore
     from nanobot.session.jsonl_session_store import JsonlSessionStore
     from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
     from nanobot.session.recovery_loader import SessionRecoveryLoader
@@ -327,6 +328,7 @@ def _build_agent_runtime(
     memory_query_planner = DefaultMemoryQueryPlanner()
     transcript_store = JsonlTranscriptStore(config.workspace_path)
     session_store = JsonlSessionStore(config.workspace_path)
+    trace_store = JsonTraceStore(config.workspace_path)
     cron = CronService(cron_store_path or config.workspace_path / "cron" / "jobs.json")
 
     subagents = SubagentManager(
@@ -397,6 +399,7 @@ def _build_agent_runtime(
         session_store=session_store,
         transcript_store=transcript_store,
         session_recovery_loader=session_recovery_loader,
+        trace_store=trace_store,
     )
 
     return _AgentRuntimeBundle(

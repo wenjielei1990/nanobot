@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import os
 from collections import deque
+from pathlib import Path
 from uuid import uuid4
 
 from loguru import logger
 
+from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.trace_collector import TraceCollector
@@ -17,8 +19,15 @@ from nanobot.core.turn_trace import TurnTrace
 class TraceManager:
     """Own trace enablement, ids, and recent-trace storage."""
 
-    def __init__(self, *, max_recent: int = 100) -> None:
+    def __init__(
+        self,
+        *,
+        max_recent: int = 100,
+        trace_store: JsonTraceStore | None = None,
+        workspace: Path | None = None,
+    ) -> None:
         self._recent_traces: deque[TurnTrace] = deque(maxlen=max_recent)
+        self._trace_store = trace_store or (JsonTraceStore(workspace) if workspace is not None else None)
 
     @staticmethod
     def _trace_debug_enabled(request: RuntimeRequest) -> bool:
@@ -60,11 +69,23 @@ class TraceManager:
         collector.record_error(error)
 
     def finish(self, collector: TraceCollector, event: RuntimeEvent) -> None:
-        """Finalize a trace with its final event and persist it in memory."""
+        """Finalize a trace with its final event and persist it in memory and on disk."""
         collector.record_final_event(event)
         trace = collector.build()
         if trace is not None:
             self._recent_traces.append(trace)
+            if self._trace_store is not None:
+                try:
+                    path = self._trace_store.save(trace)
+                    logger.debug(
+                        "TraceManager.finish: persisted trace_id={} to {}",
+                        trace.trace_id, path,
+                    )
+                except Exception as exc:
+                    logger.warning(
+                        "TraceManager.finish: failed to persist trace_id={}: {}",
+                        trace.trace_id, exc,
+                    )
             logger.debug(
                 "TraceManager.finish: stored trace_id={} (total={})",
                 trace.trace_id, len(self._recent_traces),
@@ -78,14 +99,20 @@ class TraceManager:
         traces.reverse()
         return traces[:limit] if limit is not None else traces
 
-    def get_trace(self, trace_id: str) -> TurnTrace | None:
-        """Return a specific trace by trace_id, if present."""
+    def get_trace(self, session_key: str, trace_id: str) -> TurnTrace | None:
+        """Return a specific trace by session and trace id, if present."""
         for trace in reversed(self._recent_traces):
-            if trace.trace_id == trace_id:
+            if trace.session_key == session_key and trace.trace_id == trace_id:
                 return trace
-        stored_ids = [t.trace_id for t in self._recent_traces]
+
+        if self._trace_store is not None:
+            stored = self._trace_store.get(session_key, trace_id)
+            if stored is not None:
+                return stored
+
+        stored_ids = [f"{t.session_key}:{t.trace_id}" for t in self._recent_traces]
         logger.debug(
-            "TraceManager.get_trace: {} not found among {} stored traces: {}",
-            trace_id, len(stored_ids), stored_ids[-5:] if stored_ids else "[]",
+            "TraceManager.get_trace: {}/{} not found among {} stored traces: {}",
+            session_key, trace_id, len(stored_ids), stored_ids[-5:] if stored_ids else "[]",
         )
         return None

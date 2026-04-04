@@ -145,12 +145,36 @@ async def test_handle_frame_debug_trace_get_returns_trace_detail() -> None:
         ),
     )
 
-    trace_source.get_trace.assert_called_once_with("trace-1")
+    trace_source.get_trace.assert_called_once_with("ws:chat-1", "trace-1")
     assert ws.sent[-1]["event_type"] == "debug.trace.detail"
     assert ws.sent[-1]["trace_id"] == "trace-1"
     assert ws.sent[-1]["payload"]["request_id"] == "req-1"
     assert ws.sent[-1]["payload"]["found"] is True
     assert ws.sent[-1]["payload"]["trace"]["trace_id"] == "trace-1"
+
+
+async def test_handle_frame_debug_trace_get_requires_session_id() -> None:
+    bus = MessageBus()
+    trace_source = MagicMock()
+    gateway = WebSocketGateway(bus=bus, trace_source=trace_source)
+    ws = _FakeWebSocket()
+
+    await gateway._handle_frame(
+        ws,
+        json.dumps(
+            {
+                "event_type": "debug.trace.get",
+                "payload": {
+                    "trace_id": "trace-1",
+                    "request_id": "req-1",
+                },
+            }
+        ),
+    )
+
+    trace_source.get_trace.assert_not_called()
+    assert ws.sent[-1]["event_type"] == "error"
+    assert ws.sent[-1]["payload"]["code"] == "missing_session"
 
 
 async def test_dispatch_outbound_routes_by_session() -> None:

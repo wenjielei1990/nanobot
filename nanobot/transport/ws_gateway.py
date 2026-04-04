@@ -141,6 +141,13 @@ class WebSocketGateway:
             return
 
         if event.event_type == "debug.trace.get":
+            if not event.session_id:
+                await self._send_error(
+                    websocket,
+                    code="missing_session",
+                    message="session_id is required for debug.trace.get",
+                )
+                return
             trace_id = event.payload.get("trace_id")
             request_id = event.payload.get("request_id")
             if not isinstance(trace_id, str) or not trace_id:
@@ -153,7 +160,7 @@ class WebSocketGateway:
 
             trace = None
             if self.trace_source is not None:
-                trace = self.trace_source.get_trace(trace_id)
+                trace = self.trace_source.get_trace(event.session_id, trace_id)
 
             await self._send_event(
                 websocket,

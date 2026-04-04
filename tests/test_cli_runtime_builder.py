@@ -38,6 +38,7 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     session_store = MagicMock(name="session_store")
     transcript_store = MagicMock(name="transcript_store")
     cron = MagicMock(name="cron")
+    trace_store = MagicMock(name="trace_store")
     context_assembler = MagicMock(name="context_assembler")
     memory_backend = MagicMock(name="memory_backend")
     memory_query_planner = MagicMock(name="memory_query_planner")
@@ -58,6 +59,7 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
             return_value=transcript_store,
         ),
         patch("nanobot.session.jsonl_session_store.JsonlSessionStore", return_value=session_store),
+        patch("nanobot.core.json_trace_store.JsonTraceStore", return_value=trace_store),
         patch("nanobot.cron.service.CronService", return_value=cron),
         patch(
             "nanobot.agent.context.DefaultContextAssembler",
@@ -128,4 +130,5 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
         session_recovery_loader=session_recovery_loader,
         session_store=session_store,
         transcript_store=transcript_store,
+        trace_store=trace_store,
     )

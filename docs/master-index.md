@@ -46,6 +46,8 @@ Purpose: Single entry point for all design docs and recommended implementation s
    Living backlog for runtime tasks, follow-up items, and discussion ideas that should not be lost.
 3. [Session Checkpoint Dirty + Debounce Flush Design](./session-checkpoint-debounce-flush-design.md)  
    Debounced checkpoint persistence strategy that reduces hot-path session rewrites while keeping transcript as the only durable truth.
+4. [Trace Persistence V1 Design](./trace-persistence-v1-design.md)  
+   Minimal file-backed debug trace persistence with memory-first lookup and session-scoped trace retrieval.
 
 ## 5. Recommended Implementation Sequence
 

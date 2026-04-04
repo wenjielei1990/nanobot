@@ -15,6 +15,7 @@ from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import LLMOptions, MemoryItem, MemoryQuery
+from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.core.runtime_messages import RuntimeMessage, create_message_uuid
 from nanobot.core.runtime_request import RuntimeRequest
@@ -236,7 +237,7 @@ async def test_runner_collects_recent_turn_trace_for_debug_requests() -> None:
     assert trace.final_event["event_type"] == "assistant.final"
     assert trace.turn_id is not None
     assert trace.trace_id is not None
-    assert runner.get_trace(trace.trace_id) is not None
+    assert runner.get_trace(trace.session_key, trace.trace_id) is not None
 
 
 def test_trace_manager_request_debug_mode_false_overrides_env(monkeypatch) -> None:
@@ -257,6 +258,71 @@ def test_trace_manager_request_debug_mode_false_overrides_env(monkeypatch) -> No
     assert collector.enabled is False
     assert "trace_id" not in request.metadata
     assert "turn_id" not in request.metadata
+
+
+def test_trace_manager_persists_trace_and_loads_from_disk(tmp_path: Path) -> None:
+    store = JsonTraceStore(tmp_path)
+    manager = TraceManager(trace_store=store)
+    request = RuntimeRequest(
+        session_key="ws:chat-1",
+        channel="ws",
+        sender_id="user",
+        chat_id="chat-1",
+        message_id=create_message_uuid(),
+        content="hello",
+        timestamp=datetime.now(timezone.utc),
+        metadata={"debug_mode": True},
+    )
+
+    collector = manager.start(request)
+    manager.finish(
+        collector,
+        RuntimeEvent(
+            event_type="assistant.final",
+            channel="ws",
+            chat_id="chat-1",
+            content="done",
+        ),
+    )
+
+    trace_id = request.metadata["trace_id"]
+    manager._recent_traces.clear()
+    trace = manager.get_trace("ws:chat-1", trace_id)
+
+    assert trace is not None
+    assert trace.trace_id == trace_id
+    assert trace.request["content"] == "hello"
+    assert trace.final_event is not None
+    assert trace.final_event["event_type"] == "assistant.final"
+
+
+def test_trace_manager_does_not_persist_when_trace_collection_disabled(tmp_path: Path) -> None:
+    store = JsonTraceStore(tmp_path)
+    manager = TraceManager(trace_store=store)
+    request = RuntimeRequest(
+        session_key="ws:chat-1",
+        channel="ws",
+        sender_id="user",
+        chat_id="chat-1",
+        message_id=create_message_uuid(),
+        content="hello",
+        timestamp=datetime.now(timezone.utc),
+        metadata={"debug_mode": False},
+    )
+
+    collector = manager.start(request)
+    manager.finish(
+        collector,
+        RuntimeEvent(
+            event_type="assistant.final",
+            channel="ws",
+            chat_id="chat-1",
+            content="done",
+        ),
+    )
+
+    persisted = list((tmp_path / ".nanobot" / "debug" / "traces").rglob("*.json"))
+    assert persisted == []
 
 
 @pytest.mark.asyncio

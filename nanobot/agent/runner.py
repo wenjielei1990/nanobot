@@ -29,6 +29,7 @@ from nanobot.agent.loop import AgentLoop
 from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import SessionStore, TranscriptStore
+from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.trace_collector import TraceCollector
@@ -65,6 +66,7 @@ class AgentRunner:
         session_store: SessionStore | None = None,
         transcript_store: TranscriptStore | None = None,
         session_recovery_loader: SessionRecoveryLoader | None = None,
+        trace_store: JsonTraceStore | None = None,
     ) -> None:
         """Initialize the outer runtime gateway around an ``AgentLoop``.
 
@@ -97,7 +99,7 @@ class AgentRunner:
         # Active-task registry: session_key -> list of running asyncio.Tasks.
         # Used for /stop cancellation and graceful shutdown.
         self._active_tasks: dict[str, list[asyncio.Task]] = {}
-        self.trace_manager = TraceManager()
+        self.trace_manager = TraceManager(trace_store=trace_store)
 
         self.command_dispatcher = CommandDispatcher(self)
 
@@ -186,9 +188,9 @@ class AgentRunner:
         """Return recent collected turn traces, newest first."""
         return self.trace_manager.get_recent_traces(limit=limit)
 
-    def get_trace(self, trace_id: str) -> TurnTrace | None:
-        """Return a specific trace by trace_id, if present."""
-        return self.trace_manager.get_trace(trace_id)
+    def get_trace(self, session_key: str, trace_id: str) -> TurnTrace | None:
+        """Return a specific trace by session and trace id, if present."""
+        return self.trace_manager.get_trace(session_key, trace_id)
 
     async def _invoke_loop_under_session_lock(
         self,
