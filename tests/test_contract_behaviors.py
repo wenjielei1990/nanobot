@@ -74,6 +74,11 @@ class _RecordingTranscriptStore:
     def read_entries(self, key: str) -> list[dict]:
         return list(self.entries_by_key.get(key, []))
 
+    def read_recent_entries(self, key: str, *, target_count: int) -> list[dict]:
+        if target_count <= 0:
+            return []
+        return list(self.entries_by_key.get(key, []))[-target_count:]
+
 
 class _FakeConsolidationProvider:
     async def chat_with_retry(self, **kwargs) -> LLMResponse:
@@ -200,6 +205,7 @@ def test_transcript_store_contract_appends_exact_entries(tmp_path: Path) -> None
             {
                 "role": "assistant",
                 "content": "hi there",
+                "timestamp": "2026-03-27T10:00:01",
             },
         ],
     )
@@ -209,6 +215,49 @@ def test_transcript_store_contract_appends_exact_entries(tmp_path: Path) -> None
         "hi there",
     ]
     assert transcript_store.read_entries("cli:direct")[0]["message_id"] == "msg-1"
+
+
+def test_transcript_store_contract_shards_by_day_and_reads_recent_entries(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    transcript_store = JsonlTranscriptStore(workspace)
+
+    transcript_store.append_user_message(
+        "cli:direct",
+        message_id="msg-1",
+        content="day one",
+        media=[],
+        timestamp="2026-03-27T10:00:00",
+    )
+    transcript_store.append_entries(
+        "cli:direct",
+        [
+            {
+                "role": "assistant",
+                "content": "reply one",
+                "timestamp": "2026-03-27T10:00:01",
+            },
+            {
+                "role": "user",
+                "message_id": "msg-2",
+                "content": "day two",
+                "timestamp": "2026-03-28T09:00:00",
+            },
+        ],
+    )
+
+    session_dir = workspace / "transcripts" / "cli_direct"
+    assert (session_dir / "2026-03-27.jsonl").exists()
+    assert (session_dir / "2026-03-28.jsonl").exists()
+
+    assert [entry["content"] for entry in transcript_store.read_entries("cli:direct")] == [
+        "day one",
+        "reply one",
+        "day two",
+    ]
+    assert [entry["content"] for entry in transcript_store.read_recent_entries("cli:direct", target_count=2)] == [
+        "reply one",
+        "day two",
+    ]
 
 
 def test_session_store_contract_physically_compacts_after_consolidation(tmp_path: Path) -> None:

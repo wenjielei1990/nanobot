@@ -132,6 +132,8 @@ class TranscriptStore(Protocol):
 
     def read_entries(self, key: str) -> list[dict[str, Any]]: ...
 
+    def read_recent_entries(self, key: str, *, target_count: int) -> list[dict[str, Any]]: ...
+
 
 class MemoryBackend(Protocol):
     """Out-of-session memory contract."""

@@ -40,6 +40,8 @@ Purpose: Single entry point for all design docs and recommended implementation s
 
 1. [Agent Core Future Topics](./agent-core-future-topics.md)  
    Additional popular and hard problems, with suggested project priorities.
+2. [Runtime Task And Idea Log](./runtime-task-and-idea-log.md)  
+   Living backlog for runtime tasks, follow-up items, and discussion ideas that should not be lost.
 
 ## 5. Recommended Implementation Sequence
 
