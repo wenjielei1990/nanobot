@@ -311,7 +311,7 @@ def test_session_recovery_loader_recovers_checkpoint_from_transcript(tmp_path: P
     )
 
     session = session_store.get_or_create("cli:direct")
-    loader.recover(session)
+    loader.maybe_recover(session)
 
     assert [entry["content"] for entry in session.messages] == [
         "hello from transcript",
@@ -366,7 +366,7 @@ def test_session_recovery_loader_rebuilds_stale_checkpoint_from_transcript(tmp_p
 
     session_store.invalidate("cli:direct")
     recovered = session_store.get_or_create("cli:direct")
-    loader.recover(recovered)
+    loader.maybe_recover(recovered)
 
     assert [entry["content"] for entry in recovered.messages] == [
         "fresh user",
@@ -532,7 +532,7 @@ async def test_agent_loop_records_exact_transcript_separately_from_session_check
     SessionRecoveryLoader(
         session_store=session_store,
         transcript_store=transcript_store,
-    ).recover(session)
+    ).maybe_recover(session)
     response = await loop._process_message(
         request,
         session,
@@ -585,7 +585,7 @@ async def test_agent_loop_keeps_main_flow_alive_when_turn_ingest_fails(tmp_path:
     SessionRecoveryLoader(
         session_store=session_store,
         transcript_store=transcript_store,
-    ).recover(session)
+    ).maybe_recover(session)
     response = await loop._process_message(
         request,
         session,

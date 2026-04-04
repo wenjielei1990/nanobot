@@ -208,7 +208,7 @@ class AgentRunner:
             ctx_message_id.set(request.message_id)
 
             session = self._loop.session_store.get_or_create(request.session_key)
-            self._session_recovery_loader.recover(session)
+            self._session_recovery_loader.maybe_recover(session)
 
             return await self._loop._process_message(
                 request,

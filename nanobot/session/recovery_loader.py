@@ -33,7 +33,7 @@ class SessionRecoveryLoader:
         )
         self._verified: set[str] = set()
 
-    def recover(self, session: Session) -> None:
+    def maybe_recover(self, session: Session) -> None:
         """Verify a session against transcript and rebuild if stale.
 
         Skips transcript I/O for sessions already verified in this process.
