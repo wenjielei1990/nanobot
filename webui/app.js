@@ -13,6 +13,10 @@ const STORAGE_KEY = "nanobot.localWebUi.v1";
 const DEBUG_PANEL_WIDTH_KEY = "nanobot.localWebUi.debugPanelWidth";
 const DEBUG_PANEL_MIN_WIDTH = 280;
 const DEBUG_PANEL_MAX_WIDTH = 2400;
+const SIDEBAR_WIDTH_KEY = "nanobot.localWebUi.sidebarWidth";
+const SIDEBAR_MIN_WIDTH = 200;
+const SIDEBAR_MAX_WIDTH = 600;
+const SIDEBAR_DEFAULT_WIDTH = 320;
 
 const elements = {
   wsUrl: document.getElementById("ws-url"),
@@ -32,6 +36,8 @@ const elements = {
   settingsRefreshBtn: document.getElementById("settings-refresh-btn"),
   settingsStatus: document.getElementById("settings-status"),
   settingsContent: document.getElementById("settings-content"),
+  sidebarResizer: document.getElementById("sidebar-resizer"),
+  shell: document.querySelector(".shell"),
   contentShell: document.querySelector(".content-shell"),
   transcript: document.getElementById("transcript"),
   debugResizer: document.getElementById("debug-resizer"),
@@ -106,6 +112,24 @@ function setDebugPanelWidth(width) {
   if (state.activeTraceId) {
     elements.debugPanel.style.width = `${next}px`;
   }
+}
+
+function clampSidebarWidth(width) {
+  return Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, width));
+}
+
+function loadSidebarWidth() {
+  const raw = window.localStorage.getItem(SIDEBAR_WIDTH_KEY);
+  const parsed = Number.parseInt(raw || "", 10);
+  return Number.isFinite(parsed)
+    ? clampSidebarWidth(parsed)
+    : SIDEBAR_DEFAULT_WIDTH;
+}
+
+function setSidebarWidth(width) {
+  const next = clampSidebarWidth(width);
+  window.localStorage.setItem(SIDEBAR_WIDTH_KEY, String(next));
+  elements.shell.style.setProperty("--sidebar-width", `${next}px`);
 }
 
 function isSocketOpen() {
@@ -1194,6 +1218,34 @@ async function openTrace(traceId, turnId) {
   renderDebugPanel();
 }
 
+function bindSidebarResizer() {
+  let dragging = false;
+
+  const onMove = (event) => {
+    if (!dragging) return;
+    const shellRect = elements.shell.getBoundingClientRect();
+    const desiredWidth = event.clientX - shellRect.left;
+    setSidebarWidth(desiredWidth);
+  };
+
+  const stopDragging = () => {
+    if (!dragging) return;
+    dragging = false;
+    elements.sidebarResizer.classList.remove("dragging");
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", stopDragging);
+  };
+
+  elements.sidebarResizer.addEventListener("pointerdown", (event) => {
+    dragging = true;
+    elements.sidebarResizer.classList.add("dragging");
+    elements.sidebarResizer.setPointerCapture?.(event.pointerId);
+    window.addEventListener("pointermove", onMove);
+    window.addEventListener("pointerup", stopDragging);
+    event.preventDefault();
+  });
+}
+
 function bindDebugResizer() {
   let dragging = false;
 
@@ -1884,6 +1936,8 @@ elements.debugCloseBtn.addEventListener("click", () => {
   renderDebugPanel();
 });
 
+bindSidebarResizer();
+setSidebarWidth(loadSidebarWidth());
 bindDebugResizer();
 render();
 setConnectionState("connecting", "Connecting...");

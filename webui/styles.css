@@ -36,7 +36,7 @@ body {
 
 .shell {
   display: grid;
-  grid-template-columns: 320px minmax(0, 1fr);
+  grid-template-columns: var(--sidebar-width, 320px) auto minmax(0, 1fr);
   height: 100vh;
 }
 
@@ -45,11 +45,39 @@ body {
   flex-direction: column;
   gap: 18px;
   padding: 22px 18px;
-  border-right: 1px solid var(--line);
   background: rgba(255, 248, 235, 0.72);
   backdrop-filter: blur(18px);
   min-height: 0;
   overflow: hidden;
+}
+
+.sidebar-resizer {
+  position: relative;
+  flex-shrink: 0;
+  width: 8px;
+  cursor: col-resize;
+  background: rgba(62, 48, 31, 0.03);
+}
+
+.sidebar-resizer::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--line);
+}
+
+.sidebar-resizer:hover,
+.sidebar-resizer.dragging {
+  background: rgba(181, 77, 22, 0.1);
+}
+
+.sidebar-resizer:hover::before,
+.sidebar-resizer.dragging::before {
+  background: rgba(181, 77, 22, 0.45);
 }
 
 .brand {
@@ -1177,6 +1205,10 @@ body {
   .sidebar {
     border-right: 0;
     border-bottom: 1px solid var(--line);
+  }
+
+  .sidebar-resizer {
+    display: none;
   }
 }
 
