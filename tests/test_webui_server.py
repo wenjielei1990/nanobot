@@ -182,3 +182,55 @@ def test_load_session_payload_returns_full_transcript_entries(tmp_path: Path) ->
     assert len(session["entries"]) == 2
     assert session["entries"][0]["message_id"] == "msg-1"
     assert session["entries"][0]["content"][1]["image_url"]["url"] == "/tmp/demo.png"
+
+
+def test_load_session_payload_stitches_daily_shards_in_order(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    _write_transcript_shard(
+        workspace,
+        "ws:chat-1",
+        "2026-04-02",
+        [
+            {
+                "role": "user",
+                "message_id": "msg-1",
+                "content": "day one user",
+                "timestamp": "2026-04-02T23:58:00+00:00",
+            },
+            {
+                "role": "assistant",
+                "content": "day one assistant",
+                "timestamp": "2026-04-02T23:58:02+00:00",
+            },
+        ],
+    )
+    _write_transcript_shard(
+        workspace,
+        "ws:chat-1",
+        "2026-04-03",
+        [
+            {
+                "role": "user",
+                "message_id": "msg-2",
+                "content": "day two user",
+                "timestamp": "2026-04-03T00:01:00+00:00",
+            },
+            {
+                "role": "assistant",
+                "content": "day two assistant",
+                "timestamp": "2026-04-03T00:01:02+00:00",
+            },
+        ],
+    )
+
+    payload = load_session_payload("ws:chat-1", workspace_path=workspace)
+
+    session = payload["session"]
+    assert session["message_count"] == 4
+    assert [entry["content"] for entry in session["entries"]] == [
+        "day one user",
+        "day one assistant",
+        "day two user",
+        "day two assistant",
+    ]
+    assert session["title"] == "day one user"

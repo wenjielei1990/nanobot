@@ -1,7 +1,23 @@
 # Transcript-Backed Recovery 设计
 
-状态：草稿  
+状态：v1 核心链路已实现，仍有后续优化  
 日期：2026-04-02
+
+## 当前进展
+
+目前已经落地：
+
+1. `SessionRecoveryLoader`
+2. transcript 按 `session/day` 分片
+3. `read_recent_entries(session_key, target_count=...)`
+4. transcript-backed session list/load API
+5. Web UI 历史 chat 恢复
+
+当前仍值得继续完善的点：
+
+1. 增加更贴近真实使用的 recovery 集成测试
+2. 为大型 transcript 的 session detail API 增加更节制的读取策略
+3. 重新确认 `JsonlSessionStore` 在长期架构中的定位
 
 ## 背景
 
@@ -453,6 +469,50 @@ class SessionRecoveryLoader:
 
 - 后端应先通过 recovery loader 恢复 active session
 - 再继续正常 turn 处理
+
+## 大 transcript 下的 session detail API
+
+当前 v1 为了简单，session detail API 仍然会读取该 session 的完整 transcript。
+
+这对本地 debug 和中小规模 chat 已经足够，但不是长期最优。
+
+后续更合理的方向是：
+
+1. 默认 recent-first
+   - 先返回最近若干 turn / entries
+2. 支持按天加载
+   - 直接利用 `session/day` shard 布局
+3. 支持显式分页或 cursor
+   - 避免一次把很长 transcript 全部塞给前端
+4. 保留全量读取作为 inspect / export 路径
+   - 而不是默认 chat recovery 路径
+
+这部分当前先记录为后续优化，不作为本轮实现目标。
+
+## `JsonlSessionStore` 的长期定位
+
+当前 `JsonlSessionStore` 仍然承担：
+
+1. active checkpoint
+2. warm resume 加速
+3. `last_consolidated` 等 active-state 元数据
+
+在 transcript-backed recovery 已经存在的前提下，它的长期定位值得重新评估。
+
+几个现实方向：
+
+1. 继续保留为小型 durable checkpoint
+   - 作为 transcript recovery 的性能优化层
+2. 逐步弱化为 metadata + cache
+   - 让 transcript 成为唯一 durable conversation source
+3. 演进成 snapshot + delta
+   - 降低整文件重写压力
+4. 未来再评估是否迁到 SQLite
+
+当前建议不是立刻移除 `JsonlSessionStore` 持久化，而是：
+
+1. 先把 transcript-backed recovery 在真实使用路径里验证稳
+2. 再决定是否继续弱化 session 文件写入
 
 ## 推荐实施顺序
 

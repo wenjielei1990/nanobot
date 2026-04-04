@@ -372,6 +372,71 @@ def test_session_recovery_loader_rebuilds_stale_checkpoint_from_transcript(tmp_p
     ]
 
 
+def test_session_recovery_loader_recovers_recent_user_turn_across_daily_shards(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    session_store = JsonlSessionStore(workspace)
+    transcript_store = JsonlTranscriptStore(workspace)
+    loader = SessionRecoveryLoader(
+        session_store=session_store,
+        transcript_store=transcript_store,
+        recovery_max_messages=3,
+    )
+
+    session = session_store.get_or_create("cli:direct")
+    session.messages = [
+        {
+            "role": "user",
+            "message_id": "msg-old",
+            "content": "old checkpoint user",
+            "timestamp": "2026-03-27T23:58:00+00:00",
+        },
+        {
+            "role": "assistant",
+            "content": "old checkpoint assistant",
+            "timestamp": "2026-03-27T23:58:05+00:00",
+        },
+    ]
+    session_store.save(session)
+
+    transcript_store.append_entries(
+        "cli:direct",
+        [
+            {
+                "role": "user",
+                "message_id": "msg-1",
+                "content": "day one user",
+                "timestamp": "2026-03-27T23:58:00+00:00",
+            },
+            {
+                "role": "assistant",
+                "content": "day one assistant",
+                "timestamp": "2026-03-27T23:58:05+00:00",
+            },
+            {
+                "role": "user",
+                "message_id": "msg-2",
+                "content": "day two user",
+                "timestamp": "2026-03-28T00:01:00+00:00",
+            },
+            {
+                "role": "assistant",
+                "content": "day two assistant",
+                "timestamp": "2026-03-28T00:01:03+00:00",
+            },
+        ],
+    )
+
+    session_store.invalidate("cli:direct")
+    recovered = session_store.get_or_create("cli:direct")
+    loader.maybe_recover(recovered)
+
+    assert [entry["content"] for entry in recovered.messages] == [
+        "day two user",
+        "day two assistant",
+    ]
+    assert recovered.last_consolidated == 0
+
+
 def test_session_store_contract_physically_compacts_after_consolidation(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     store = JsonlSessionStore(workspace)

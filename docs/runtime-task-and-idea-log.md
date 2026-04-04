@@ -31,7 +31,7 @@
 
 ### 2.1 Transcript-Backed Recovery
 
-状态：已设计，未实现  
+状态：核心链路已实现，仍有收尾优化  
 优先级：P0
 
 为什么现在最重要：
@@ -40,6 +40,14 @@
 2. `SessionStore` 已经收敛成 active checkpoint
 3. 但 checkpoint 丢失、过旧、或 crash 后的恢复路径还没闭环
 4. 本地 Web UI 的聊天恢复能力也依赖这条线
+
+当前已完成：
+
+1. `SessionRecoveryLoader`
+2. `session/day` transcript shard
+3. `read_recent_entries(...)`
+4. transcript-backed session list/load API
+5. Web UI 历史 chat 恢复
 
 目标：
 
@@ -51,11 +59,11 @@
 
 1. [Transcript-Backed Recovery 设计](/Users/wenjielei/Projects/claw/nanobot/docs/transcript-backed-recovery-design.md)
 
-建议下一步：
+剩余收尾：
 
-1. 先实现 `SessionRecoveryLoader`
-2. 再补 transcript-based session list/load API
-3. 最后接到本地 UI 的 chat recovery
+1. 补更贴近真实使用的 recovery 集成测试
+2. 为大型 transcript 的 session detail API 设计 recent-first / by-day / pagination 方案
+3. 重新评估 `JsonlSessionStore` 的长期定位
 
 ### 2.2 Query Preflight Pipeline Phase 2
 
@@ -135,7 +143,7 @@
 
 ### 2.4 Chat Turn UI Projection
 
-状态：已形成独立设计，未实现  
+状态：v1 已实现，仍在持续打磨  
 优先级：P1
 
 背景：
@@ -152,6 +160,17 @@
    - collapsible process
    - final assistant
 3. 让实时流和 transcript reload 共用同一套 `ChatTurnView` 规则
+
+当前已完成：
+
+1. 聊天主视图不再直接渲染 raw transcript rows
+2. 实时消息和 transcript reload 共享 turn-level projection
+3. `Process` 折叠区已经能承载 tool / intermediate activity
+
+后续优化：
+
+1. 继续打磨 `Process` summary 和中间项的可读性
+2. 视需要把前端 projection 规则进一步固定成更明确的 view-model contract
 
 相关文档：
 
