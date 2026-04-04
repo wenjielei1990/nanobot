@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from loguru import logger
+
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.core.contracts import SessionStore, TranscriptStore
@@ -12,7 +14,13 @@ from nanobot.core.runtime_request import RuntimeRequest
 
 
 class TurnPersistencePipeline:
-    """Persist a completed turn into transcript, session checkpoint, and memory layers."""
+    """Persist a completed turn into transcript, session checkpoint, and memory layers.
+
+    Session checkpoint writes are batched: the checkpoint file is only rewritten
+    every ``checkpoint_save_interval`` turns per session.  Transcript (the durable
+    source of truth) is always written immediately.  Call
+    :meth:`flush_pending_checkpoints` on shutdown to drain any unsaved sessions.
+    """
 
     def __init__(
         self,
@@ -22,12 +30,17 @@ class TurnPersistencePipeline:
         memory_coordinator: MemoryCoordinator,
         runtime_context_tag: str = DefaultContextAssembler._RUNTIME_CONTEXT_TAG,
         tool_result_max_chars: int = 500,
+        checkpoint_save_interval: int = 10,
     ) -> None:
         self.session_store = session_store
         self.transcript_store = transcript_store
         self.memory_coordinator = memory_coordinator
         self.runtime_context_tag = runtime_context_tag
         self.tool_result_max_chars = tool_result_max_chars
+
+        self._checkpoint_save_interval = max(1, checkpoint_save_interval)
+        self._turns_since_checkpoint: dict[str, int] = {}
+        self._pending_sessions: dict[str, Any] = {}
 
     def persist_completed_turn(
         self,
@@ -55,7 +68,7 @@ class TurnPersistencePipeline:
             runtime_context_tag=self.runtime_context_tag,
             tool_result_max_chars=self.tool_result_max_chars,
         )
-        self.session_store.save(session)
+        self._batched_checkpoint_save(session_key, session)
 
         if is_system:
             return
@@ -69,6 +82,43 @@ class TurnPersistencePipeline:
             ),
         )
         self.memory_coordinator.maybe_trigger_consolidation(session)
+
+    def _batched_checkpoint_save(self, session_key: str, session: Any) -> None:
+        """Save the checkpoint only when the per-session turn counter reaches the interval."""
+        count = self._turns_since_checkpoint.get(session_key, 0) + 1
+        if count >= self._checkpoint_save_interval:
+            self.session_store.save(session)
+            self._turns_since_checkpoint.pop(session_key, None)
+            self._pending_sessions.pop(session_key, None)
+            logger.debug(
+                "Checkpoint flushed for {} (batched {} turns)",
+                session_key,
+                count,
+            )
+        else:
+            self._turns_since_checkpoint[session_key] = count
+            self._pending_sessions[session_key] = session
+            logger.debug(
+                "Checkpoint deferred for {} ({}/{} turns)",
+                session_key,
+                count,
+                self._checkpoint_save_interval,
+            )
+
+    def flush_pending_checkpoints(self) -> None:
+        """Save all sessions that have pending (unsaved) checkpoint writes.
+
+        Call this during shutdown to ensure no in-memory changes are lost.
+        """
+        if not self._pending_sessions:
+            return
+        count = len(self._pending_sessions)
+        logger.debug("Flushing {} pending session checkpoint(s)", count)
+        for key, session in self._pending_sessions.items():
+            self.session_store.save(session)
+            logger.debug("Checkpoint flushed for {} on shutdown", key)
+        self._pending_sessions.clear()
+        self._turns_since_checkpoint.clear()
 
     @staticmethod
     def _build_turn_memory_ingest_entries(

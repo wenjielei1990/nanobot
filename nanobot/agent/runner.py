@@ -277,11 +277,13 @@ class AgentRunner:
         """Shut down runner-owned background resources in a safe order.
 
         The runner first stops and cancels active work, then closes MCP
-        connections, and finally waits for memory maintenance tasks to settle.
+        connections, waits for memory maintenance tasks to settle, and
+        finally flushes any pending session checkpoints.
         """
         self.stop()
         await self._close_mcp_if_needed()
         await self._loop.memory_coordinator.close()
+        self._loop.turn_persistence_pipeline.flush_pending_checkpoints()
 
     async def cancel_session(self, session_key: str) -> int:
         """Cancel all active tasks and subagents for *session_key*.

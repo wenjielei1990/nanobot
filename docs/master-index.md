@@ -44,6 +44,8 @@ Purpose: Single entry point for all design docs and recommended implementation s
    Additional popular and hard problems, with suggested project priorities.
 2. [Runtime Task And Idea Log](./runtime-task-and-idea-log.md)  
    Living backlog for runtime tasks, follow-up items, and discussion ideas that should not be lost.
+3. [Session Checkpoint Dirty + Debounce Flush Design](./session-checkpoint-debounce-flush-design.md)  
+   Debounced checkpoint persistence strategy that reduces hot-path session rewrites while keeping transcript as the only durable truth.
 
 ## 5. Recommended Implementation Sequence
 
