@@ -264,6 +264,24 @@ class AgentLoop:
     # ------------------------------------------------------------------
     # Core message processing
     # ------------------------------------------------------------------
+    @staticmethod
+    def _request_log_context(request: RuntimeRequest) -> str:
+        """Build a compact request-context string for turn logs."""
+        meta = request.metadata or {}
+        parts = [
+            f"session={request.session_key}",
+            f"message_id={request.message_id}",
+        ]
+        if isinstance(meta.get("turn_id"), str) and meta.get("turn_id"):
+            parts.append(f"turn_id={meta['turn_id']}")
+        if isinstance(meta.get("trace_id"), str) and meta.get("trace_id"):
+            parts.append(f"trace_id={meta['trace_id']}")
+        if "debug_mode" in meta:
+            parts.append(f"debug_mode={meta.get('debug_mode')}")
+        if request.media:
+            parts.append(f"media={len(request.media)}")
+        return ", ".join(parts)
+
     async def _process_message(
         self,
         request: RuntimeRequest,
@@ -289,14 +307,23 @@ class AgentLoop:
         key = request.session_key
 
         if is_system:
-            logger.info("Processing system message from {}", request.sender_id)
+            logger.info(
+                "Processing system message from {} [{}]",
+                request.sender_id,
+                self._request_log_context(request),
+            )
         else:
             preview = (
                 request.content[:80] +
                 "..." if len(request.content) > 80 else request.content
             )
-            logger.info("Processing message from {}:{}: {}",
-                        channel, request.sender_id, preview)
+            logger.info(
+                "Processing message from {}:{} [{}]: {}",
+                channel,
+                request.sender_id,
+                self._request_log_context(request),
+                preview,
+            )
 
         session_key_value = session.key
 
@@ -337,12 +364,23 @@ class AgentLoop:
             )
 
         if ctx_msg_sent_in_turn.get():
+            logger.info(
+                "Response already emitted in-turn for {}:{} [{}]",
+                channel,
+                request.sender_id,
+                self._request_log_context(request),
+            )
             return None
 
         preview = final_content[:120] + \
             "..." if len(final_content) > 120 else final_content
-        logger.info("Response to {}:{}: {}", channel,
-                    request.sender_id, preview)
+        logger.info(
+            "Response to {}:{} [{}]: {}",
+            channel,
+            request.sender_id,
+            self._request_log_context(request),
+            preview,
+        )
         return RuntimeEvent(
             event_type="assistant.final",
             channel=channel,

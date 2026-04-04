@@ -24,6 +24,8 @@ const elements = {
   chatListStatus: document.getElementById("chat-list-status"),
   activeChatTitle: document.getElementById("active-chat-title"),
   activeChatMeta: document.getElementById("active-chat-meta"),
+  traceToggleBtn: document.getElementById("trace-toggle-btn"),
+  traceToggleLabel: document.getElementById("trace-toggle-label"),
   settingsBtnIcon: document.getElementById("settings-btn-icon"),
   chatView: document.getElementById("chat-view"),
   settingsView: document.getElementById("settings-view"),
@@ -123,7 +125,12 @@ function loadState() {
   if (raw) {
     try {
       const parsed = JSON.parse(raw);
-      const sessions = Array.isArray(parsed.sessions) ? parsed.sessions : [];
+      const sessions = Array.isArray(parsed.sessions)
+        ? parsed.sessions.map((session) => ({
+            ...session,
+            traceEnabled: Boolean(session?.traceEnabled),
+          }))
+        : [];
       const activeSessionId =
         typeof parsed.activeSessionId === "string" ? parsed.activeSessionId : null;
       const messagesBySession =
@@ -153,7 +160,14 @@ function loadState() {
   const sessionId = newSessionId();
   return {
     wsUrl: DEFAULT_WS_URL,
-    sessions: [{ id: sessionId, title: "Chat 1", createdAt: new Date().toISOString() }],
+    sessions: [
+      {
+        id: sessionId,
+        title: "Chat 1",
+        createdAt: new Date().toISOString(),
+        traceEnabled: false,
+      },
+    ],
     activeSessionId: sessionId,
     messagesBySession: { [sessionId]: [] },
     currentView: "chat",
@@ -192,15 +206,25 @@ function findSession(sessionId) {
   return state.sessions.find((item) => item.id === sessionId) || null;
 }
 
+function isSessionTraceEnabled(session) {
+  return Boolean(session?.traceEnabled);
+}
+
 function upsertSession(nextSession) {
   const existingIndex = state.sessions.findIndex((item) => item.id === nextSession.id);
   if (existingIndex >= 0) {
     state.sessions[existingIndex] = {
       ...state.sessions[existingIndex],
       ...nextSession,
+      traceEnabled: Boolean(
+        nextSession.traceEnabled ?? state.sessions[existingIndex]?.traceEnabled,
+      ),
     };
   } else {
-    state.sessions.push(nextSession);
+    state.sessions.push({
+      ...nextSession,
+      traceEnabled: Boolean(nextSession.traceEnabled),
+    });
   }
   sortSessions();
 }
@@ -255,6 +279,7 @@ function createChat() {
     updatedAt: new Date().toISOString(),
     source: "local",
     loadedFromBackend: false,
+    traceEnabled: false,
   });
   ensureSession(sessionId);
   state.activeSessionId = sessionId;
@@ -486,6 +511,11 @@ function renderHeader() {
   if (state.currentView === "settings") {
     elements.activeChatTitle.textContent = "Settings";
     elements.activeChatMeta.textContent = "Read-only";
+    elements.traceToggleBtn.disabled = true;
+    elements.traceToggleBtn.classList.remove("active");
+    elements.traceToggleLabel.textContent = "Trace Off";
+    elements.traceToggleBtn.setAttribute("aria-label", "Trace toggle unavailable in settings view");
+    elements.traceToggleBtn.setAttribute("title", "Trace toggle unavailable in settings view");
     elements.settingsBtn.setAttribute("aria-label", "Back to chat");
     elements.settingsBtn.setAttribute("title", "Back to chat");
     elements.settingsBtnIcon.innerHTML = `
@@ -498,6 +528,20 @@ function renderHeader() {
   }
   elements.activeChatTitle.textContent = session ? session.title : "No chat selected";
   elements.activeChatMeta.textContent = session ? session.id : "";
+  const traceEnabled = isSessionTraceEnabled(session);
+  elements.traceToggleBtn.disabled = !session;
+  elements.traceToggleBtn.classList.toggle("active", traceEnabled);
+  elements.traceToggleLabel.textContent = traceEnabled ? "Trace On" : "Trace Off";
+  elements.traceToggleBtn.setAttribute(
+    "aria-label",
+    traceEnabled ? "Disable trace for this chat" : "Enable trace for this chat",
+  );
+  elements.traceToggleBtn.setAttribute(
+    "title",
+    traceEnabled
+      ? "Trace is enabled for future turns in this chat"
+      : "Trace is disabled for future turns in this chat",
+  );
   elements.settingsBtn.setAttribute("aria-label", "Settings");
   elements.settingsBtn.setAttribute("title", "Settings");
   elements.settingsBtnIcon.innerHTML = `
@@ -506,6 +550,16 @@ function renderHeader() {
       fill="currentColor"
     />
   `;
+}
+
+function toggleActiveSessionTrace() {
+  const session = findSession(state.activeSessionId);
+  if (!session) {
+    return;
+  }
+  session.traceEnabled = !isSessionTraceEnabled(session);
+  saveState();
+  renderHeader();
 }
 
 function setSettingsStatus(kind, text) {
@@ -1631,6 +1685,7 @@ async function loadRecoverableSessions() {
           preview: session.preview || "",
           createdAt: session.created_at || new Date().toISOString(),
           updatedAt: session.updated_at || session.created_at || new Date().toISOString(),
+          traceEnabled: false,
         }))
       : [];
     mergeRecoveredSessions(remoteSessions);
@@ -1704,6 +1759,7 @@ async function loadRecoveredSession(sessionId) {
     updatedAt: session.updated_at || session.created_at || new Date().toISOString(),
     source: "recovered",
     loadedFromBackend: true,
+    traceEnabled: isSessionTraceEnabled(findSession(sessionId)),
   });
   saveState();
   render();
@@ -1752,7 +1808,8 @@ async function sendMessage() {
   }
 
   const turnId = randomId("turn-");
-  const traceId = randomId("trace-");
+  const traceEnabled = isSessionTraceEnabled(findSession(sessionId));
+  const traceId = traceEnabled ? randomId("trace-") : null;
 
   appendMessage(sessionId, {
     kind: "user",
@@ -1772,6 +1829,7 @@ async function sendMessage() {
         media: stagedMedia,
         turnId,
         traceId,
+        debugMode: traceEnabled,
       }),
     ),
   );
@@ -1792,6 +1850,7 @@ function handleImageSelection(files) {
 }
 
 elements.newChatBtn.addEventListener("click", createChat);
+elements.traceToggleBtn.addEventListener("click", toggleActiveSessionTrace);
 elements.settingsBtn.addEventListener("click", toggleSettingsView);
 elements.settingsRefreshBtn.addEventListener("click", () => {
   loadSettings().catch((error) => {

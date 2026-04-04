@@ -9,6 +9,9 @@
   --accent: #b54d16;
   --accent-strong: #8f360b;
   --accent-soft: rgba(181, 77, 22, 0.12);
+  --trace-on: #2f7d44;
+  --trace-on-strong: #215b31;
+  --trace-on-soft: rgba(47, 125, 68, 0.14);
   --assistant: #fffdf7;
   --user: #fde6d7;
   --progress: #eef3d2;
@@ -189,6 +192,45 @@ body {
   display: flex;
   align-items: center;
   gap: 12px;
+}
+
+.trace-toggle-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 9px 12px;
+  border-radius: 999px;
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.76rem;
+  color: var(--muted);
+}
+
+.trace-toggle-btn:hover {
+  color: var(--ink);
+}
+
+.trace-toggle-btn.active {
+  background: var(--trace-on-soft);
+  color: var(--trace-on-strong);
+  border-color: rgba(47, 125, 68, 0.28);
+}
+
+.trace-toggle-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.trace-toggle-indicator {
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(107, 98, 86, 0.5);
+  box-shadow: 0 0 0 4px rgba(107, 98, 86, 0.08);
+}
+
+.trace-toggle-btn.active .trace-toggle-indicator {
+  background: var(--trace-on);
+  box-shadow: 0 0 0 4px rgba(47, 125, 68, 0.16);
 }
 
 .transcript {

@@ -176,6 +176,11 @@ class WebSocketGateway:
             await self._send_error(websocket, code="invalid_request", message=str(e))
             return
 
+        logger.debug(
+            "WS inbound: event.metadata={}, bus.metadata={}",
+            event.metadata, inbound.metadata,
+        )
+
         if event.session_id:
             self._bind_session(websocket, event.session_id)
         await self.bus.publish_inbound(inbound)

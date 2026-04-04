@@ -16,12 +16,18 @@ export function makeSessionStart(sessionId) {
   };
 }
 
-export function makeUserMessage({ sessionId, text, media = [], turnId, traceId }) {
-  return {
+export function makeUserMessage({
+  sessionId,
+  text,
+  media = [],
+  turnId,
+  traceId = null,
+  debugMode = false,
+}) {
+  const event = {
     event_type: "user.message",
     session_id: sessionId,
     turn_id: turnId,
-    trace_id: traceId,
     payload: {
       text,
       sender_id: "browser-user",
@@ -31,8 +37,13 @@ export function makeUserMessage({ sessionId, text, media = [], turnId, traceId }
     },
     metadata: {
       source: "local-web-ui",
+      debug_mode: debugMode,
     },
   };
+  if (traceId) {
+    event.trace_id = traceId;
+  }
+  return event;
 }
 
 export function makeTraceGet({ sessionId, traceId, requestId }) {

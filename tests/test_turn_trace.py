@@ -19,6 +19,7 @@ from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.core.runtime_messages import RuntimeMessage, create_message_uuid
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.trace_collector import TraceCollector
+from nanobot.core.trace_manager import TraceManager
 from nanobot.providers.base import LLMResponse, ToolCallRequest
 from nanobot.session.session import Session
 
@@ -236,6 +237,26 @@ async def test_runner_collects_recent_turn_trace_for_debug_requests() -> None:
     assert trace.turn_id is not None
     assert trace.trace_id is not None
     assert runner.get_trace(trace.trace_id) is not None
+
+
+def test_trace_manager_request_debug_mode_false_overrides_env(monkeypatch) -> None:
+    monkeypatch.setenv("NANOBOT_DEBUG_TRACE", "1")
+    request = RuntimeRequest(
+        session_key="cli:direct",
+        channel="cli",
+        sender_id="user",
+        chat_id="direct",
+        message_id=create_message_uuid(),
+        content="hello",
+        timestamp=datetime.now(timezone.utc),
+        metadata={"debug_mode": False},
+    )
+
+    collector = TraceManager().start(request)
+
+    assert collector.enabled is False
+    assert "trace_id" not in request.metadata
+    assert "turn_id" not in request.metadata
 
 
 @pytest.mark.asyncio

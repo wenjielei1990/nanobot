@@ -110,7 +110,7 @@ This starts:
 1. backend WS server on `127.0.0.1:18791`
 2. local UI server on `127.0.0.1:8765`
 
-If you want the `Turn Debug` panel to show structured trace data, start the backend with trace enabled:
+If you want the `Turn Debug` panel to show structured trace data for every turn by default, start the backend with trace enabled:
 
 ```bash
 NANOBOT_DEBUG_TRACE=1 ./scripts/dev-up.sh
@@ -164,11 +164,19 @@ Recovered chats:
 
 ## 8. Turn Debug / Trace Mode
 
-The `Turn Debug` panel only shows full trace data when backend trace collection is enabled.
+The `Turn Debug` panel only shows full trace data for turns where trace collection was enabled.
 
-Current enablement rule:
+Current enablement paths:
 
-1. set environment variable `NANOBOT_DEBUG_TRACE=1` before starting `nanobot serve`
+1. turn on the `Trace` toggle in the active chat header
+2. or set environment variable `NANOBOT_DEBUG_TRACE=1` before starting `nanobot serve`
+
+Recommended local workflow:
+
+1. leave backend default trace off
+2. turn on `Trace` only for the chat session you want to inspect
+3. send the next message
+4. click `Debug` on that traced turn
 
 Example:
 
@@ -182,13 +190,21 @@ or:
 NANOBOT_DEBUG_TRACE=1 ./scripts/dev-up.sh
 ```
 
-Without this, the UI can still attach a `traceId` to messages, but clicking `Debug` may show:
+If trace was not enabled for a given turn, that turn simply will not show a usable `Debug` trace.
+
+If backend trace was disabled and an older turn still points at a missing trace, `Debug` may show:
 
 ```text
 Trace not available.
 ```
 
 because the backend did not actually collect a trace for that turn.
+
+Request-level trace control takes precedence over the backend environment default:
+
+1. UI `Trace Off` explicitly disables trace for future turns in that chat
+2. UI `Trace On` explicitly enables trace for future turns in that chat
+3. `NANOBOT_DEBUG_TRACE=1` is now just a fallback default when the request does not specify
 
 ## 9. What The Debug Panel Shows
 

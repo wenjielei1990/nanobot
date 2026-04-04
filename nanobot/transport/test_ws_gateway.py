@@ -92,6 +92,36 @@ async def test_handle_frame_user_message_publishes_to_bus_and_acks() -> None:
     assert ws.sent[-1]["event_type"] == "message.accepted"
 
 
+async def test_handle_frame_user_message_preserves_explicit_debug_mode_false() -> None:
+    bus = MessageBus()
+    gateway = WebSocketGateway(bus=bus)
+    ws = _FakeWebSocket()
+    gateway._clients.add(ws)
+
+    await gateway._handle_frame(
+        ws,
+        json.dumps(
+            {
+                "event_type": "user.message",
+                "session_id": "ws:chat-1",
+                "payload": {
+                    "text": "hello",
+                    "sender_id": "alice",
+                    "channel": "ws",
+                    "chat_id": "chat-1",
+                },
+                "metadata": {
+                    "source": "local-web-ui",
+                    "debug_mode": False,
+                },
+            }
+        ),
+    )
+
+    inbound = await bus.consume_inbound()
+    assert inbound.metadata["debug_mode"] is False
+
+
 async def test_handle_frame_debug_trace_get_returns_trace_detail() -> None:
     bus = MessageBus()
     trace_source = MagicMock()

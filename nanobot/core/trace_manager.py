@@ -6,6 +6,8 @@ import os
 from collections import deque
 from uuid import uuid4
 
+from loguru import logger
+
 from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.trace_collector import TraceCollector
@@ -21,11 +23,15 @@ class TraceManager:
     @staticmethod
     def _trace_debug_enabled(request: RuntimeRequest) -> bool:
         """Whether structured turn tracing is enabled for this request."""
-        raw = request.metadata.get("debug_mode")
-        if raw is True:
-            return True
-        if isinstance(raw, str) and raw.strip().lower() not in {"", "off", "false", "0"}:
-            return True
+        if "debug_mode" in request.metadata:
+            raw = request.metadata.get("debug_mode")
+            if raw is True:
+                return True
+            if raw is False or raw is None:
+                return False
+            if isinstance(raw, str):
+                return raw.strip().lower() not in {"", "off", "false", "0"}
+            return bool(raw)
         env = os.environ.get("NANOBOT_DEBUG_TRACE", "").strip().lower()
         return env not in {"", "0", "false", "off"}
 
@@ -42,6 +48,11 @@ class TraceManager:
         enabled = self._trace_debug_enabled(request)
         if enabled:
             self._ensure_request_trace_metadata(request)
+        trace_id = request.metadata.get("trace_id", "?")
+        logger.debug(
+            "TraceManager.start: enabled={}, trace_id={}, debug_mode={}",
+            enabled, trace_id, request.metadata.get("debug_mode"),
+        )
         return TraceCollector(request, enabled=enabled)
 
     def record_error(self, collector: TraceCollector, error: str) -> None:
@@ -54,6 +65,12 @@ class TraceManager:
         trace = collector.build()
         if trace is not None:
             self._recent_traces.append(trace)
+            logger.debug(
+                "TraceManager.finish: stored trace_id={} (total={})",
+                trace.trace_id, len(self._recent_traces),
+            )
+        else:
+            logger.debug("TraceManager.finish: trace not stored (collection disabled)")
 
     def get_recent_traces(self, *, limit: int | None = None) -> list[TurnTrace]:
         """Return recent collected turn traces, newest first."""
@@ -66,4 +83,9 @@ class TraceManager:
         for trace in reversed(self._recent_traces):
             if trace.trace_id == trace_id:
                 return trace
+        stored_ids = [t.trace_id for t in self._recent_traces]
+        logger.debug(
+            "TraceManager.get_trace: {} not found among {} stored traces: {}",
+            trace_id, len(stored_ids), stored_ids[-5:] if stored_ids else "[]",
+        )
         return None

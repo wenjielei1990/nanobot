@@ -342,56 +342,187 @@ Claude Code 的 `uuid + parentUuid` 很强，但对 nanobot 当前阶段来说�
 
 **单轮 trace 的汇总器，而不是新的 runtime 子系统。**
 
-## Debug Mode 设计
+## Observability 开关策略
 
-建议不要只有一个布尔值，而是保留简单分级。
+结合 Claude Code 的经验，更推荐：
 
-### Level 0: off
+**不要把所有可观测性都挂在一个“trace level”总开关下面。**
 
-1. 不记录 turn trace
-2. 保持当前普通日志行为
+更自然的方式是：
 
-### Level 1: metadata
+1. 把 observability 拆成几条职责明确的子系统
+2. 每条子系统独立开关
+3. `TurnTrace` 只是其中一条，而不是总控中心
 
-记录：
+### 当前 nanobot 的现实状态
 
-1. request 摘要
-2. preflight 计数和 mode
-3. provider / model / latency / usage
-4. tool 调用摘要
-5. final event
+目前实际已经落地的是：
 
-适合：
+1. `TurnTrace`
+   - 只有 `on / off`
+2. 普通日志
+   - 没有更细的 structured split
 
-1. 常规开发调试
-2. 不想保存完整 prompt 内容时
+这适合作为起点，但不一定是最终形态。
 
-### Level 2: full-turn
+### 推荐的分层模式
 
-在 Level 1 基础上，额外记录：
+建议后续逐步演进成下面几条独立能力。
 
-1. history_messages
-2. external_memory_items
-3. runtime_messages
-4. provider_messages
-5. tool result preview
+#### 1. Trace
 
-适合：
+职责：
 
-1. 本地深入排查
-2. prompt / retrieval / context 问题分析
+1. 单轮请求的结构化内部过程
+2. request / preflight / assembled context / provider/tool summary / final event
 
-### Level 3: raw-provider
+建议开关：
 
-在 Level 2 基础上，额外记录：
+1. `trace.off`
+2. `trace.metadata`
+3. `trace.full`
+4. `trace.raw_provider`（仅本地）
 
-1. 原始 provider request payload
-2. 原始 provider response payload
+说明：
 
-只建议：
+1. 这里的 level 只作用于 `TurnTrace`
+2. 不负责控制普通 debug log 或 profiler
 
-1. 本地开发使用
-2. 明确知道数据敏感性时
+#### 2. Debug Log
+
+职责：
+
+1. 面向开发者的文本日志
+2. 支持级别、过滤、文件输出
+
+建议开关：
+
+1. `debug_log.enabled`
+2. `debug_log.level`
+3. `debug_log.filter`
+4. `debug_log.file`
+
+借鉴 Claude Code：
+
+1. `--debug`
+2. `--debug=pattern`
+3. `--debug-file`
+4. `CLAUDE_CODE_DEBUG_LOG_LEVEL`
+
+#### 3. Prompt / Context Dump
+
+职责：
+
+1. 保存“实际提供给模型的上下文工件”
+2. 更适合调 prompt / retrieval / context 膨胀问题
+
+建议开关：
+
+1. `prompt_dump.off`
+2. `prompt_dump.on`
+3. `prompt_dump.include_provider_payload`
+
+说明：
+
+1. 这是单独的 debug artifact
+2. 不建议默认并入 transcript
+3. 也不建议默认总是并入 `TurnTrace`
+
+#### 4. Profiler
+
+职责：
+
+1. timing / latency / phase breakdown
+2. preflight / provider / tool / total turn 耗时
+
+建议开关：
+
+1. `profiler.off`
+2. `profiler.query`
+3. `profiler.headless`
+4. `profiler.startup`（如以后需要）
+
+借鉴 Claude Code：
+
+1. query profiler
+2. headless profiler
+3. startup profiler
+
+#### 5. Diagnostics (No PII)
+
+职责：
+
+1. 更轻、更安全的系统诊断
+2. 不记录 prompt、文件路径、用户文本等敏感内容
+
+建议开关：
+
+1. `diagnostics.off`
+2. `diagnostics.on`
+
+说明：
+
+1. 这条线不应该和 full debug trace 混用
+2. 更适合容器、runtime、MCP、网络健康排查
+
+### 对 nanobot 的推荐原则
+
+建议遵循下面几条规则：
+
+1. `TurnTrace` 保持单轮结构化摘要，不试图成为“所有调试数据的总容器”
+2. prompt/context dump 作为单独 subsystem
+3. profiler 作为单独 subsystem
+4. diagnostics-no-PII 作为单独 subsystem
+5. 普通 debug log 保持文本日志定位
+
+### 推荐的最小演进顺序
+
+#### Phase A
+
+保留当前：
+
+1. `TurnTrace on/off`
+2. 普通 debug log
+
+#### Phase B
+
+新增独立开关，而不是继续给 trace 增加更多 section 级布尔值：
+
+1. `trace_mode`
+2. `prompt_dump_mode`
+3. `profiler_mode`
+4. `diagnostics_mode`
+
+#### Phase C
+
+再决定是否需要更细的 trace level：
+
+1. `metadata`
+2. `full`
+3. `raw_provider`
+
+而不是一开始就做：
+
+1. `capture_request`
+2. `capture_preflight`
+3. `capture_tools`
+4. `capture_provider`
+5. `capture_output`
+
+这种“每个小 section 一个开关”的方式。
+
+### 为什么不建议做“每个小 section 单独开关”
+
+因为那样会很快带来：
+
+1. 组合爆炸
+2. 配置难懂
+3. UI/后端都要理解太多排列组合
+4. 调试时更难知道某条数据为什么缺失
+
+Claude Code 更值得借鉴的不是“字段级开关”，而是：
+
+**子系统级拆分 + 每条子系统独立开关。**
 
 ## 持久化策略
 

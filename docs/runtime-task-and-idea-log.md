@@ -141,6 +141,38 @@
 
 1. [Turn Trace Observability 设计](/Users/wenjielei/Projects/claw/nanobot/docs/turn-trace-observability-design.md)
 
+### 2.3b Observability 分层开关
+
+状态：已形成方向，待细化实现  
+优先级：P2
+
+背景：
+
+1. 当前 `TurnTrace` 还是 `on / off`
+2. 继续把更多 section 塞进一个总开关里，后面会越来越乱
+3. Claude Code 更值得借鉴的是“按 observability 子系统拆分”，而不是“一个大 trace 里每个字段单独开关”
+
+建议方向：
+
+1. `TurnTrace`
+   - 继续作为单轮结构化摘要
+2. `Prompt / Context Dump`
+   - 单独开关
+3. `Profiler`
+   - 单独开关
+4. `Diagnostics (No PII)`
+   - 单独开关
+5. `Debug Log`
+   - 保持独立级别和过滤能力
+
+不建议的方向：
+
+1. `capture_request / capture_preflight / capture_tools / capture_provider` 这种字段级组合开关
+
+相关文档：
+
+1. [Turn Trace Observability 设计](/Users/wenjielei/Projects/claw/nanobot/docs/turn-trace-observability-design.md)
+
 ### 2.4 Chat Turn UI Projection
 
 状态：v1 已实现，仍在持续打磨  

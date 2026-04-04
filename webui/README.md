@@ -8,8 +8,9 @@ This is a lightweight browser UI for local nanobot debugging.
 2. Multiple local chat spaces in one browser session
 3. Progress / final / turn-complete rendering
 4. Image upload via local staged file paths
-5. Per-turn debug trace panel for recent in-memory traces
-6. Transcript-backed chat recovery from saved sessions
+5. Per-chat `Trace` toggle for future turns
+6. Per-turn debug trace panel for recent in-memory traces
+7. Transcript-backed chat recovery from saved sessions
 
 ## Start it manually
 
@@ -33,6 +34,8 @@ http://127.0.0.1:8765
 
 The page should try to connect to the default WS URL automatically.
 If needed, use the `Reconnect` button in the UI.
+
+Use the `Trace` toggle in the active chat header if you want upcoming turns in that chat to collect structured trace data.
 
 ## Start both together
 
