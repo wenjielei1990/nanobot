@@ -514,17 +514,34 @@ def serve(
     ws_gateway = WebSocketGateway(bus=bus, host=host, port=port, trace_source=runner)
 
     async def run():
+        loop = asyncio.get_running_loop()
+        shutdown = asyncio.Event()
+
+        def _on_shutdown_signal():
+            if shutdown.is_set():
+                return
+            runner.stop()
+            shutdown.set()
+
+        for sig in (signal.SIGTERM, signal.SIGINT):
+            loop.add_signal_handler(sig, _on_shutdown_signal)
+
         try:
             await cron.start()
             await ws_gateway.start()
-            await runner.run()
-        except KeyboardInterrupt:
-            console.print("\nShutting down...")
+            runner_task = asyncio.create_task(runner.run())
+            await shutdown.wait()
+            runner_task.cancel()
+            try:
+                await runner_task
+            except asyncio.CancelledError:
+                pass
         finally:
             cron.stop()
             await runner.close()
             await mcp_manager.close()
             await ws_gateway.stop()
+            console.print("Graceful shutdown complete.")
 
     asyncio.run(run())
 

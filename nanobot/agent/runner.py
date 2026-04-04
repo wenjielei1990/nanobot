@@ -85,6 +85,7 @@ class AgentRunner:
             transcript_store=self.transcript_store,
         )
         self._running = False
+        self._stopped = False
 
         # Per-session lock pool.  WeakValueDictionary automatically evicts
         # entries when a lock is no longer referenced anywhere else, keeping
@@ -262,7 +263,14 @@ class AgentRunner:
             self._track_task(msg.session_key, task)
 
     def stop(self) -> None:
-        """Stop accepting new work and cancel all currently tracked tasks."""
+        """Stop accepting new work and cancel all currently tracked tasks.
+
+        Idempotent — safe to call multiple times (e.g. from signal handler
+        and then again from ``close()``).
+        """
+        if self._stopped:
+            return
+        self._stopped = True
         self._running = False
         logger.info("AgentRunner stopping — cancelling all active tasks")
         self._loop.memory_coordinator.stop()

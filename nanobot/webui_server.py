@@ -376,13 +376,18 @@ def main(argv: list[str] | None = None) -> int:
     upload_dir = Path(args.upload_dir).expanduser().resolve()
 
     handler = partial(DebugWebUiHandler, ui_root=ui_root, upload_dir=upload_dir)
+    ThreadingHTTPServer.allow_reuse_address = True
+    ThreadingHTTPServer.daemon_threads = True
     server = ThreadingHTTPServer((args.host, args.port), handler)
     print(f"nanobot web UI available at http://{args.host}:{args.port}")
     print(f"staging uploads in {upload_dir}")
+
+    import signal
+    signal.signal(signal.SIGINT, lambda *_: server.shutdown())
+    signal.signal(signal.SIGTERM, lambda *_: server.shutdown())
+
     try:
         server.serve_forever()
-    except KeyboardInterrupt:
-        pass
     finally:
         server.server_close()
     return 0
