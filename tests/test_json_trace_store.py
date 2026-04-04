@@ -64,3 +64,51 @@ def test_get_does_not_cross_read_other_session_directory(tmp_path: Path) -> None
     store.save(trace)
 
     assert store.get("ws:chat-b", "trace-shared") is None
+
+
+def test_list_recent_returns_sorted_summaries_for_one_session(tmp_path: Path) -> None:
+    store = JsonTraceStore(tmp_path)
+    older = _make_trace(session_key="ws:chat-1", trace_id="trace-older")
+    older.created_at = "2026-04-04T18:00:00+00:00"
+    older.request_summary = "older"
+    newer = _make_trace(session_key="ws:chat-1", trace_id="trace-newer")
+    newer.created_at = "2026-04-04T19:00:00+00:00"
+    newer.request_summary = "newer"
+    newer.errors = ["oops"]
+    store.save(older)
+    store.save(newer)
+
+    traces = store.list_recent(session_key="ws:chat-1")
+
+    assert [item["trace_id"] for item in traces] == ["trace-newer", "trace-older"]
+    assert traces[0]["session_key"] == "ws:chat-1"
+    assert traces[0]["request_summary"] == "newer"
+    assert traces[0]["error_count"] == 1
+    assert traces[1]["error_count"] == 0
+
+
+def test_list_recent_filters_by_session_key_and_limit(tmp_path: Path) -> None:
+    store = JsonTraceStore(tmp_path)
+    for idx in range(3):
+        trace = _make_trace(session_key="ws:chat-1", trace_id=f"trace-{idx}")
+        trace.created_at = f"2026-04-04T1{idx}:00:00+00:00"
+        store.save(trace)
+    other = _make_trace(session_key="ws:chat-2", trace_id="trace-other")
+    other.created_at = "2026-04-04T22:00:00+00:00"
+    store.save(other)
+
+    traces = store.list_recent(session_key="ws:chat-1", limit=2)
+
+    assert [item["trace_id"] for item in traces] == ["trace-2", "trace-1"]
+    assert {item["session_key"] for item in traces} == {"ws:chat-1"}
+
+
+def test_list_recent_requires_session_key(tmp_path: Path) -> None:
+    store = JsonTraceStore(tmp_path)
+
+    try:
+        store.list_recent(session_key="")  # type: ignore[arg-type]
+    except ValueError as exc:
+        assert "session_key is required" in str(exc)
+    else:
+        raise AssertionError("Expected ValueError for missing session_key")

@@ -28,6 +28,60 @@ class JsonTraceStore:
         safe_trace_id = safe_filename(trace_id)
         return self._get_session_dir(session_key) / f"{safe_trace_id}.json"
 
+    @staticmethod
+    def _read_trace_data(path: Path) -> dict[str, object] | None:
+        """Read one persisted trace JSON payload."""
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except Exception as e:
+            logger.warning("Failed to load trace data from {}: {}", path, e)
+            return None
+        if not isinstance(data, dict):
+            logger.warning("Invalid trace payload in {}: expected object root", path)
+            return None
+        return data
+
+    @staticmethod
+    def _build_summary(data: dict[str, object]) -> dict[str, object]:
+        """Render a lightweight summary payload for recent-trace listing."""
+        errors = data.get("errors")
+        error_count = len(errors) if isinstance(errors, list) else 0
+        return {
+            "trace_id": data.get("trace_id"),
+            "turn_id": data.get("turn_id"),
+            "session_key": data.get("session_key"),
+            "created_at": data.get("created_at"),
+            "request_summary": data.get("request_summary") or "",
+            "completed": bool(data.get("completed")),
+            "error_count": error_count,
+        }
+
+    def list_recent(
+        self,
+        *,
+        session_key: str,
+        limit: int = 50,
+    ) -> list[dict[str, object]]:
+        """List recent persisted trace summaries, newest first."""
+        if not isinstance(session_key, str) or not session_key:
+            raise ValueError("session_key is required for trace listing")
+        if limit <= 0:
+            return []
+
+        summaries: list[dict[str, object]] = []
+        session_dir = self._get_session_dir(session_key)
+        if not session_dir.exists():
+            return []
+
+        for path in sorted(session_dir.glob("*.json")):
+            data = self._read_trace_data(path)
+            if data is None:
+                continue
+            summaries.append(self._build_summary(data))
+
+        summaries.sort(key=lambda item: str(item.get("created_at") or ""), reverse=True)
+        return summaries[:limit]
+
     def save(self, trace: TurnTrace) -> Path:
         """Persist a single trace as a JSON file and return its path."""
         if not isinstance(trace.trace_id, str) or not trace.trace_id:
@@ -48,12 +102,15 @@ class JsonTraceStore:
         if not path.exists():
             return None
 
+        data = self._read_trace_data(path)
+        if data is None:
+            return None
+
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
             return TurnTrace(**data)
         except Exception as e:
             logger.warning(
-                "Failed to load trace {} for session {} from {}: {}",
+                "Failed to decode trace {} for session {} from {}: {}",
                 trace_id, session_key, path, e,
             )
             return None

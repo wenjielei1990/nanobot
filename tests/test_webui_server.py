@@ -8,8 +8,11 @@ from nanobot.webui_server import (
     load_session_payload,
     load_sessions_payload,
     load_settings_payload,
+    load_traces_payload,
     stage_upload,
 )
+from nanobot.core.json_trace_store import JsonTraceStore
+from nanobot.core.turn_trace import TurnTrace
 
 
 def _write_transcript_shard(
@@ -26,6 +29,29 @@ def _write_transcript_shard(
         *[json.dumps(entry, ensure_ascii=False) for entry in entries],
     ]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
+def _write_trace(
+    workspace: Path,
+    *,
+    session_key: str,
+    trace_id: str,
+    created_at: str,
+    request_summary: str,
+) -> None:
+    store = JsonTraceStore(workspace)
+    store.save(
+        TurnTrace(
+            session_key=session_key,
+            channel="ws",
+            chat_id="chat-1",
+            turn_id=f"turn-{trace_id}",
+            trace_id=trace_id,
+            created_at=created_at,
+            request_summary=request_summary,
+            completed=True,
+        )
+    )
 
 
 def test_stage_upload_writes_image_file(tmp_path: Path) -> None:
@@ -234,3 +260,58 @@ def test_load_session_payload_stitches_daily_shards_in_order(tmp_path: Path) -> 
         "day two assistant",
     ]
     assert session["title"] == "day one user"
+
+
+def test_load_traces_payload_lists_recent_traces_for_one_session(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    _write_trace(
+        workspace,
+        session_key="ws:chat-1",
+        trace_id="trace-1",
+        created_at="2026-04-03T18:10:00+00:00",
+        request_summary="first",
+    )
+    _write_trace(
+        workspace,
+        session_key="ws:chat-1",
+        trace_id="trace-2",
+        created_at="2026-04-03T19:10:00+00:00",
+        request_summary="second",
+    )
+
+    payload = load_traces_payload(workspace_path=workspace, session_key="ws:chat-1")
+
+    assert payload["workspace_path"] == str(workspace.resolve())
+    assert [item["trace_id"] for item in payload["traces"]] == ["trace-2", "trace-1"]
+    assert payload["traces"][0]["request_summary"] == "second"
+    assert payload["session_key"] == "ws:chat-1"
+
+
+def test_load_traces_payload_filters_by_session_key(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    _write_trace(
+        workspace,
+        session_key="ws:chat-1",
+        trace_id="trace-1",
+        created_at="2026-04-03T18:10:00+00:00",
+        request_summary="first",
+    )
+    _write_trace(
+        workspace,
+        session_key="ws:chat-2",
+        trace_id="trace-2",
+        created_at="2026-04-03T19:10:00+00:00",
+        request_summary="second",
+    )
+
+    payload = load_traces_payload(workspace_path=workspace, session_key="ws:chat-1", limit=10)
+
+    assert payload["session_key"] == "ws:chat-1"
+    assert [item["trace_id"] for item in payload["traces"]] == ["trace-1"]
+
+
+def test_load_traces_payload_requires_session_key(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+
+    with pytest.raises(ValueError, match="session_key is required"):
+        load_traces_payload(workspace_path=workspace, session_key="")  # type: ignore[arg-type]

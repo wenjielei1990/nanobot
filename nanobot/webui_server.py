@@ -16,6 +16,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.config.loader import get_config_path, load_config
+from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -264,6 +265,28 @@ def load_session_payload(
     }
 
 
+def load_traces_payload(
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+    session_key: str,
+    limit: int = 50,
+) -> dict[str, object]:
+    """Load recent persisted trace summaries for the local debug UI."""
+    if not isinstance(session_key, str) or not session_key:
+        raise ValueError("session_key is required")
+    _, workspace = _resolve_runtime_paths(
+        config_path=config_path,
+        workspace_path=workspace_path,
+    )
+    trace_store = JsonTraceStore(workspace)
+    return {
+        "workspace_path": str(workspace),
+        "session_key": session_key,
+        "traces": trace_store.list_recent(session_key=session_key, limit=limit),
+    }
+
+
 class DebugWebUiHandler(SimpleHTTPRequestHandler):
     """Serve static UI files and stage local debug uploads."""
 
@@ -326,6 +349,23 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
         parsed = urlparse(self.path)
         if parsed.path == "/debug/settings":
             self._send_json(HTTPStatus.OK, load_settings_payload())
+            return
+        if parsed.path == "/debug/traces":
+            query = parse_qs(parsed.query)
+            session_key = (query.get("session_key") or [None])[0]
+            raw_limit = (query.get("limit") or ["50"])[0]
+            if not isinstance(session_key, str) or not session_key:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Missing session_key"})
+                return
+            try:
+                limit = int(raw_limit)
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid limit"})
+                return
+            self._send_json(
+                HTTPStatus.OK,
+                load_traces_payload(session_key=session_key, limit=limit),
+            )
             return
         if parsed.path == "/debug/sessions":
             self._send_json(HTTPStatus.OK, load_sessions_payload())
