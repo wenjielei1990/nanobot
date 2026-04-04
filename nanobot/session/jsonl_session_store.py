@@ -235,6 +235,15 @@ class JsonlSessionStore:
         """Remove a session from the in-memory cache."""
         self._cache.pop(key, None)
 
+    def delete_session(self, key: str) -> bool:
+        """Delete one persisted session checkpoint and invalidate any cached handle."""
+        self.invalidate(key)
+        path = self._get_session_path(key)
+        if not path.exists():
+            return False
+        path.unlink()
+        return True
+
     def reset(self, session: Session) -> None:
         """Reset, persist, and invalidate a session through the store interface."""
         key = session.key

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from collections import deque
 from pathlib import Path
 
@@ -142,3 +143,11 @@ class JsonTraceStore:
                 trace_id, session_key, path, e,
             )
             return None
+
+    def delete_session(self, session_key: str) -> bool:
+        """Delete all persisted trace artifacts for one session."""
+        session_dir = self._get_session_dir(session_key)
+        if not session_dir.exists():
+            return False
+        shutil.rmtree(session_dir)
+        return True

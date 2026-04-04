@@ -303,6 +303,24 @@ function ensureSession(sessionId) {
   }
 }
 
+function removeSessionState(sessionId) {
+  state.sessions = state.sessions.filter((session) => session.id !== sessionId);
+  delete state.messagesBySession[sessionId];
+  delete state.traceSummariesBySession[sessionId];
+  delete state.traceListStatusBySession[sessionId];
+
+  for (const [traceId, trace] of Object.entries(state.tracesById)) {
+    if (trace?.session_key === sessionId) {
+      delete state.tracesById[traceId];
+    }
+  }
+
+  const activeTrace = state.activeTraceId ? state.tracesById[state.activeTraceId] : null;
+  if (!activeTrace || activeTrace.session_key === sessionId) {
+    state.activeTraceId = null;
+  }
+}
+
 function createChat() {
   const nextIndex = state.sessions.length + 1;
   const sessionId = newSessionId();
@@ -335,6 +353,54 @@ function switchChat(sessionId) {
     loadRecoveredSession(sessionId).catch((error) => {
       setChatListStatus("disconnected", error.message || "Failed to load chat history.");
     });
+  }
+}
+
+async function deleteSession(sessionId) {
+  const session = findSession(sessionId);
+  if (!session) {
+    return;
+  }
+
+  const confirmed = window.confirm(
+    `Delete chat "${session.title || sessionId}"?\n\nThis removes transcript history, session checkpoints, and saved traces for this session from the current workspace.`,
+  );
+  if (!confirmed) {
+    return;
+  }
+
+  setChatListStatus("connecting", "Deleting chat...");
+  try {
+    const response = await fetch(`/debug/sessions/${encodeURIComponent(sessionId)}`, {
+      method: "DELETE",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to delete chat (${response.status})`);
+    }
+    await response.json();
+
+    const deletingActive = state.activeSessionId === sessionId;
+    removeSessionState(sessionId);
+    sortSessions();
+    saveState();
+
+    if (!state.sessions.length) {
+      createChat();
+      setChatListStatus("connected", "Chat deleted.");
+      return;
+    }
+
+    if (deletingActive) {
+      switchChat(state.sessions[0].id);
+    } else {
+      render();
+    }
+    setChatListStatus("connected", "Chat deleted.");
+  } catch (error) {
+    setChatListStatus("disconnected", error.message || "Failed to delete chat.");
+    render();
   }
 }
 
@@ -519,17 +585,47 @@ function handleEvent(event) {
 function renderChatList() {
   elements.chatList.innerHTML = "";
   for (const session of state.sessions) {
+    const row = document.createElement("div");
+    row.className = "chat-item-row";
+
     const button = document.createElement("button");
     button.className = `chat-item ${session.id === state.activeSessionId ? "active" : ""}`;
     button.type = "button";
-    button.innerHTML = `
-      <span class="chat-item-title">${session.title}</span>
-      <span class="chat-item-meta">${
-        session.preview || session.updatedAt || session.id
-      }</span>
-    `;
+    const title = document.createElement("span");
+    title.className = "chat-item-title";
+    title.textContent = session.title;
+    button.appendChild(title);
+
+    const meta = document.createElement("span");
+    meta.className = "chat-item-meta";
+    meta.textContent = session.preview || session.updatedAt || session.id;
+    button.appendChild(meta);
     button.addEventListener("click", () => switchChat(session.id));
-    elements.chatList.appendChild(button);
+
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "button button-subtle icon-button chat-delete-btn";
+    deleteBtn.setAttribute("aria-label", `Delete ${session.title}`);
+    deleteBtn.setAttribute("title", "Delete chat");
+    deleteBtn.innerHTML = `
+      <svg class="icon-button-svg" viewBox="0 0 24 24" aria-hidden="true">
+        <path
+          d="M9 4h6l1 2h4v2H4V6h4l1-2Zm-2 6h2v8H7v-8Zm4 0h2v8h-2v-8Zm4 0h2v8h-2v-8Z"
+          fill="currentColor"
+        />
+      </svg>
+    `;
+    deleteBtn.addEventListener("click", (event) => {
+      event.stopPropagation();
+      deleteSession(session.id).catch((error) => {
+        setChatListStatus("disconnected", error.message || "Failed to delete chat.");
+        render();
+      });
+    });
+
+    row.appendChild(button);
+    row.appendChild(deleteBtn);
+    elements.chatList.appendChild(row);
   }
 }
 

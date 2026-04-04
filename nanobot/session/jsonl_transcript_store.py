@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -207,3 +208,11 @@ class JsonlTranscriptStore:
             if isinstance(key, str) and key:
                 keys.append(key)
         return keys
+
+    def delete_session(self, key: str) -> bool:
+        """Delete all transcript shards for one session."""
+        session_dir = self._get_session_dir(key)
+        if not session_dir.exists():
+            return False
+        shutil.rmtree(session_dir)
+        return True

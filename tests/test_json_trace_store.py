@@ -142,3 +142,15 @@ def test_list_recent_requires_session_key(tmp_path: Path) -> None:
         assert "session_key is required" in str(exc)
     else:
         raise AssertionError("Expected ValueError for missing session_key")
+
+
+def test_delete_session_removes_persisted_trace_directory(tmp_path: Path) -> None:
+    store = JsonTraceStore(tmp_path)
+    store.save(_make_trace(session_key="ws:chat-1", trace_id="trace-1"))
+    store.save(_make_trace(session_key="ws:chat-1", trace_id="trace-2"))
+
+    deleted = store.delete_session("ws:chat-1")
+
+    assert deleted is True
+    assert not (tmp_path / "debug" / "traces" / "ws_chat-1").exists()
+    assert store.get("ws:chat-1", "trace-1") is None

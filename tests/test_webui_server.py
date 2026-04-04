@@ -5,6 +5,7 @@ import pytest
 
 from nanobot.webui_server import (
     MAX_UPLOAD_BYTES,
+    delete_session_payload,
     load_session_payload,
     load_sessions_payload,
     load_settings_payload,
@@ -13,6 +14,7 @@ from nanobot.webui_server import (
 )
 from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.turn_trace import TurnTrace
+from nanobot.session.jsonl_session_store import JsonlSessionStore
 
 
 def _write_transcript_shard(
@@ -260,6 +262,55 @@ def test_load_session_payload_stitches_daily_shards_in_order(tmp_path: Path) -> 
         "day two assistant",
     ]
     assert session["title"] == "day one user"
+
+
+def test_delete_session_payload_removes_all_session_artifacts(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    _write_transcript_shard(
+        workspace,
+        "ws:chat-1",
+        "2026-04-03",
+        [
+            {
+                "role": "user",
+                "message_id": "msg-1",
+                "content": "hello",
+                "timestamp": "2026-04-03T18:10:00+00:00",
+            }
+        ],
+    )
+    session_store = JsonlSessionStore(workspace)
+    session = session_store.get_or_create("ws:chat-1")
+    session_store.append_entries(session, [{"role": "user", "content": "hello"}])
+    session_store.save(session)
+    _write_trace(
+        workspace,
+        session_key="ws:chat-1",
+        trace_id="trace-1",
+        created_at="2026-04-03T18:10:00+00:00",
+        request_summary="hello",
+    )
+
+    payload = delete_session_payload("ws:chat-1", workspace_path=workspace)
+
+    assert payload["deleted"] is True
+    assert payload["deleted_transcript"] is True
+    assert payload["deleted_session_checkpoint"] is True
+    assert payload["deleted_traces"] is True
+    assert not (workspace / "transcripts" / "ws_chat-1").exists()
+    assert not (workspace / "sessions" / "ws_chat-1.jsonl").exists()
+    assert not (workspace / "debug" / "traces" / "ws_chat-1").exists()
+
+
+def test_delete_session_payload_is_idempotent_for_missing_session(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+
+    payload = delete_session_payload("ws:missing", workspace_path=workspace)
+
+    assert payload["deleted"] is False
+    assert payload["deleted_transcript"] is False
+    assert payload["deleted_session_checkpoint"] is False
+    assert payload["deleted_traces"] is False
 
 
 def test_load_traces_payload_lists_recent_traces_for_one_session(tmp_path: Path) -> None:

@@ -159,6 +159,13 @@ body {
   overflow-y: auto;
 }
 
+.chat-item-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+}
+
 .chat-item {
   width: 100%;
   padding: 12px 14px;
@@ -192,6 +199,19 @@ body {
   color: var(--muted);
   font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
   font-size: 0.78rem;
+}
+
+.chat-delete-btn {
+  width: 38px;
+  height: auto;
+  min-height: 100%;
+  border-radius: 14px;
+  color: var(--muted);
+}
+
+.chat-delete-btn:hover {
+  border-color: rgba(181, 77, 22, 0.24);
+  color: var(--accent-strong);
 }
 
 .main {

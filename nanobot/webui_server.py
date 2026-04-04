@@ -17,6 +17,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.config.loader import get_config_path, load_config
 from nanobot.core.json_trace_store import JsonTraceStore
+from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
@@ -287,6 +288,38 @@ def load_traces_payload(
     }
 
 
+def delete_session_payload(
+    session_key: str,
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+) -> dict[str, object]:
+    """Delete transcript, checkpoint, and trace artifacts for one session."""
+    if not isinstance(session_key, str) or not session_key:
+        raise ValueError("session_key is required")
+    _, workspace = _resolve_runtime_paths(
+        config_path=config_path,
+        workspace_path=workspace_path,
+    )
+    transcript_store = JsonlTranscriptStore(workspace)
+    session_store = JsonlSessionStore(workspace)
+    trace_store = JsonTraceStore(workspace)
+
+    deleted_transcript = transcript_store.delete_session(session_key)
+    deleted_session_checkpoint = session_store.delete_session(session_key)
+    deleted_traces = trace_store.delete_session(session_key)
+    deleted_any = deleted_transcript or deleted_session_checkpoint or deleted_traces
+
+    return {
+        "workspace_path": str(workspace),
+        "session_key": session_key,
+        "deleted": deleted_any,
+        "deleted_transcript": deleted_transcript,
+        "deleted_session_checkpoint": deleted_session_checkpoint,
+        "deleted_traces": deleted_traces,
+    }
+
+
 class DebugWebUiHandler(SimpleHTTPRequestHandler):
     """Serve static UI files and stage local debug uploads."""
 
@@ -344,6 +377,25 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
                 "content_type": content_type,
             },
         )
+
+    def do_DELETE(self) -> None:  # noqa: N802
+        parsed = urlparse(self.path)
+        if not parsed.path.startswith("/debug/sessions/"):
+            self.send_error(HTTPStatus.NOT_FOUND, "Unknown endpoint")
+            return
+
+        session_key = unquote(parsed.path.removeprefix("/debug/sessions/"))
+        if not session_key:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Missing session key"})
+            return
+
+        try:
+            payload = delete_session_payload(session_key)
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        self._send_json(HTTPStatus.OK, payload)
 
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
