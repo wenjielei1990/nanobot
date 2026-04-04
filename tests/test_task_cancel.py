@@ -203,7 +203,8 @@ class TestDispatch:
         runner, bus = _make_runner()
         order = []
 
-        async def mock_process(m, **kwargs):
+        async def mock_process(m, session, **kwargs):
+            del session, kwargs
             order.append(f"start-{m.content}")
             await asyncio.sleep(0.05)
             order.append(f"end-{m.content}")
@@ -231,7 +232,8 @@ class TestDispatch:
         runner, bus = _make_runner()
         order = []
 
-        async def mock_process(m, **kwargs):
+        async def mock_process(m, session, **kwargs):
+            del session, kwargs
             order.append(f"start-{m.content}")
             await asyncio.sleep(0.05)
             order.append(f"end-{m.content}")
@@ -260,7 +262,8 @@ class TestDispatch:
         del bus
         order = []
 
-        async def mock_process(m, **kwargs):
+        async def mock_process(m, session, **kwargs):
+            del session, kwargs
             order.append(f"start-{m.content}")
             await asyncio.sleep(0.05)
             order.append(f"end-{m.content}")
@@ -285,8 +288,8 @@ class TestDispatch:
         del bus
         seen = {}
 
-        async def mock_process(m, **kwargs):
-            del kwargs
+        async def mock_process(m, session, **kwargs):
+            del session, kwargs
             seen["channel"] = ctx_channel.get()
             seen["chat_id"] = ctx_chat_id.get()
             seen["message_id"] = ctx_message_id.get()

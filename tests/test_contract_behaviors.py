@@ -22,6 +22,7 @@ from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.providers.base import LLMResponse, ToolCallRequest
 from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
+from nanobot.session.recovery_loader import SessionRecoveryLoader
 
 
 class _RecordingTranscriptStore:
@@ -282,6 +283,97 @@ def test_transcript_store_contract_normalizes_timestamps_to_utc_for_sharding(tmp
     assert entries[0]["timestamp"] == "2026-03-28T06:30:00+00:00"
 
 
+def test_session_recovery_loader_recovers_checkpoint_from_transcript(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    session_store = JsonlSessionStore(workspace)
+    transcript_store = JsonlTranscriptStore(workspace)
+    loader = SessionRecoveryLoader(
+        session_store=session_store,
+        transcript_store=transcript_store,
+        recovery_max_messages=10,
+    )
+
+    transcript_store.append_entries(
+        "cli:direct",
+        [
+            {
+                "role": "user",
+                "message_id": "msg-1",
+                "content": "hello from transcript",
+                "timestamp": "2026-03-27T10:00:00+00:00",
+            },
+            {
+                "role": "assistant",
+                "content": "recovered reply",
+                "timestamp": "2026-03-27T10:00:01+00:00",
+            },
+        ],
+    )
+
+    session = session_store.get_or_create("cli:direct")
+    loader.recover(session)
+
+    assert [entry["content"] for entry in session.messages] == [
+        "hello from transcript",
+        "recovered reply",
+    ]
+    assert session.last_consolidated == 0
+
+    reloaded = JsonlSessionStore(workspace).get_or_create("cli:direct")
+    assert [entry["content"] for entry in reloaded.messages] == [
+        "hello from transcript",
+        "recovered reply",
+    ]
+
+
+def test_session_recovery_loader_rebuilds_stale_checkpoint_from_transcript(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    session_store = JsonlSessionStore(workspace)
+    transcript_store = JsonlTranscriptStore(workspace)
+    loader = SessionRecoveryLoader(
+        session_store=session_store,
+        transcript_store=transcript_store,
+        recovery_max_messages=10,
+    )
+
+    session = session_store.get_or_create("cli:direct")
+    session.messages = [
+        {
+            "role": "user",
+            "message_id": "msg-1",
+            "content": "stale user",
+            "timestamp": "2026-03-27T10:00:00+00:00",
+        }
+    ]
+    session_store.save(session)
+
+    transcript_store.append_entries(
+        "cli:direct",
+        [
+            {
+                "role": "user",
+                "message_id": "msg-1",
+                "content": "fresh user",
+                "timestamp": "2026-03-27T10:00:00+00:00",
+            },
+            {
+                "role": "assistant",
+                "content": "fresh assistant",
+                "timestamp": "2026-03-27T10:00:01+00:00",
+            },
+        ],
+    )
+
+    session_store.invalidate("cli:direct")
+    recovered = session_store.get_or_create("cli:direct")
+    loader.recover(recovered)
+
+    assert [entry["content"] for entry in recovered.messages] == [
+        "fresh user",
+        "fresh assistant",
+    ]
+
+
 def test_session_store_contract_physically_compacts_after_consolidation(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     store = JsonlSessionStore(workspace)
@@ -427,16 +519,23 @@ async def test_agent_loop_records_exact_transcript_separately_from_session_check
         transcript_store=transcript_store,
     )
 
+    request = RuntimeRequest(
+        session_key="cli:direct",
+        channel="cli",
+        sender_id="user",
+        chat_id="direct",
+        message_id="",
+        content="hello",
+        timestamp=session_store.get_or_create("cli:direct").updated_at,
+    )
+    session = session_store.get_or_create(request.session_key)
+    SessionRecoveryLoader(
+        session_store=session_store,
+        transcript_store=transcript_store,
+    ).recover(session)
     response = await loop._process_message(
-        RuntimeRequest(
-            session_key="cli:direct",
-            channel="cli",
-            sender_id="user",
-            chat_id="direct",
-            message_id="",
-            content="hello",
-            timestamp=session_store.get_or_create("cli:direct").updated_at,
-        )
+        request,
+        session,
     )
 
     assert response is not None
@@ -473,16 +572,23 @@ async def test_agent_loop_keeps_main_flow_alive_when_turn_ingest_fails(tmp_path:
         memory_backend=backend,
     )
 
+    request = RuntimeRequest(
+        session_key="cli:direct",
+        channel="cli",
+        sender_id="user",
+        chat_id="direct",
+        message_id="",
+        content="hello",
+        timestamp=session_store.get_or_create("cli:direct").updated_at,
+    )
+    session = session_store.get_or_create(request.session_key)
+    SessionRecoveryLoader(
+        session_store=session_store,
+        transcript_store=transcript_store,
+    ).recover(session)
     response = await loop._process_message(
-        RuntimeRequest(
-            session_key="cli:direct",
-            channel="cli",
-            sender_id="user",
-            chat_id="direct",
-            message_id="",
-            content="hello",
-            timestamp=session_store.get_or_create("cli:direct").updated_at,
-        )
+        request,
+        session,
     )
 
     assert response is not None

@@ -99,7 +99,11 @@ class TestMessageToolSuppressLogic:
             mt.set_send_callback(AsyncMock(side_effect=lambda m: sent.append(m)))
 
         msg = InboundMessage(channel="feishu", sender_id="user1", chat_id="chat123", content="Send")
-        result = await loop._process_message(RuntimeRequest.from_inbound(msg))
+        request = RuntimeRequest.from_inbound(msg)
+        result = await loop._process_message(
+            request,
+            loop.session_store.get_or_create(request.session_key),
+        )
 
         assert len(sent) == 1
         assert result is None  # suppressed
@@ -138,7 +142,11 @@ class TestMessageToolSuppressLogic:
         msg = InboundMessage(
             channel="feishu", sender_id="user1", chat_id="chat123", content="Send email"
         )
-        result = await loop._process_message(RuntimeRequest.from_inbound(msg))
+        request = RuntimeRequest.from_inbound(msg)
+        result = await loop._process_message(
+            request,
+            loop.session_store.get_or_create(request.session_key),
+        )
 
         assert len(sent) == 1
         assert sent[0].channel == "email"
@@ -156,7 +164,11 @@ class TestMessageToolSuppressLogic:
         loop.tools.get_definitions = MagicMock(return_value=[])
 
         msg = InboundMessage(channel="feishu", sender_id="user1", chat_id="chat123", content="Hi")
-        result = await loop._process_message(RuntimeRequest.from_inbound(msg))
+        request = RuntimeRequest.from_inbound(msg)
+        result = await loop._process_message(
+            request,
+            loop.session_store.get_or_create(request.session_key),
+        )
 
         assert result is not None
         assert "Hello" in result.content

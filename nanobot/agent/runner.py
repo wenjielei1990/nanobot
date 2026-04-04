@@ -33,6 +33,7 @@ from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.trace_collector import TraceCollector
 from nanobot.core.trace_manager import TraceManager
 from nanobot.core.turn_trace import TurnTrace
+from nanobot.session.recovery_loader import SessionRecoveryLoader
 
 if TYPE_CHECKING:
     from nanobot.agent.subagent import SubagentManager
@@ -60,6 +61,7 @@ class AgentRunner:
         channels_config: "ChannelsConfig | None" = None,
         subagents: "SubagentManager | None" = None,
         mcp_manager: "McpManager | None" = None,
+        session_recovery_loader: SessionRecoveryLoader | None = None,
     ) -> None:
         """Initialize the outer runtime gateway around an ``AgentLoop``.
 
@@ -73,6 +75,10 @@ class AgentRunner:
         self._channels_config = channels_config
         self._subagents = subagents
         self._mcp_manager = mcp_manager
+        self._session_recovery_loader = session_recovery_loader or SessionRecoveryLoader(
+            session_store=self._loop.session_store,
+            transcript_store=self._loop.transcript_store,
+        )
         self._running = False
 
         # Per-session lock pool.  WeakValueDictionary automatically evicts
@@ -201,8 +207,12 @@ class AgentRunner:
             ctx_chat_id.set(request.chat_id)
             ctx_message_id.set(request.message_id)
 
+            session = self._loop.session_store.get_or_create(request.session_key)
+            self._session_recovery_loader.recover(session)
+
             return await self._loop._process_message(
                 request,
+                session,
                 on_progress=on_progress,
                 trace_collector=trace_collector,
             )

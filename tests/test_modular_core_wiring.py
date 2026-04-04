@@ -256,7 +256,11 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
         context_assembler=DefaultContextAssembler(workspace),
     )
 
-    response = await loop._process_message(_make_request("hello"))
+    request = _make_request("hello")
+    response = await loop._process_message(
+        request,
+        loop.session_store.get_or_create(request.session_key),
+    )
 
     assert response is not None
     assert response.content == "done"
@@ -290,7 +294,11 @@ async def test_agent_loop_uses_default_planner_from_injected_default_query(tmp_p
         context_assembler=DefaultContextAssembler(workspace),
     )
 
-    response = await loop._process_message(_make_request("hello"))
+    request = _make_request("hello")
+    response = await loop._process_message(
+        request,
+        loop.session_store.get_or_create(request.session_key),
+    )
 
     assert response is not None
     assert response.content == "done"
@@ -316,7 +324,11 @@ async def test_agent_loop_ingests_completed_turns_into_memory_backend(tmp_path: 
         memory_backend=memory_backend,
     )
 
-    response = await loop._process_message(_make_request("hello"))
+    request = _make_request("hello")
+    response = await loop._process_message(
+        request,
+        loop.session_store.get_or_create(request.session_key),
+    )
     assert response is not None
     assert response.content == "done"
 
@@ -357,7 +369,11 @@ async def test_agent_loop_triggers_consolidation_after_turn_persistence(tmp_path
         side_effect=_record_after_persist
     )
 
-    response = await loop._process_message(_make_request("hello"))
+    request = _make_request("hello")
+    response = await loop._process_message(
+        request,
+        loop.session_store.get_or_create(request.session_key),
+    )
 
     assert response is not None
     assert response.content == "done"

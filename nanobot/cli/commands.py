@@ -315,6 +315,7 @@ def _build_agent_runtime(
     from nanobot.cron.service import CronService
     from nanobot.session.jsonl_session_store import JsonlSessionStore
     from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
+    from nanobot.session.recovery_loader import SessionRecoveryLoader
 
     bus = MessageBus()
     provider = _make_provider(config)
@@ -370,6 +371,13 @@ def _build_agent_runtime(
         transcript_store=transcript_store,
         memory_coordinator=memory_coordinator,
     )
+    session_recovery_loader = SessionRecoveryLoader(
+        session_store=session_store,
+        transcript_store=transcript_store,
+        runtime_context_tag=turn_persistence_pipeline.runtime_context_tag,
+        tool_result_max_chars=turn_persistence_pipeline.tool_result_max_chars,
+        recovery_max_messages=config.agents.defaults.memory_window,
+    )
     agent_loop = AgentLoop(
         provider=provider,
         llm_options=llm_options,
@@ -382,7 +390,14 @@ def _build_agent_runtime(
         memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=turn_persistence_pipeline,
     )
-    runner = AgentRunner(agent_loop, bus, config.channels, subagents, mcp_manager)
+    runner = AgentRunner(
+        agent_loop,
+        bus,
+        config.channels,
+        subagents,
+        mcp_manager,
+        session_recovery_loader=session_recovery_loader,
+    )
 
     return _AgentRuntimeBundle(
         bus=bus,

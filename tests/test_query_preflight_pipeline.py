@@ -216,17 +216,16 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(tmp_path: Path)
         query_preflight_pipeline=pipeline,
     )
 
-    response = await loop._process_message(
-        RuntimeRequest(
-            session_key="cli:direct",
-            channel="cli",
-            sender_id="user",
-            chat_id="direct",
-            message_id="",
-            content="hello",
-            timestamp=session.updated_at,
-        )
+    request = RuntimeRequest(
+        session_key="cli:direct",
+        channel="cli",
+        sender_id="user",
+        chat_id="direct",
+        message_id="",
+        content="hello",
+        timestamp=session.updated_at,
     )
+    response = await loop._process_message(request, session)
 
     assert response is not None
     assert response.content == "done"

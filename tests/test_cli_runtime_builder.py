@@ -43,6 +43,7 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     memory_query_planner = MagicMock(name="memory_query_planner")
     query_preflight_pipeline = MagicMock(name="query_preflight_pipeline")
     memory_coordinator = MagicMock(name="memory_coordinator")
+    session_recovery_loader = MagicMock(name="session_recovery_loader")
     subagents = MagicMock(name="subagents")
     tools = MagicMock(name="tools")
     mcp_manager = MagicMock(name="mcp_manager")
@@ -74,6 +75,10 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
         patch(
             "nanobot.agent.memory_coordinator.MemoryCoordinator",
             return_value=memory_coordinator,
+        ),
+        patch(
+            "nanobot.session.recovery_loader.SessionRecoveryLoader",
+            return_value=session_recovery_loader,
         ),
         patch("nanobot.agent.subagent.SubagentManager", return_value=subagents) as mock_subagents,
         patch("nanobot.agent.tools.factory.build_default_tools", return_value=tools) as mock_tools,
@@ -116,4 +121,11 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     assert loop_kwargs["max_iterations"] == config.agents.defaults.max_tool_iterations
     assert loop_kwargs["llm_options"].model == config.agents.defaults.model
 
-    mock_runner.assert_called_once_with(agent_loop, bus, config.channels, subagents, mcp_manager)
+    mock_runner.assert_called_once_with(
+        agent_loop,
+        bus,
+        config.channels,
+        subagents,
+        mcp_manager,
+        session_recovery_loader=session_recovery_loader,
+    )

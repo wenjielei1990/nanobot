@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import time
-from typing import TYPE_CHECKING, Awaitable, Callable
+from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from loguru import logger
 
@@ -235,6 +235,7 @@ class AgentLoop:
     async def _process_message(
         self,
         request: RuntimeRequest,
+        session: Any,
         on_progress: Callable[[str], Awaitable[None]] | None = None,
         trace_collector: "TraceCollector | None" = None,
     ) -> RuntimeEvent | None:
@@ -243,7 +244,7 @@ class AgentLoop:
         This is the main entry point for the cognitive engine. It is responsible
         for:
         1. eagerly appending accepted user input to the transcript,
-        2. loading the active session checkpoint,
+        2. consuming the already-loaded active session,
         3. running the query preflight pipeline,
         4. executing the LLM/tool loop, and
         5. delegating post-turn persistence to ``TurnPersistencePipeline``.
@@ -264,6 +265,8 @@ class AgentLoop:
             )
             logger.info("Processing message from {}:{}: {}", channel, request.sender_id, preview)
 
+        session_key_value = self.session_store.get_key(session)
+
         if not is_system:
             self.transcript_store.append_user_message(
                 key,
@@ -272,9 +275,6 @@ class AgentLoop:
                 media=list(request.media),
                 timestamp=request.timestamp,
             )
-
-        session = self.session_store.get_or_create(key)
-        session_key_value = self.session_store.get_key(session)
 
         # Reset per-turn tracking via ContextVar (stateless tools read this)
         if not is_system:
