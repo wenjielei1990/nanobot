@@ -89,14 +89,6 @@ class AgentLoop:
     ) -> tuple[str | None, list[str], list[RuntimeMessage]]:
         """Run the internal ReAct loop until completion or iteration cap.
 
-        The loop operates only on canonical ``RuntimeMessage`` objects. On each
-        iteration it:
-        1. normalizes messages for the provider,
-        2. calls the model,
-        3. emits optional progress callbacks,
-        4. executes tool calls and appends tool results, or
-        5. finalizes with a plain assistant response.
-
         Returns a tuple of ``(final_content, tools_used, messages)`` where
         ``messages`` is the fully-expanded runtime transcript for the completed
         turn.
@@ -110,96 +102,23 @@ class AgentLoop:
         while iteration < self.max_iterations:
             iteration += 1
 
-            provider_messages = MessageNormalizer.to_provider_messages(messages)
-            provider_started = time.perf_counter()
-
-            response = await self.provider.chat_with_retry(
-                messages=provider_messages,
-                tools=tool_definitions,
-                model=self.llm_options.model,
-                temperature=self.llm_options.temperature,
-                max_tokens=self.llm_options.max_tokens,
-                reasoning_effort=self.llm_options.reasoning_effort,
-            )
-            provider_latency_ms = (time.perf_counter() - provider_started) * 1000
+            response, provider_latency_ms = await self._call_provider(messages, tool_definitions)
             if trace_collector is not None:
-                trace_collector.record_provider_call(
-                    iteration=iteration,
-                    provider_name=self.provider.__class__.__name__,
-                    model=self.llm_options.model,
-                    max_tokens=self.llm_options.max_tokens,
-                    temperature=self.llm_options.temperature,
-                    reasoning_effort=self.llm_options.reasoning_effort,
-                    tool_count=len(tool_definitions),
-                    response=response,
-                    latency_ms=provider_latency_ms,
+                self._record_provider_trace(
+                    trace_collector, iteration, tool_definitions, response, provider_latency_ms,
                 )
 
             if response.has_tool_calls:
                 if on_progress:
-                    thoughts = [
-                        strip_think(response.content),
-                        response.reasoning_content,
-                        *(
-                            f"Thinking [{b.get('signature', '...')}]:\n{b.get('thought', '...')}"
-                            for b in (response.thinking_blocks or [])
-                            if isinstance(b, dict) and "signature" in b
-                        ),
-                    ]
-                    combined_thoughts = "\n\n".join(filter(None, thoughts))
-                    if combined_thoughts:
-                        await on_progress(combined_thoughts)
-                    await on_progress(format_tool_hint(response.tool_calls), tool_hint=True)
+                    await self._emit_thinking_progress(response, on_progress)
 
-                tool_call_dicts = [
-                    {
-                        "id": tc.id,
-                        "type": "function",
-                        "function": {
-                            "name": tc.name,
-                            "arguments": json.dumps(tc.arguments, ensure_ascii=False),
-                        },
-                    }
-                    for tc in response.tool_calls
-                ]
-                messages = self.context_assembler.add_runtime_assistant_message(
-                    messages,
-                    response.content,
-                    tool_call_dicts,
-                    reasoning_content=response.reasoning_content,
-                    thinking_blocks=response.thinking_blocks,
+                messages = self._append_assistant_tool_calls(
+                    messages, response)
+                messages = await self._execute_tool_calls(
+                    response.tool_calls, messages, tools_used, iteration, trace_collector,
                 )
-
-                for tool_call in response.tool_calls:
-                    tools_used.append(tool_call.name)
-                    args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
-                    logger.info("Tool call: {}({})", tool_call.name, args_str[:200])
-                    tool_started = time.perf_counter()
-                    try:
-                        result = await self.tools.execute(tool_call.name, tool_call.arguments)
-                    except Exception as exc:
-                        if trace_collector is not None:
-                            trace_collector.record_tool_step(
-                                iteration=iteration,
-                                tool_call=tool_call,
-                                duration_ms=(time.perf_counter() - tool_started) * 1000,
-                                error=str(exc),
-                            )
-                        raise
-                    if trace_collector is not None:
-                        trace_collector.record_tool_step(
-                            iteration=iteration,
-                            tool_call=tool_call,
-                            duration_ms=(time.perf_counter() - tool_started) * 1000,
-                            result=result,
-                        )
-                    messages = self.context_assembler.add_runtime_tool_result(
-                        messages, tool_call.id, tool_call.name, result
-                    )
             else:
                 clean = strip_think(response.content)
-                # Don't persist error responses to session history — they can
-                # poison the context and cause permanent 400 loops (#1303).
                 if response.finish_reason == "error":
                     logger.error("LLM returned error: {}", (clean or "")[:200])
                     final_content = clean or "Sorry, I encountered an error calling the AI model."
@@ -221,6 +140,126 @@ class AgentLoop:
             )
 
         return final_content, tools_used, messages
+
+    async def _call_provider(
+        self,
+        messages: list[RuntimeMessage],
+        tool_definitions: list[dict[str, object]],
+    ) -> tuple[Any, float]:
+        """Call the LLM provider and return (response, latency_ms)."""
+        provider_messages = MessageNormalizer.to_provider_messages(messages)
+        started = time.perf_counter()
+        response = await self.provider.chat_with_retry(
+            messages=provider_messages,
+            tools=tool_definitions,
+            model=self.llm_options.model,
+            temperature=self.llm_options.temperature,
+            max_tokens=self.llm_options.max_tokens,
+            reasoning_effort=self.llm_options.reasoning_effort,
+        )
+        return response, (time.perf_counter() - started) * 1000
+
+    def _record_provider_trace(
+        self,
+        trace_collector: "TraceCollector",
+        iteration: int,
+        tool_definitions: list[dict[str, object]],
+        response: Any,
+        latency_ms: float,
+    ) -> None:
+        trace_collector.record_provider_call(
+            iteration=iteration,
+            provider_name=self.provider.__class__.__name__,
+            model=self.llm_options.model,
+            max_tokens=self.llm_options.max_tokens,
+            temperature=self.llm_options.temperature,
+            reasoning_effort=self.llm_options.reasoning_effort,
+            tool_count=len(tool_definitions),
+            response=response,
+            latency_ms=latency_ms,
+        )
+
+    @staticmethod
+    async def _emit_thinking_progress(
+        response: Any,
+        on_progress: Callable[..., Awaitable[None]],
+    ) -> None:
+        """Send intermediate thinking/reasoning content to the progress callback."""
+        thoughts = [
+            strip_think(response.content),
+            response.reasoning_content,
+            *(
+                f"Thinking [{b.get('signature', '...')}]:\n{b.get('thought', '...')}"
+                for b in (response.thinking_blocks or [])
+                if isinstance(b, dict) and "signature" in b
+            ),
+        ]
+        combined = "\n\n".join(filter(None, thoughts))
+        if combined:
+            await on_progress(combined)
+        await on_progress(format_tool_hint(response.tool_calls), tool_hint=True)
+
+    def _append_assistant_tool_calls(
+        self,
+        messages: list[RuntimeMessage],
+        response: Any,
+    ) -> list[RuntimeMessage]:
+        """Append the assistant message with tool calls to the runtime transcript."""
+        tool_call_dicts = [
+            {
+                "id": tc.id,
+                "type": "function",
+                "function": {
+                    "name": tc.name,
+                    "arguments": json.dumps(tc.arguments, ensure_ascii=False),
+                },
+            }
+            for tc in response.tool_calls
+        ]
+        return self.context_assembler.add_runtime_assistant_message(
+            messages,
+            response.content,
+            tool_call_dicts,
+            reasoning_content=response.reasoning_content,
+            thinking_blocks=response.thinking_blocks,
+        )
+
+    async def _execute_tool_calls(
+        self,
+        tool_calls: list[Any],
+        messages: list[RuntimeMessage],
+        tools_used: list[str],
+        iteration: int,
+        trace_collector: "TraceCollector | None",
+    ) -> list[RuntimeMessage]:
+        """Execute each tool call sequentially and append results to messages."""
+        for tool_call in tool_calls:
+            tools_used.append(tool_call.name)
+            args_str = json.dumps(tool_call.arguments, ensure_ascii=False)
+            logger.info("Tool call: {}({})", tool_call.name, args_str[:200])
+            started = time.perf_counter()
+            try:
+                result = await self.tools.execute(tool_call.name, tool_call.arguments)
+            except Exception as exc:
+                if trace_collector is not None:
+                    trace_collector.record_tool_step(
+                        iteration=iteration,
+                        tool_call=tool_call,
+                        duration_ms=(time.perf_counter() - started) * 1000,
+                        error=str(exc),
+                    )
+                raise
+            if trace_collector is not None:
+                trace_collector.record_tool_step(
+                    iteration=iteration,
+                    tool_call=tool_call,
+                    duration_ms=(time.perf_counter() - started) * 1000,
+                    result=result,
+                )
+            messages = self.context_assembler.add_runtime_tool_result(
+                messages, tool_call.id, tool_call.name, result
+            )
+        return messages
 
     # ------------------------------------------------------------------
     # Core message processing
@@ -253,9 +292,11 @@ class AgentLoop:
             logger.info("Processing system message from {}", request.sender_id)
         else:
             preview = (
-                request.content[:80] + "..." if len(request.content) > 80 else request.content
+                request.content[:80] +
+                "..." if len(request.content) > 80 else request.content
             )
-            logger.info("Processing message from {}:{}: {}", channel, request.sender_id, preview)
+            logger.info("Processing message from {}:{}: {}",
+                        channel, request.sender_id, preview)
 
         session_key_value = session.key
 
@@ -298,8 +339,10 @@ class AgentLoop:
         if ctx_msg_sent_in_turn.get():
             return None
 
-        preview = final_content[:120] + "..." if len(final_content) > 120 else final_content
-        logger.info("Response to {}:{}: {}", channel, request.sender_id, preview)
+        preview = final_content[:120] + \
+            "..." if len(final_content) > 120 else final_content
+        logger.info("Response to {}:{}: {}", channel,
+                    request.sender_id, preview)
         return RuntimeEvent(
             event_type="assistant.final",
             channel=channel,
