@@ -217,7 +217,7 @@ function saveState() {
 }
 
 function newSessionId() {
-  return `debug-${randomId()}`;
+  return `session-${randomId()}`;
 }
 
 function sortSessions() {
