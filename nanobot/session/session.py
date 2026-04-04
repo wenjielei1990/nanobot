@@ -10,7 +10,8 @@ class Session:
     """
     A conversation session.
 
-    Stores the active session state used for L1 history and persistence.
+    Stores the active session state used for L1 history and checkpointing.
+    Full durable history lives in transcript storage.
 
     During normal turns, new messages append to ``messages``.
     After successful consolidation, older consolidated prefixes may be

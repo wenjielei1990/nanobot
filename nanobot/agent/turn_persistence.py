@@ -12,7 +12,7 @@ from nanobot.core.runtime_request import RuntimeRequest
 
 
 class TurnPersistencePipeline:
-    """Persist a completed turn into transcript, session, and memory layers."""
+    """Persist a completed turn into transcript, session checkpoint, and memory layers."""
 
     def __init__(
         self,

@@ -473,6 +473,49 @@ def test_session_store_contract_physically_compacts_after_consolidation(tmp_path
     assert reloaded.messages[-1]["content"] == "msg59"
 
 
+def test_session_store_contract_saves_bounded_tail_checkpoint(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    store = JsonlSessionStore(workspace, checkpoint_max_messages=8)
+    session = store.get_or_create("cli:direct")
+
+    store.append_entries(
+        session,
+        [
+            {
+                "role": "user",
+                "content": f"msg{i}",
+                "timestamp": f"2026-03-27T10:{i:02d}:00",
+            }
+            for i in range(20)
+        ],
+    )
+    session.last_consolidated = 15
+    store.save(session)
+
+    store.invalidate("cli:direct")
+    reloaded = store.get_or_create("cli:direct")
+
+    assert len(reloaded.messages) == 8
+    assert [entry["content"] for entry in reloaded.messages] == [
+        "msg12",
+        "msg13",
+        "msg14",
+        "msg15",
+        "msg16",
+        "msg17",
+        "msg18",
+        "msg19",
+    ]
+    assert reloaded.last_consolidated == 3
+    assert [entry["content"] for entry in store.get_history(reloaded, max_messages=20)] == [
+        "msg15",
+        "msg16",
+        "msg17",
+        "msg18",
+        "msg19",
+    ]
+
+
 def test_session_store_contract_preserves_history_view_across_physical_compaction(
     tmp_path: Path,
 ) -> None:

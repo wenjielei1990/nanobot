@@ -1,7 +1,6 @@
 """JSONL-backed active session checkpoint store."""
 
 import json
-import shutil
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -18,25 +17,21 @@ class JsonlSessionStore:
     """
     Default JSONL-backed active session checkpoint store.
 
-    Active session checkpoints are stored as JSONL files in the sessions directory.
-    Full exact history is handled separately by transcript storage.
+    Active session checkpoints are stored as bounded JSONL tails in the
+    sessions directory. Full exact history is handled separately by
+    transcript storage.
     """
 
-    def __init__(self, workspace: Path):
+    def __init__(self, workspace: Path, *, checkpoint_max_messages: int = 500):
         self.workspace = workspace
         self.sessions_dir = ensure_dir(self.workspace / "sessions")
-        self.legacy_sessions_dir = Path.home() / ".nanobot" / "sessions"
+        self.checkpoint_max_messages = max(0, checkpoint_max_messages)
         self._cache: dict[str, Session] = {}
 
     def _get_session_path(self, key: str) -> Path:
         """Get the file path for a session."""
         safe_key = safe_filename(key.replace(":", "_"))
         return self.sessions_dir / f"{safe_key}.jsonl"
-
-    def _get_legacy_session_path(self, key: str) -> Path:
-        """Legacy global session path (~/.nanobot/sessions/)."""
-        safe_key = safe_filename(key.replace(":", "_"))
-        return self.legacy_sessions_dir / f"{safe_key}.jsonl"
 
     def get_or_create(self, key: str) -> Session:
         """
@@ -152,21 +147,13 @@ class JsonlSessionStore:
         """Load a session from disk."""
         path = self._get_session_path(key)
         if not path.exists():
-            legacy_path = self._get_legacy_session_path(key)
-            if legacy_path.exists():
-                try:
-                    shutil.move(str(legacy_path), str(path))
-                    logger.info("Migrated session {} from legacy path", key)
-                except Exception:
-                    logger.exception("Failed to migrate session {}", key)
-
-        if not path.exists():
             return None
 
         try:
             messages = []
             metadata = {}
             created_at = None
+            updated_at = None
             last_consolidated = 0
 
             with open(path, encoding="utf-8") as f:
@@ -184,24 +171,44 @@ class JsonlSessionStore:
                             if data.get("created_at")
                             else None
                         )
+                        updated_at = (
+                            datetime.fromisoformat(data["updated_at"])
+                            if data.get("updated_at")
+                            else None
+                        )
                         last_consolidated = data.get("last_consolidated", 0)
                     else:
                         messages.append(data)
 
+            normalized_last_consolidated = max(0, min(int(last_consolidated), len(messages)))
+            now = datetime.now(timezone.utc)
             return Session(
                 key=key,
                 messages=messages,
-                created_at=created_at or datetime.now(timezone.utc),
+                created_at=created_at or now,
+                updated_at=updated_at or created_at or now,
                 metadata=metadata,
-                last_consolidated=last_consolidated,
+                last_consolidated=normalized_last_consolidated,
             )
         except Exception as e:
             logger.warning("Failed to load session {}: {}", key, e)
             return None
 
+    def _build_checkpoint_payload(self, session: Session) -> tuple[list[dict[str, object]], int]:
+        """Build the bounded checkpoint tail and relative consolidation cursor."""
+        if self.checkpoint_max_messages <= 0:
+            return [], 0
+
+        start = max(0, len(session.messages) - self.checkpoint_max_messages)
+        checkpoint_messages = list(session.messages[start:])
+        checkpoint_last_consolidated = max(session.last_consolidated - start, 0)
+        checkpoint_last_consolidated = min(checkpoint_last_consolidated, len(checkpoint_messages))
+        return checkpoint_messages, checkpoint_last_consolidated
+
     def save(self, session: Session) -> None:
-        """Save a session to disk."""
+        """Save a bounded active-session checkpoint to disk."""
         path = self._get_session_path(session.key)
+        checkpoint_messages, checkpoint_last_consolidated = self._build_checkpoint_payload(session)
 
         with open(path, "w", encoding="utf-8") as f:
             metadata_line = {
@@ -210,10 +217,12 @@ class JsonlSessionStore:
                 "created_at": session.created_at.isoformat(),
                 "updated_at": session.updated_at.isoformat(),
                 "metadata": session.metadata,
-                "last_consolidated": session.last_consolidated,
+                "last_consolidated": checkpoint_last_consolidated,
+                "checkpoint_message_count": len(checkpoint_messages),
+                "checkpoint_max_messages": self.checkpoint_max_messages,
             }
             f.write(json.dumps(metadata_line, ensure_ascii=False) + "\n")
-            for msg in session.messages:
+            for msg in checkpoint_messages:
                 f.write(json.dumps(msg, ensure_ascii=False) + "\n")
 
         self._cache[session.key] = session

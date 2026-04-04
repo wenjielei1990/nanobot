@@ -124,6 +124,7 @@ class TestSessionLastConsolidated:
         session1.last_consolidated = 15
         manager.save(session1)
 
+        manager.invalidate("test:persist")
         session2 = manager.get_or_create("test:persist")
         assert session2.last_consolidated == 15
         assert len(session2.messages) == 20
@@ -206,6 +207,7 @@ class TestSessionPersistence:
         session1 = create_session_with_messages("test:persistence", 20)
         temp_manager.save(session1)
 
+        temp_manager.invalidate("test:persistence")
         session2 = temp_manager.get_or_create("test:persistence")
         assert len(session2.messages) == 20
         assert session2.messages[0]["content"] == "msg0"
@@ -216,6 +218,7 @@ class TestSessionPersistence:
         session1 = create_session_with_messages("test:reload", 30)
         temp_manager.save(session1)
 
+        temp_manager.invalidate("test:reload")
         session2 = temp_manager.get_or_create("test:reload")
         history = session2.get_history(max_messages=10)
         assert len(history) == 10
