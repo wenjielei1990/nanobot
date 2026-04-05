@@ -41,7 +41,7 @@ class MemoryCapabilities:
 
 
 @dataclass
-class MemoryQuery:
+class MemoryRetrievalPlan:
     """Read-policy envelope for external memory fetches."""
 
     mode: str = "l2_only"
@@ -146,7 +146,7 @@ class MemoryBackend(Protocol):
         session_key: str,
         user_text: str,
         l1_history: list[dict[str, Any]],
-        query: MemoryQuery | None = None,
+        plan: MemoryRetrievalPlan | None = None,
     ) -> list[MemoryItem]: ...
 
     async def ingest_turns(
@@ -167,7 +167,7 @@ class MemoryBackend(Protocol):
     ) -> bool: ...
 
 
-class MemoryQueryPlanner(Protocol):
+class MemoryRetrievalPlanner(Protocol):
     """Per-turn retrieval decision contract for external memory reads."""
 
     def plan(
@@ -176,7 +176,7 @@ class MemoryQueryPlanner(Protocol):
         session_key: str,
         user_text: str,
         l1_history: list[dict[str, Any]],
-    ) -> MemoryQuery: ...
+    ) -> MemoryRetrievalPlan: ...
 
 
 class ContextAssembler(Protocol):

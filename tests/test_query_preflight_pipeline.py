@@ -12,7 +12,7 @@ from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import LLMOptions, MemoryItem, MemoryQuery
+from nanobot.core.contracts import LLMOptions, MemoryItem, MemoryRetrievalPlan
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.providers.base import LLMResponse
@@ -76,14 +76,14 @@ class _FakeMemoryBackend:
         del kwargs
 
 
-class _FakeMemoryQueryPlanner:
-    def __init__(self, query: MemoryQuery) -> None:
-        self.query = query
+class _FakeMemoryRetrievalPlanner:
+    def __init__(self, plan: MemoryRetrievalPlan) -> None:
+        self.plan_result = plan
         self.calls: list[dict] = []
 
-    def plan(self, **kwargs) -> MemoryQuery:
+    def plan(self, **kwargs) -> MemoryRetrievalPlan:
         self.calls.append(kwargs)
-        return self.query
+        return self.plan_result
 
 
 class _FakeQueryPreflightPipeline:
@@ -145,11 +145,11 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
             "timestamp": "2026-04-02T10:00:00",
         }
     ]
-    planner = _FakeMemoryQueryPlanner(MemoryQuery(mode="l2_l3", top_k=3))
+    planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_l3", top_k=3))
     backend = _FakeMemoryBackend([MemoryItem(text="## Long-term Memory\nremember this")])
     pipeline = QueryPreflightPipeline(
         session_store=store,
-        memory_query_planner=planner,
+        memory_retrieval_planner=planner,
         memory_backend=backend,
         context_assembler=DefaultContextAssembler(workspace),
         memory_window=20,
@@ -170,7 +170,7 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
     )
 
     assert prepared.history == store.get_history(session, max_messages=20)
-    assert prepared.memory_query is planner.query
+    assert prepared.memory_retrieval_plan is planner.plan_result
     assert prepared.external_memory == backend.items
     assert prepared.runtime_messages[0].role == "system"
     assert prepared.runtime_messages[-1].role == "user"
@@ -181,7 +181,7 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
         "external_memory_fetch",
         "context_assembly",
     ]
-    assert prepared.metadata["memory_query_mode"] == "l2_l3"
+    assert prepared.metadata["memory_retrieval_plan_mode"] == "l2_l3"
     assert prepared.metadata["external_memory_count"] == 1
 
 
@@ -199,7 +199,7 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(tmp_path: Path)
             session=session,
             session_key="cli:direct",
             history=[],
-            memory_query=MemoryQuery(),
+            memory_retrieval_plan=MemoryRetrievalPlan(),
             external_memory=[],
             runtime_messages=[RuntimeMessage(role="user", content="hello")],
             metadata={"stages": ["injected"]},

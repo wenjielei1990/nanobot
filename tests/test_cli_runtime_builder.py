@@ -41,7 +41,7 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     trace_store = MagicMock(name="trace_store")
     context_assembler = MagicMock(name="context_assembler")
     memory_backend = MagicMock(name="memory_backend")
-    memory_query_planner = MagicMock(name="memory_query_planner")
+    memory_retrieval_planner = MagicMock(name="memory_retrieval_planner")
     query_preflight_pipeline = MagicMock(name="query_preflight_pipeline")
     memory_coordinator = MagicMock(name="memory_coordinator")
     session_recovery_loader = MagicMock(name="session_recovery_loader")
@@ -67,8 +67,8 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
         ),
         patch("nanobot.agent.memory.FileMemoryBackend", return_value=memory_backend),
         patch(
-            "nanobot.agent.memory_planner.DefaultMemoryQueryPlanner",
-            return_value=memory_query_planner,
+            "nanobot.agent.memory_planner.DefaultMemoryRetrievalPlanner",
+            return_value=memory_retrieval_planner,
         ),
         patch(
             "nanobot.agent.query_preflight.QueryPreflightPipeline",

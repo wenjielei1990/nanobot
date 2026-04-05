@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import re
 
-from nanobot.core.contracts import MemoryQuery
+from nanobot.core.contracts import MemoryRetrievalPlan
 
 
-class DefaultMemoryQueryPlanner:
-    """Minimal per-turn planner that returns the configured default query."""
+class DefaultMemoryRetrievalPlanner:
+    """Minimal per-turn planner that returns the configured default plan."""
 
-    def __init__(self, default_query: MemoryQuery | None = None):
-        self.default_query = default_query or MemoryQuery()
+    def __init__(self, default_plan: MemoryRetrievalPlan | None = None):
+        self.default_plan = default_plan or MemoryRetrievalPlan()
 
     def plan(
         self,
@@ -19,16 +19,16 @@ class DefaultMemoryQueryPlanner:
         session_key: str,
         user_text: str,
         l1_history: list[dict[str, object]],
-    ) -> MemoryQuery:
+    ) -> MemoryRetrievalPlan:
         del session_key, user_text, l1_history
-        return MemoryQuery(
-            mode=self.default_query.mode,
-            top_k=self.default_query.top_k,
-            metadata=dict(self.default_query.metadata),
+        return MemoryRetrievalPlan(
+            mode=self.default_plan.mode,
+            top_k=self.default_plan.top_k,
+            metadata=dict(self.default_plan.metadata),
         )
 
 
-class HeuristicMemoryQueryPlanner(DefaultMemoryQueryPlanner):
+class HeuristicMemoryRetrievalPlanner(DefaultMemoryRetrievalPlanner):
     """Cue-based planner that selectively expands retrieval scope."""
 
     _HARD_RECALL_CUES = (
@@ -166,24 +166,24 @@ class HeuristicMemoryQueryPlanner(DefaultMemoryQueryPlanner):
         session_key: str,
         user_text: str,
         l1_history: list[dict[str, object]],
-    ) -> MemoryQuery:
-        """Return a per-turn retrieval query using conservative recall heuristics.
+    ) -> MemoryRetrievalPlan:
+        """Return a per-turn retrieval plan using conservative recall heuristics.
 
-        Most turns stay on the default query. We only expand to `l2_l3` when the
+        Most turns stay on the default plan. We only expand to `l2_l3` when the
         user explicitly signals recall, prior discussion, or longer-range
         temporal lookup.
         """
         del session_key
-        base_query = super().plan(session_key="", user_text="", l1_history=[])
-        metadata = dict(base_query.metadata)
+        base_plan = super().plan(session_key="", user_text="", l1_history=[])
+        metadata = dict(base_plan.metadata)
         normalized = self._normalize(user_text)
         history_text = self._recent_history_text(l1_history)
         overlap_terms = self._extract_terms(user_text) & self._extract_terms(history_text)
 
-        mode = base_query.mode
+        mode = base_plan.mode
         if mode != "l2_l3" and self._contains_any(normalized, self._HARD_RECALL_CUES):
             mode = "l2_l3"
-            metadata["planner"] = "heuristic_memory_query_planner"
+            metadata["planner"] = "heuristic_memory_retrieval_planner"
             metadata["planner_trigger"] = "hard_recall_cue"
         elif (
             mode != "l2_l3"
@@ -191,7 +191,7 @@ class HeuristicMemoryQueryPlanner(DefaultMemoryQueryPlanner):
             and not overlap_terms
         ):
             mode = "l2_l3"
-            metadata["planner"] = "heuristic_memory_query_planner"
+            metadata["planner"] = "heuristic_memory_retrieval_planner"
             metadata["planner_trigger"] = "soft_recall_without_l1_match"
         elif (
             mode != "l2_l3"
@@ -199,11 +199,11 @@ class HeuristicMemoryQueryPlanner(DefaultMemoryQueryPlanner):
             and not overlap_terms
         ):
             mode = "l2_l3"
-            metadata["planner"] = "heuristic_memory_query_planner"
+            metadata["planner"] = "heuristic_memory_retrieval_planner"
             metadata["planner_trigger"] = "unresolved_reference"
 
-        return MemoryQuery(
+        return MemoryRetrievalPlan(
             mode=mode,
-            top_k=base_query.top_k,
+            top_k=base_plan.top_k,
             metadata=metadata,
         )

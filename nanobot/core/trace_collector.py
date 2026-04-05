@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from nanobot.core.contracts import MemoryItem, MemoryQuery
+from nanobot.core.contracts import MemoryItem, MemoryRetrievalPlan
 from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.core.runtime_messages import MessageNormalizer
 from nanobot.core.runtime_request import RuntimeRequest
@@ -32,13 +32,13 @@ def _preview_value(value: Any, *, limit: int = 240) -> str:
     return _preview_text(rendered, limit=limit)
 
 
-def _serialize_memory_query(query: MemoryQuery | None) -> dict[str, Any] | None:
-    if query is None:
+def _serialize_memory_retrieval_plan(plan: MemoryRetrievalPlan | None) -> dict[str, Any] | None:
+    if plan is None:
         return None
     return {
-        "mode": query.mode,
-        "top_k": query.top_k,
-        "metadata": dict(query.metadata),
+        "mode": plan.mode,
+        "top_k": plan.top_k,
+        "metadata": dict(plan.metadata),
     }
 
 
@@ -100,7 +100,9 @@ class TraceCollector:
         self._trace.preflight = {
             "history_count": len(prepared_turn.history),
             "history_messages": [dict(message) for message in prepared_turn.history],
-            "memory_query": _serialize_memory_query(prepared_turn.memory_query),
+            "memory_retrieval_plan": _serialize_memory_retrieval_plan(
+                prepared_turn.memory_retrieval_plan
+            ),
             "external_memory_count": len(prepared_turn.external_memory),
             "external_memory_items": _serialize_memory_items(prepared_turn.external_memory),
             "runtime_message_count": len(prepared_turn.runtime_messages),

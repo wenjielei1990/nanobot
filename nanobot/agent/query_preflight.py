@@ -10,8 +10,8 @@ from nanobot.core.contracts import (
     ContextAssembler,
     MemoryBackend,
     MemoryItem,
-    MemoryQuery,
-    MemoryQueryPlanner,
+    MemoryRetrievalPlan,
+    MemoryRetrievalPlanner,
     SessionStore,
 )
 from nanobot.core.runtime_request import RuntimeRequest
@@ -35,7 +35,7 @@ class QueryPreflightState:
     """Mutable state accumulated while preparing a turn."""
 
     history: list[dict[str, Any]] = field(default_factory=list)
-    memory_query: MemoryQuery | None = None
+    memory_retrieval_plan: MemoryRetrievalPlan | None = None
     external_memory: list[MemoryItem] = field(default_factory=list)
     runtime_messages: list[RuntimeMessage] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=lambda: {"stages": []})
@@ -48,7 +48,7 @@ class PreparedQueryTurn:
     session: Any
     session_key: str
     history: list[dict[str, Any]]
-    memory_query: MemoryQuery | None
+    memory_retrieval_plan: MemoryRetrievalPlan | None
     external_memory: list[MemoryItem]
     runtime_messages: list[RuntimeMessage]
     metadata: dict[str, Any] = field(default_factory=dict)
@@ -61,13 +61,13 @@ class QueryPreflightPipeline:
         self,
         *,
         session_store: SessionStore,
-        memory_query_planner: MemoryQueryPlanner,
+        memory_retrieval_planner: MemoryRetrievalPlanner,
         memory_backend: MemoryBackend,
         context_assembler: ContextAssembler,
         memory_window: int,
     ) -> None:
         self.session_store = session_store
-        self.memory_query_planner = memory_query_planner
+        self.memory_retrieval_planner = memory_retrieval_planner
         self.memory_backend = memory_backend
         self.context_assembler = context_assembler
         self.memory_window = memory_window
@@ -106,7 +106,7 @@ class QueryPreflightPipeline:
             session=preflight_input.session,
             session_key=preflight_input.request.session_key,
             history=list(state.history),
-            memory_query=state.memory_query,
+            memory_retrieval_plan=state.memory_retrieval_plan,
             external_memory=list(state.external_memory),
             runtime_messages=list(state.runtime_messages),
             metadata=dict(state.metadata),
@@ -147,14 +147,14 @@ class QueryPreflightPipeline:
         preflight_input: QueryPreflightInput,
         state: QueryPreflightState,
     ) -> None:
-        state.memory_query = self.memory_query_planner.plan(
+        state.memory_retrieval_plan = self.memory_retrieval_planner.plan(
             session_key=preflight_input.request.session_key,
             user_text=preflight_input.request.content,
             l1_history=state.history,
         )
-        if state.memory_query is not None:
-            state.metadata["memory_query_mode"] = state.memory_query.mode
-            state.metadata["memory_query_top_k"] = state.memory_query.top_k
+        if state.memory_retrieval_plan is not None:
+            state.metadata["memory_retrieval_plan_mode"] = state.memory_retrieval_plan.mode
+            state.metadata["memory_retrieval_plan_top_k"] = state.memory_retrieval_plan.top_k
 
     def _run_external_memory_fetch_stage(
         self,
@@ -165,7 +165,7 @@ class QueryPreflightPipeline:
             session_key=preflight_input.request.session_key,
             user_text=preflight_input.request.content,
             l1_history=state.history,
-            query=state.memory_query,
+            plan=state.memory_retrieval_plan,
         )
         state.metadata["external_memory_count"] = len(state.external_memory)
 

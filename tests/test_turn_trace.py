@@ -14,7 +14,7 @@ from nanobot.agent.tools.base import Tool
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import LLMOptions, MemoryItem, MemoryQuery
+from nanobot.core.contracts import LLMOptions, MemoryItem, MemoryRetrievalPlan
 from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.core.runtime_messages import RuntimeMessage, create_message_uuid
@@ -80,13 +80,13 @@ class _FakeMemoryBackend:
         del kwargs
 
 
-class _FakeMemoryQueryPlanner:
-    def __init__(self, query: MemoryQuery) -> None:
-        self.query = query
+class _FakeMemoryRetrievalPlanner:
+    def __init__(self, plan: MemoryRetrievalPlan) -> None:
+        self.plan_result = plan
 
-    def plan(self, **kwargs) -> MemoryQuery:
+    def plan(self, **kwargs) -> MemoryRetrievalPlan:
         del kwargs
-        return self.query
+        return self.plan_result
 
 
 class _EchoTool(Tool):
@@ -164,11 +164,11 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     store = _FakeSessionStore()
     session = store.get_or_create("cli:direct")
-    planner = _FakeMemoryQueryPlanner(MemoryQuery(mode="l2_l3", top_k=3))
+    planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_l3", top_k=3))
     backend = _FakeMemoryBackend([MemoryItem(text="remember this", source="file_memory")])
     pipeline = QueryPreflightPipeline(
         session_store=store,
-        memory_query_planner=planner,
+        memory_retrieval_planner=planner,
         memory_backend=backend,
         context_assembler=DefaultContextAssembler(workspace),
         memory_window=20,
@@ -191,7 +191,7 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
     assert trace is not None
     assert trace.trace_id == "trace-1"
     assert trace.preflight["history_count"] == 0
-    assert trace.preflight["memory_query"]["mode"] == "l2_l3"
+    assert trace.preflight["memory_retrieval_plan"]["mode"] == "l2_l3"
     assert trace.preflight["external_memory_count"] == 1
     assert trace.preflight["metadata"]["stages"] == [
         "session_snapshot",
@@ -362,7 +362,7 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
         model="test-model",
         memory_window=100,
     )
-    planner = _FakeMemoryQueryPlanner(MemoryQuery())
+    planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan())
     request = RuntimeRequest(
         session_key="cli:direct",
         channel="cli",
@@ -381,7 +381,7 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
         context_assembler=context_assembler,
         query_preflight_pipeline=QueryPreflightPipeline(
             session_store=session_store,
-            memory_query_planner=planner,
+            memory_retrieval_planner=planner,
             memory_backend=memory_backend,
             context_assembler=context_assembler,
             memory_window=100,

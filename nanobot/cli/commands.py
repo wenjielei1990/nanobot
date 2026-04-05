@@ -304,7 +304,7 @@ def _build_agent_runtime(
     from nanobot.agent.loop import AgentLoop
     from nanobot.agent.memory import FileMemoryBackend
     from nanobot.agent.memory_coordinator import MemoryCoordinator
-    from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
+    from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
     from nanobot.agent.query_preflight import QueryPreflightPipeline
     from nanobot.agent.runner import AgentRunner
     from nanobot.agent.subagent import SubagentManager
@@ -325,7 +325,7 @@ def _build_agent_runtime(
         llm_options.model = provider.get_default_model()
     context_assembler = DefaultContextAssembler(config.workspace_path)
     memory_backend = FileMemoryBackend(config.workspace_path)
-    memory_query_planner = DefaultMemoryQueryPlanner()
+    memory_retrieval_planner = DefaultMemoryRetrievalPlanner()
     transcript_store = JsonlTranscriptStore(config.workspace_path)
     session_store = JsonlSessionStore(config.workspace_path)
     trace_store = JsonTraceStore(config.workspace_path)
@@ -356,7 +356,7 @@ def _build_agent_runtime(
     mcp_manager = McpManager(config.tools.mcp_servers, tools)
     query_preflight_pipeline = QueryPreflightPipeline(
         session_store=session_store,
-        memory_query_planner=memory_query_planner,
+        memory_retrieval_planner=memory_retrieval_planner,
         memory_backend=memory_backend,
         context_assembler=context_assembler,
         memory_window=config.agents.defaults.memory_window,

@@ -10,12 +10,15 @@ from nanobot.agent.loop import AgentLoop
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_coordinator import MemoryCoordinator
-from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner, HeuristicMemoryQueryPlanner
+from nanobot.agent.memory_planner import (
+    DefaultMemoryRetrievalPlanner,
+    HeuristicMemoryRetrievalPlanner,
+)
 from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import ConsolidationState, MemoryItem, MemoryQuery
+from nanobot.core.contracts import ConsolidationState, MemoryItem, MemoryRetrievalPlan
 from nanobot.core.contracts import LLMOptions
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
@@ -117,12 +120,14 @@ def _make_loop(
     session_store,
     transcript_store,
     memory_backend=None,
-    memory_query_planner=None,
+    memory_retrieval_planner=None,
     tools=None,
     memory_window: int = 100,
 ) -> AgentLoop:
     resolved_memory_backend = memory_backend or FileMemoryBackend(workspace)
-    resolved_memory_query_planner = memory_query_planner or DefaultMemoryQueryPlanner()
+    resolved_memory_retrieval_planner = (
+        memory_retrieval_planner or DefaultMemoryRetrievalPlanner()
+    )
     context_assembler = DefaultContextAssembler(workspace)
     llm_options = LLMOptions(model="test-model")
     memory_coordinator = MemoryCoordinator(
@@ -139,7 +144,7 @@ def _make_loop(
         context_assembler=context_assembler,
         query_preflight_pipeline=QueryPreflightPipeline(
             session_store=session_store,
-            memory_query_planner=resolved_memory_query_planner,
+            memory_retrieval_planner=resolved_memory_retrieval_planner,
             memory_backend=resolved_memory_backend,
             context_assembler=context_assembler,
             memory_window=memory_window,
@@ -764,8 +769,8 @@ async def test_memory_backend_contract_consolidates_from_consolidation_state(
     assert "Discussed insurance claim status." in backend.history_file.read_text(encoding="utf-8")
 
 
-def test_memory_query_planner_contract_uses_l1_history_before_expanding_scope() -> None:
-    planner = HeuristicMemoryQueryPlanner(MemoryQuery(mode="l2_only", top_k=4))
+def test_memory_retrieval_planner_contract_uses_l1_history_before_expanding_scope() -> None:
+    planner = HeuristicMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_only", top_k=4))
 
     matching = planner.plan(
         session_key="cli:direct",
@@ -792,20 +797,20 @@ def test_memory_query_planner_contract_uses_l1_history_before_expanding_scope() 
     assert unresolved.metadata["planner_trigger"] == "unresolved_reference"
 
 
-def test_default_memory_query_planner_contract_is_plain_passthrough() -> None:
-    planner = DefaultMemoryQueryPlanner(
-        MemoryQuery(mode="l2_only", top_k=2, metadata={"source": "default"})
+def test_default_memory_retrieval_planner_contract_is_plain_passthrough() -> None:
+    planner = DefaultMemoryRetrievalPlanner(
+        MemoryRetrievalPlan(mode="l2_only", top_k=2, metadata={"source": "default"})
     )
 
-    query = planner.plan(
+    plan = planner.plan(
         session_key="cli:direct",
         user_text="Do you remember our earlier conversation?",
         l1_history=[{"role": "user", "content": "We discussed the insurance claim."}],
     )
 
-    assert query.mode == "l2_only"
-    assert query.top_k == 2
-    assert query.metadata == {"source": "default"}
+    assert plan.mode == "l2_only"
+    assert plan.top_k == 2
+    assert plan.metadata == {"source": "default"}
 
 
 def test_context_assembler_contract_only_uses_external_memory_inputs(tmp_path: Path) -> None:

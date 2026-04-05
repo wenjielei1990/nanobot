@@ -10,7 +10,7 @@ from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_msg_sent_in
 from nanobot.agent.loop import AgentLoop
 from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_coordinator import MemoryCoordinator
-from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
+from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.factory import build_default_tools
@@ -35,10 +35,10 @@ def _make_loop(tmp_path: Path):
     session_store = JsonlSessionStore(tmp_path)
     transcript_store = JsonlTranscriptStore(tmp_path)
     memory_backend = FileMemoryBackend(tmp_path)
-    memory_query_planner = DefaultMemoryQueryPlanner()
+    memory_retrieval_planner = DefaultMemoryRetrievalPlanner()
     query_preflight_pipeline = QueryPreflightPipeline(
         session_store=session_store,
-        memory_query_planner=memory_query_planner,
+        memory_retrieval_planner=memory_retrieval_planner,
         memory_backend=memory_backend,
         context_assembler=context_assembler,
         memory_window=10,

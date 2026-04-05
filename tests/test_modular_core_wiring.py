@@ -10,7 +10,7 @@ from nanobot.agent import FileMemoryBackend
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
 from nanobot.agent.memory_coordinator import MemoryCoordinator
-from nanobot.agent.memory_planner import DefaultMemoryQueryPlanner
+from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.registry import ToolRegistry
@@ -20,7 +20,7 @@ from nanobot.core.contracts import (
     LLMOptions,
     MemoryCapabilities,
     MemoryItem,
-    MemoryQuery,
+    MemoryRetrievalPlan,
 )
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_messages import RuntimeMessage
@@ -119,14 +119,14 @@ class FakeMemoryBackend:
         self.ingest_calls.append(kwargs)
 
 
-class FakeMemoryQueryPlanner:
-    def __init__(self, query: MemoryQuery) -> None:
-        self.query = query
+class FakeMemoryRetrievalPlanner:
+    def __init__(self, plan: MemoryRetrievalPlan) -> None:
+        self.plan_result = plan
         self.calls: list[dict] = []
 
-    def plan(self, **kwargs) -> MemoryQuery:
+    def plan(self, **kwargs) -> MemoryRetrievalPlan:
         self.calls.append(kwargs)
-        return self.query
+        return self.plan_result
 
 
 def _make_request(
@@ -159,7 +159,7 @@ def _make_loop(
     bus: MessageBus,
     session_store=None,
     memory_backend=None,
-    memory_query_planner=None,
+    memory_retrieval_planner=None,
     context_assembler=None,
     transcript_store=None,
     query_preflight_pipeline=None,
@@ -168,12 +168,14 @@ def _make_loop(
 ) -> AgentLoop:
     resolved_session_store = session_store or JsonlSessionStore(workspace)
     resolved_memory_backend = memory_backend or FileMemoryBackend(workspace)
-    resolved_memory_query_planner = memory_query_planner or DefaultMemoryQueryPlanner()
+    resolved_memory_retrieval_planner = (
+        memory_retrieval_planner or DefaultMemoryRetrievalPlanner()
+    )
     resolved_context_assembler = context_assembler or DefaultContextAssembler(workspace)
     resolved_transcript_store = transcript_store or JsonlTranscriptStore(workspace)
     resolved_query_preflight_pipeline = query_preflight_pipeline or QueryPreflightPipeline(
         session_store=resolved_session_store,
-        memory_query_planner=resolved_memory_query_planner,
+        memory_retrieval_planner=resolved_memory_retrieval_planner,
         memory_backend=resolved_memory_backend,
         context_assembler=resolved_context_assembler,
         memory_window=memory_window,
@@ -241,8 +243,8 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
     bus = MessageBus()
     session_store = FakeSessionStore()
     memory_backend = FakeMemoryBackend([MemoryItem(text="## Long-term Memory\nfrom backend")])
-    memory_query = MemoryQuery(mode="l2_l3", top_k=3, metadata={"source": "test"})
-    planner = FakeMemoryQueryPlanner(memory_query)
+    memory_retrieval_plan = MemoryRetrievalPlan(mode="l2_l3", top_k=3, metadata={"source": "test"})
+    planner = FakeMemoryRetrievalPlanner(memory_retrieval_plan)
 
     loop = _make_loop(
         workspace=workspace,
@@ -250,7 +252,7 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
         bus=bus,
         session_store=session_store,
         memory_backend=memory_backend,
-        memory_query_planner=planner,
+        memory_retrieval_planner=planner,
         context_assembler=DefaultContextAssembler(workspace),
     )
 
@@ -266,7 +268,7 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
     assert planner.calls[0]["session_key"] == "cli:direct"
     assert planner.calls[0]["user_text"] == "hello"
     assert len(memory_backend.context_calls) == 1
-    assert memory_backend.context_calls[0]["query"] == memory_query
+    assert memory_backend.context_calls[0]["plan"] == memory_retrieval_plan
     sent_messages = provider.chat_with_retry.await_args.kwargs["messages"]
     assert "from backend" in sent_messages[0]["content"]
 
@@ -280,7 +282,7 @@ async def test_agent_loop_uses_default_planner_from_injected_default_query(tmp_p
     bus = MessageBus()
     session_store = FakeSessionStore()
     memory_backend = FakeMemoryBackend([MemoryItem(text="## Long-term Memory\nfrom backend")])
-    memory_query = MemoryQuery(mode="l2_l3", top_k=3, metadata={"source": "compat"})
+    memory_retrieval_plan = MemoryRetrievalPlan(mode="l2_l3", top_k=3, metadata={"source": "compat"})
 
     loop = _make_loop(
         workspace=workspace,
@@ -288,7 +290,7 @@ async def test_agent_loop_uses_default_planner_from_injected_default_query(tmp_p
         bus=bus,
         session_store=session_store,
         memory_backend=memory_backend,
-        memory_query_planner=DefaultMemoryQueryPlanner(memory_query),
+        memory_retrieval_planner=DefaultMemoryRetrievalPlanner(memory_retrieval_plan),
         context_assembler=DefaultContextAssembler(workspace),
     )
 
@@ -301,7 +303,7 @@ async def test_agent_loop_uses_default_planner_from_injected_default_query(tmp_p
     assert response is not None
     assert response.content == "done"
     assert len(memory_backend.context_calls) == 1
-    assert memory_backend.context_calls[0]["query"] == memory_query
+    assert memory_backend.context_calls[0]["plan"] == memory_retrieval_plan
 
 
 @pytest.mark.asyncio
