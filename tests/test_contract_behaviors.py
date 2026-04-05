@@ -15,6 +15,7 @@ from nanobot.agent.memory_planner import (
     HeuristicMemoryRetrievalPlanner,
 )
 from nanobot.agent.query_preflight import QueryPreflightPipeline
+from nanobot.agent.reference_search import DefaultReferenceSearchPlanner, DefaultReferenceSearcher
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.queue import MessageBus
@@ -146,6 +147,8 @@ def _make_loop(
             session_store=session_store,
             memory_retrieval_planner=resolved_memory_retrieval_planner,
             memory_backend=resolved_memory_backend,
+            reference_search_planner=DefaultReferenceSearchPlanner(),
+            reference_searcher=DefaultReferenceSearcher(),
             context_assembler=context_assembler,
             memory_window=memory_window,
         ),

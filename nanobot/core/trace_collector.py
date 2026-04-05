@@ -5,7 +5,12 @@ from __future__ import annotations
 import json
 from typing import TYPE_CHECKING, Any
 
-from nanobot.core.contracts import MemoryItem, MemoryRetrievalPlan
+from nanobot.core.contracts import (
+    MemoryItem,
+    MemoryRetrievalPlan,
+    ReferenceSearchPlan,
+    ReferenceSnippet,
+)
 from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.core.runtime_messages import MessageNormalizer
 from nanobot.core.runtime_request import RuntimeRequest
@@ -50,6 +55,34 @@ def _serialize_memory_items(items: list[MemoryItem]) -> list[dict[str, Any]]:
             "id": item.id,
             "score": item.score,
             "source": item.source,
+            "metadata": dict(item.metadata),
+        }
+        for item in items
+    ]
+
+
+def _serialize_reference_search_plan(plan: ReferenceSearchPlan | None) -> dict[str, Any] | None:
+    if plan is None:
+        return None
+    return {
+        "level": plan.level,
+        "source_types": list(plan.source_types),
+        "query_text": plan.query_text,
+        "query_mode": plan.query_mode,
+        "reason": plan.reason,
+        "metadata": dict(plan.metadata),
+    }
+
+
+def _serialize_reference_snippets(items: list[ReferenceSnippet]) -> list[dict[str, Any]]:
+    return [
+        {
+            "text": item.text,
+            "source_type": item.source_type,
+            "source_ref": item.source_ref,
+            "title": item.title,
+            "timestamp": item.timestamp,
+            "exact": item.exact,
             "metadata": dict(item.metadata),
         }
         for item in items
@@ -105,6 +138,11 @@ class TraceCollector:
             ),
             "external_memory_count": len(prepared_turn.external_memory),
             "external_memory_items": _serialize_memory_items(prepared_turn.external_memory),
+            "reference_search_plan": _serialize_reference_search_plan(
+                prepared_turn.reference_search_plan
+            ),
+            "reference_snippet_count": len(prepared_turn.reference_snippets),
+            "reference_snippets": _serialize_reference_snippets(prepared_turn.reference_snippets),
             "runtime_message_count": len(prepared_turn.runtime_messages),
             "metadata": dict(prepared_turn.metadata),
         }

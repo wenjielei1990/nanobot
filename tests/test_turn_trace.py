@@ -9,12 +9,18 @@ import pytest
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.query_preflight import QueryPreflightPipeline
+from nanobot.agent.reference_search import DefaultReferenceSearchPlanner, DefaultReferenceSearcher
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.base import Tool
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import LLMOptions, MemoryItem, MemoryRetrievalPlan
+from nanobot.core.contracts import (
+    LLMOptions,
+    MemoryItem,
+    MemoryRetrievalPlan,
+    ReferenceSearchPlan,
+)
 from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.core.runtime_messages import RuntimeMessage, create_message_uuid
@@ -170,6 +176,8 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
         session_store=store,
         memory_retrieval_planner=planner,
         memory_backend=backend,
+        reference_search_planner=DefaultReferenceSearchPlanner(),
+        reference_searcher=DefaultReferenceSearcher(),
         context_assembler=DefaultContextAssembler(workspace),
         memory_window=20,
     )
@@ -193,10 +201,21 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
     assert trace.preflight["history_count"] == 0
     assert trace.preflight["memory_retrieval_plan"]["mode"] == "l2_l3"
     assert trace.preflight["external_memory_count"] == 1
+    assert trace.preflight["reference_search_plan"] == {
+        "level": "none",
+        "source_types": [],
+        "query_text": None,
+        "query_mode": "fact",
+        "reason": None,
+        "metadata": {},
+    }
+    assert trace.preflight["reference_snippet_count"] == 0
     assert trace.preflight["metadata"]["stages"] == [
         "session_snapshot",
         "memory_retrieval_planning",
         "external_memory_fetch",
+        "reference_search_planning",
+        "reference_search",
         "context_assembly",
     ]
     assert "timings_ms" in trace.preflight["metadata"]
@@ -383,6 +402,8 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
             session_store=session_store,
             memory_retrieval_planner=planner,
             memory_backend=memory_backend,
+            reference_search_planner=DefaultReferenceSearchPlanner(),
+            reference_searcher=DefaultReferenceSearcher(),
             context_assembler=context_assembler,
             memory_window=100,
         ),

@@ -32,6 +32,19 @@ class MemoryItem:
 
 
 @dataclass
+class ReferenceSnippet:
+    """Exact reference snippet selected for query-time grounding."""
+
+    text: str
+    source_type: str
+    source_ref: str
+    title: str | None = None
+    timestamp: str | None = None
+    exact: bool = True
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class MemoryCapabilities:
     """Backend capability flags with minimal backend-specific assumptions."""
 
@@ -46,6 +59,18 @@ class MemoryRetrievalPlan:
 
     mode: str = "l2_only"
     top_k: int = 8
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
+class ReferenceSearchPlan:
+    """Read-policy envelope for query-time reference search."""
+
+    level: str = "none"
+    source_types: list[str] = field(default_factory=list)
+    query_text: str | None = None
+    query_mode: str = "fact"
+    reason: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
@@ -177,6 +202,31 @@ class MemoryRetrievalPlanner(Protocol):
         user_text: str,
         l1_history: list[dict[str, Any]],
     ) -> MemoryRetrievalPlan: ...
+
+
+class ReferenceSearchPlanner(Protocol):
+    """Per-turn planning contract for exact-reference search."""
+
+    def plan(
+        self,
+        *,
+        session_key: str,
+        user_text: str,
+        l1_history: list[dict[str, Any]],
+    ) -> ReferenceSearchPlan: ...
+
+
+class ReferenceSearcher(Protocol):
+    """Per-turn execution contract for exact-reference search."""
+
+    def search(
+        self,
+        *,
+        session_key: str,
+        user_text: str,
+        l1_history: list[dict[str, Any]],
+        plan: ReferenceSearchPlan,
+    ) -> list[ReferenceSnippet]: ...
 
 
 class ContextAssembler(Protocol):

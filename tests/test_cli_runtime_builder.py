@@ -42,6 +42,8 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     context_assembler = MagicMock(name="context_assembler")
     memory_backend = MagicMock(name="memory_backend")
     memory_retrieval_planner = MagicMock(name="memory_retrieval_planner")
+    reference_search_planner = MagicMock(name="reference_search_planner")
+    reference_searcher = MagicMock(name="reference_searcher")
     query_preflight_pipeline = MagicMock(name="query_preflight_pipeline")
     memory_coordinator = MagicMock(name="memory_coordinator")
     session_recovery_loader = MagicMock(name="session_recovery_loader")
@@ -71,9 +73,17 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
             return_value=memory_retrieval_planner,
         ),
         patch(
+            "nanobot.agent.reference_search.DefaultReferenceSearchPlanner",
+            return_value=reference_search_planner,
+        ),
+        patch(
+            "nanobot.agent.reference_search.DefaultReferenceSearcher",
+            return_value=reference_searcher,
+        ),
+        patch(
             "nanobot.agent.query_preflight.QueryPreflightPipeline",
             return_value=query_preflight_pipeline,
-        ),
+        ) as mock_preflight,
         patch(
             "nanobot.agent.memory_coordinator.MemoryCoordinator",
             return_value=memory_coordinator,
@@ -112,6 +122,8 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
 
     mock_mcp.assert_called_once_with(config.tools.mcp_servers, tools)
 
+    preflight_kwargs = mock_preflight.call_args.kwargs
+
     loop_kwargs = mock_loop.call_args.kwargs
     assert loop_kwargs["provider"] is provider
     assert loop_kwargs["context_assembler"] is context_assembler
@@ -120,6 +132,8 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     assert loop_kwargs["memory_coordinator"] is memory_coordinator
     assert loop_kwargs["max_iterations"] == config.agents.defaults.max_tool_iterations
     assert loop_kwargs["llm_options"].model == config.agents.defaults.model
+    assert preflight_kwargs["reference_search_planner"] is reference_search_planner
+    assert preflight_kwargs["reference_searcher"] is reference_searcher
 
     mock_runner.assert_called_once_with(
         agent_loop,

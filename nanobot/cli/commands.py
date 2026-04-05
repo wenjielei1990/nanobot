@@ -306,6 +306,10 @@ def _build_agent_runtime(
     from nanobot.agent.memory_coordinator import MemoryCoordinator
     from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
     from nanobot.agent.query_preflight import QueryPreflightPipeline
+    from nanobot.agent.reference_search import (
+        DefaultReferenceSearchPlanner,
+        DefaultReferenceSearcher,
+    )
     from nanobot.agent.runner import AgentRunner
     from nanobot.agent.subagent import SubagentManager
     from nanobot.agent.tools.factory import build_default_tools
@@ -326,6 +330,8 @@ def _build_agent_runtime(
     context_assembler = DefaultContextAssembler(config.workspace_path)
     memory_backend = FileMemoryBackend(config.workspace_path)
     memory_retrieval_planner = DefaultMemoryRetrievalPlanner()
+    reference_search_planner = DefaultReferenceSearchPlanner()
+    reference_searcher = DefaultReferenceSearcher()
     transcript_store = JsonlTranscriptStore(config.workspace_path)
     session_store = JsonlSessionStore(config.workspace_path)
     trace_store = JsonTraceStore(config.workspace_path)
@@ -358,6 +364,8 @@ def _build_agent_runtime(
         session_store=session_store,
         memory_retrieval_planner=memory_retrieval_planner,
         memory_backend=memory_backend,
+        reference_search_planner=reference_search_planner,
+        reference_searcher=reference_searcher,
         context_assembler=context_assembler,
         memory_window=config.agents.defaults.memory_window,
     )

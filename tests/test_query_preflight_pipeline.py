@@ -12,7 +12,13 @@ from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import LLMOptions, MemoryItem, MemoryRetrievalPlan
+from nanobot.core.contracts import (
+    LLMOptions,
+    MemoryItem,
+    MemoryRetrievalPlan,
+    ReferenceSearchPlan,
+    ReferenceSnippet,
+)
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.providers.base import LLMResponse
@@ -86,6 +92,26 @@ class _FakeMemoryRetrievalPlanner:
         return self.plan_result
 
 
+class _FakeReferenceSearchPlanner:
+    def __init__(self, plan: ReferenceSearchPlan) -> None:
+        self.plan_result = plan
+        self.calls: list[dict] = []
+
+    def plan(self, **kwargs) -> ReferenceSearchPlan:
+        self.calls.append(kwargs)
+        return self.plan_result
+
+
+class _FakeReferenceSearcher:
+    def __init__(self, snippets: list[ReferenceSnippet] | None = None) -> None:
+        self.snippets = snippets or []
+        self.calls: list[dict] = []
+
+    def search(self, **kwargs) -> list[ReferenceSnippet]:
+        self.calls.append(kwargs)
+        return list(self.snippets)
+
+
 class _FakeQueryPreflightPipeline:
     def __init__(self, prepared_turn: PreparedQueryTurn) -> None:
         self.prepared_turn = prepared_turn
@@ -146,11 +172,31 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
         }
     ]
     planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_l3", top_k=3))
+    reference_planner = _FakeReferenceSearchPlanner(
+        ReferenceSearchPlan(
+            level="soft",
+            source_types=["transcript"],
+            query_text="hello",
+            query_mode="fact",
+            reason="test",
+        )
+    )
+    reference_searcher = _FakeReferenceSearcher(
+        [
+            ReferenceSnippet(
+                text="hello from transcript",
+                source_type="transcript",
+                source_ref="cli:direct#entry-1",
+            )
+        ]
+    )
     backend = _FakeMemoryBackend([MemoryItem(text="## Long-term Memory\nremember this")])
     pipeline = QueryPreflightPipeline(
         session_store=store,
         memory_retrieval_planner=planner,
         memory_backend=backend,
+        reference_search_planner=reference_planner,
+        reference_searcher=reference_searcher,
         context_assembler=DefaultContextAssembler(workspace),
         memory_window=20,
     )
@@ -172,6 +218,8 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
     assert prepared.history == store.get_history(session, max_messages=20)
     assert prepared.memory_retrieval_plan is planner.plan_result
     assert prepared.external_memory == backend.items
+    assert prepared.reference_search_plan is reference_planner.plan_result
+    assert prepared.reference_snippets == reference_searcher.snippets
     assert prepared.runtime_messages[0].role == "system"
     assert prepared.runtime_messages[-1].role == "user"
     assert isinstance(prepared.runtime_messages[-1].message_id, str)
@@ -179,10 +227,14 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
         "session_snapshot",
         "memory_retrieval_planning",
         "external_memory_fetch",
+        "reference_search_planning",
+        "reference_search",
         "context_assembly",
     ]
     assert prepared.metadata["memory_retrieval_plan_mode"] == "l2_l3"
     assert prepared.metadata["external_memory_count"] == 1
+    assert prepared.metadata["reference_search_level"] == "soft"
+    assert prepared.metadata["reference_snippet_count"] == 1
 
 
 @pytest.mark.asyncio
@@ -201,6 +253,8 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(tmp_path: Path)
             history=[],
             memory_retrieval_plan=MemoryRetrievalPlan(),
             external_memory=[],
+            reference_search_plan=ReferenceSearchPlan(),
+            reference_snippets=[],
             runtime_messages=[RuntimeMessage(role="user", content="hello")],
             metadata={"stages": ["injected"]},
         )

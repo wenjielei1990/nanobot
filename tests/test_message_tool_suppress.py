@@ -12,6 +12,7 @@ from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
+from nanobot.agent.reference_search import DefaultReferenceSearchPlanner, DefaultReferenceSearcher
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.factory import build_default_tools
 from nanobot.agent.tools.message import MessageTool
@@ -40,6 +41,8 @@ def _make_loop(tmp_path: Path):
         session_store=session_store,
         memory_retrieval_planner=memory_retrieval_planner,
         memory_backend=memory_backend,
+        reference_search_planner=DefaultReferenceSearchPlanner(),
+        reference_searcher=DefaultReferenceSearcher(),
         context_assembler=context_assembler,
         memory_window=10,
     )

@@ -12,6 +12,10 @@ from nanobot.core.contracts import (
     MemoryItem,
     MemoryRetrievalPlan,
     MemoryRetrievalPlanner,
+    ReferenceSearcher,
+    ReferenceSearchPlan,
+    ReferenceSearchPlanner,
+    ReferenceSnippet,
     SessionStore,
 )
 from nanobot.core.runtime_request import RuntimeRequest
@@ -37,6 +41,8 @@ class QueryPreflightState:
     history: list[dict[str, Any]] = field(default_factory=list)
     memory_retrieval_plan: MemoryRetrievalPlan | None = None
     external_memory: list[MemoryItem] = field(default_factory=list)
+    reference_search_plan: ReferenceSearchPlan | None = None
+    reference_snippets: list[ReferenceSnippet] = field(default_factory=list)
     runtime_messages: list[RuntimeMessage] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=lambda: {"stages": []})
 
@@ -50,6 +56,8 @@ class PreparedQueryTurn:
     history: list[dict[str, Any]]
     memory_retrieval_plan: MemoryRetrievalPlan | None
     external_memory: list[MemoryItem]
+    reference_search_plan: ReferenceSearchPlan | None
+    reference_snippets: list[ReferenceSnippet]
     runtime_messages: list[RuntimeMessage]
     metadata: dict[str, Any] = field(default_factory=dict)
 
@@ -63,12 +71,16 @@ class QueryPreflightPipeline:
         session_store: SessionStore,
         memory_retrieval_planner: MemoryRetrievalPlanner,
         memory_backend: MemoryBackend,
+        reference_search_planner: ReferenceSearchPlanner,
+        reference_searcher: ReferenceSearcher,
         context_assembler: ContextAssembler,
         memory_window: int,
     ) -> None:
         self.session_store = session_store
         self.memory_retrieval_planner = memory_retrieval_planner
         self.memory_backend = memory_backend
+        self.reference_search_planner = reference_search_planner
+        self.reference_searcher = reference_searcher
         self.context_assembler = context_assembler
         self.memory_window = memory_window
 
@@ -100,6 +112,18 @@ class QueryPreflightPipeline:
             preflight_input,
             state,
         )
+        self._run_timed_stage(
+            "reference_search_planning",
+            self._run_reference_search_planning_stage,
+            preflight_input,
+            state,
+        )
+        self._run_timed_stage(
+            "reference_search",
+            self._run_reference_search_stage,
+            preflight_input,
+            state,
+        )
         self._run_timed_stage("context_assembly", self._run_context_assembly_stage, preflight_input, state)
 
         prepared_turn = PreparedQueryTurn(
@@ -108,6 +132,8 @@ class QueryPreflightPipeline:
             history=list(state.history),
             memory_retrieval_plan=state.memory_retrieval_plan,
             external_memory=list(state.external_memory),
+            reference_search_plan=state.reference_search_plan,
+            reference_snippets=list(state.reference_snippets),
             runtime_messages=list(state.runtime_messages),
             metadata=dict(state.metadata),
         )
@@ -168,6 +194,41 @@ class QueryPreflightPipeline:
             plan=state.memory_retrieval_plan,
         )
         state.metadata["external_memory_count"] = len(state.external_memory)
+
+    def _run_reference_search_planning_stage(
+        self,
+        preflight_input: QueryPreflightInput,
+        state: QueryPreflightState,
+    ) -> None:
+        state.reference_search_plan = self.reference_search_planner.plan(
+            session_key=preflight_input.request.session_key,
+            user_text=preflight_input.request.content,
+            l1_history=state.history,
+        )
+        if state.reference_search_plan is not None:
+            state.metadata["reference_search_level"] = state.reference_search_plan.level
+            state.metadata["reference_search_source_types"] = list(
+                state.reference_search_plan.source_types
+            )
+            state.metadata["reference_search_query_mode"] = state.reference_search_plan.query_mode
+
+    def _run_reference_search_stage(
+        self,
+        preflight_input: QueryPreflightInput,
+        state: QueryPreflightState,
+    ) -> None:
+        plan = state.reference_search_plan
+        if plan is None or plan.level == "none":
+            state.reference_snippets = []
+            state.metadata["reference_snippet_count"] = 0
+            return
+        state.reference_snippets = self.reference_searcher.search(
+            session_key=preflight_input.request.session_key,
+            user_text=preflight_input.request.content,
+            l1_history=state.history,
+            plan=plan,
+        )
+        state.metadata["reference_snippet_count"] = len(state.reference_snippets)
 
     def _run_context_assembly_stage(
         self,
