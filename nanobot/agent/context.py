@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 
 from nanobot.agent.skills import SkillsLoader
-from nanobot.core.contracts import MemoryItem
+from nanobot.core.contracts import MemoryItem, ReferenceSearchPlan, ReferenceSnippet
 from nanobot.core.runtime_messages import RuntimeMessage, create_message_uuid
 from nanobot.utils.helpers import detect_image_mime
 
@@ -34,10 +34,33 @@ class DefaultContextAssembler:
         items = [item.text.strip() for item in external_memory if item.text and item.text.strip()]
         return "\n\n".join(items)
 
+    @staticmethod
+    def _format_reference_snippets(reference_snippets: list[ReferenceSnippet] | None) -> str:
+        """Render exact reference snippets into a source-aware prompt section."""
+        if reference_snippets is None:
+            return ""
+
+        parts: list[str] = []
+        for item in reference_snippets:
+            text = item.text.strip()
+            if not text:
+                continue
+            header_bits = [item.source_type]
+            if item.title:
+                header_bits.append(item.title)
+            elif item.source_ref:
+                header_bits.append(item.source_ref)
+            if item.timestamp:
+                header_bits.append(item.timestamp)
+            parts.append(f"## {' | '.join(header_bits)}\n\n{text}")
+        return "\n\n".join(parts)
+
     def build_system_prompt(
         self,
         skill_names: list[str] | None = None,
         external_memory: list[MemoryItem] | None = None,
+        reference_search_plan: ReferenceSearchPlan | None = None,
+        reference_snippets: list[ReferenceSnippet] | None = None,
     ) -> str:
         """Build the system prompt from identity, bootstrap files, memory, and skills."""
         del skill_names
@@ -49,7 +72,17 @@ class DefaultContextAssembler:
 
         memory = self._format_external_memory(external_memory)
         if memory:
-            parts.append(f"# Memory\n\n{memory}")
+            parts.append(f"# Abstract Memory\n\n{memory}")
+
+        reference = self._format_reference_snippets(reference_snippets)
+        if reference:
+            parts.append(f"# Reference\n\n{reference}")
+        elif reference_search_plan is not None and reference_search_plan.level == "hard":
+            parts.append(
+                "# Reference Status\n\n"
+                "Exact grounding appears required for this turn, but no preflight reference was found. "
+                "Do not present uncertain facts as confirmed."
+            )
 
         always_skills = self.skills.get_always_skills()
         if always_skills:
@@ -131,6 +164,8 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         channel: str | None = None,
         chat_id: str | None = None,
         external_memory: list[MemoryItem] | None = None,
+        reference_search_plan: ReferenceSearchPlan | None = None,
+        reference_snippets: list[ReferenceSnippet] | None = None,
     ) -> list[RuntimeMessage]:
         """Build runtime messages for an LLM call."""
         runtime_ctx = self._build_runtime_context(channel, chat_id)
@@ -147,7 +182,12 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
             RuntimeMessage(
                 role="system",
                 message_id=create_message_uuid(),
-                content=self.build_system_prompt(skill_names, external_memory),
+                content=self.build_system_prompt(
+                    skill_names,
+                    external_memory,
+                    reference_search_plan,
+                    reference_snippets,
+                ),
             ),
             *[RuntimeMessage.from_dict(message) for message in history],
             RuntimeMessage(

@@ -67,7 +67,7 @@ Typical features:
 
 Design linkage:
 
-1. Covered in detail in `docs/memory-system-design.md` (principle, quality controls, schema fields, and evaluation metrics).
+1. Covered in detail in `docs/memory/memory-system-design.md` (principle, quality controls, schema fields, and evaluation metrics).
 
 ## 4. Structured Contracts Everywhere
 
@@ -181,7 +181,7 @@ Current direction:
 
 Design linkage:
 
-1. Covered in `docs/self-evolution-design.md`, including short-term vs long-term signal isolation and multi-day evidence gating for identity changes.
+1. Covered in `docs/memory/self-evolution-design.md`, including short-term vs long-term signal isolation and multi-day evidence gating for identity changes.
 
 ## 10. Prompt-Injection Robustness (Hard Problem)
 

@@ -304,7 +304,7 @@ def _build_agent_runtime(
     from nanobot.agent.loop import AgentLoop
     from nanobot.agent.memory import FileMemoryBackend
     from nanobot.agent.memory_coordinator import MemoryCoordinator
-    from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
+    from nanobot.agent.memory_planner import HeuristicMemoryRetrievalPlanner
     from nanobot.agent.query_preflight import QueryPreflightPipeline
     from nanobot.agent.reference_search import (
         DefaultReferenceSearchPlanner,
@@ -329,10 +329,13 @@ def _build_agent_runtime(
         llm_options.model = provider.get_default_model()
     context_assembler = DefaultContextAssembler(config.workspace_path)
     memory_backend = FileMemoryBackend(config.workspace_path)
-    memory_retrieval_planner = DefaultMemoryRetrievalPlanner()
+    memory_retrieval_planner = HeuristicMemoryRetrievalPlanner()
     reference_search_planner = DefaultReferenceSearchPlanner()
-    reference_searcher = DefaultReferenceSearcher()
     transcript_store = JsonlTranscriptStore(config.workspace_path)
+    reference_searcher = DefaultReferenceSearcher(
+        transcript_store=transcript_store,
+        workspace=config.workspace_path,
+    )
     session_store = JsonlSessionStore(config.workspace_path)
     trace_store = JsonTraceStore(config.workspace_path)
     cron = CronService(cron_store_path or config.workspace_path / "cron" / "jobs.json")

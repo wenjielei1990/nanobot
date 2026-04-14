@@ -344,6 +344,14 @@ V1 建议继续复用现有的 WS envelope `session_id`，并携带目标 `trace
 
 但 V1 不强求。
 
+后续建议明确补一条 **HTTP detail fallback**：
+
+1. 新增 `GET /debug/traces/{session_key}/{trace_id}`（或等价 query 形式）读取磁盘上的完整 trace JSON
+2. Web UI 打开单条 trace 时优先继续走现有 `debug.trace.get`
+3. 若 WS 未连接、超时、或进程刚重启导致仅剩磁盘工件，则自动 fallback 到 HTTP detail
+
+这样可以避免出现“recent trace 列表能从文件里读出来，但单条详情仍因 WS 不可用而打不开”的割裂体验。
+
 **访问控制（V1）**：`GET /debug/traces` 计划落在本地 Web UI 的 HTTP 服务上（与现有 `/debug/sessions`、`/debug/upload` 同源），**默认绑定 `127.0.0.1`**，与当前本地调试方式一致；在此前提下 **风险可控**，V1 不单独再做一层 token 鉴权。
 
 若将来把监听改为 `0.0.0.0` 或把端口暴露到不可信网络，会话级调试数据会一并外泄；更细的加固见下文「风险和后续」。
@@ -512,7 +520,10 @@ V1 可继续让 `get_recent_traces()` **仅反映当前进程内存**（见上�
 ### 后续自然扩展
 
 1. retention / prune 策略
-2. `GET /debug/traces/...` 与 WS 统一的详情路径
+2. **HTTP trace detail fallback**
+   - 增加 `GET /debug/traces/<session_key>/<trace_id>` 之类的详情接口，直接读取持久化 trace JSON
+   - Web UI 维持“WS 优先”，但在 WS 不可用、超时、或后端重启后自动回退到 HTTP detail
+   - 目标是让“trace 持久化”真正闭环：不仅能列出历史 trace，也能在无 WS 的情况下查看完整详情
 3. recent index 优化
 4. raw provider payload 的更高等级开关
 5. UI timeline / turn panel 视图

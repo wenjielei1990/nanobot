@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 
 from nanobot.core.contracts import MemoryRetrievalPlan
+from nanobot.core.contracts import QuerySketch
 
 
 class DefaultMemoryRetrievalPlanner:
@@ -19,8 +20,9 @@ class DefaultMemoryRetrievalPlanner:
         session_key: str,
         user_text: str,
         l1_history: list[dict[str, object]],
+        query_sketch: QuerySketch | None = None,
     ) -> MemoryRetrievalPlan:
-        del session_key, user_text, l1_history
+        del session_key, user_text, l1_history, query_sketch
         return MemoryRetrievalPlan(
             mode=self.default_plan.mode,
             top_k=self.default_plan.top_k,
@@ -166,6 +168,7 @@ class HeuristicMemoryRetrievalPlanner(DefaultMemoryRetrievalPlanner):
         session_key: str,
         user_text: str,
         l1_history: list[dict[str, object]],
+        query_sketch: QuerySketch | None = None,
     ) -> MemoryRetrievalPlan:
         """Return a per-turn retrieval plan using conservative recall heuristics.
 
@@ -181,6 +184,16 @@ class HeuristicMemoryRetrievalPlanner(DefaultMemoryRetrievalPlanner):
         overlap_terms = self._extract_terms(user_text) & self._extract_terms(history_text)
 
         mode = base_plan.mode
+        if mode != "l2_l3" and query_sketch is not None:
+            if query_sketch.view_hint in {"recent_episodic", "historical"}:
+                mode = "l2_l3"
+                metadata["planner"] = "heuristic_memory_retrieval_planner"
+                metadata["planner_trigger"] = f"query_sketch:{query_sketch.view_hint}"
+            elif query_sketch.internal_resolution_required:
+                mode = "l2_l3"
+                metadata["planner"] = "heuristic_memory_retrieval_planner"
+                metadata["planner_trigger"] = "query_sketch:internal_resolution_required"
+
         if mode != "l2_l3" and self._contains_any(normalized, self._HARD_RECALL_CUES):
             mode = "l2_l3"
             metadata["planner"] = "heuristic_memory_retrieval_planner"

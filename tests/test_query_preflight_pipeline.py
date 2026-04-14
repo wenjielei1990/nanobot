@@ -216,25 +216,35 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
     )
 
     assert prepared.history == store.get_history(session, max_messages=20)
+    assert prepared.query_sketch is not None
+    assert prepared.query_sketch.reasoning_hint == "FAST_OK"
     assert prepared.memory_retrieval_plan is planner.plan_result
     assert prepared.external_memory == backend.items
-    assert prepared.reference_search_plan is reference_planner.plan_result
+    assert prepared.reference_search_plan is not reference_planner.plan_result
+    assert prepared.reference_search_plan.level == reference_planner.plan_result.level
     assert prepared.reference_snippets == reference_searcher.snippets
     assert prepared.runtime_messages[0].role == "system"
     assert prepared.runtime_messages[-1].role == "user"
     assert isinstance(prepared.runtime_messages[-1].message_id, str)
+    assert "# Abstract Memory" in prepared.runtime_messages[0].content
+    assert "# Reference" in prepared.runtime_messages[0].content
     assert prepared.metadata["stages"] == [
         "session_snapshot",
+        "query_sketch",
         "memory_retrieval_planning",
         "external_memory_fetch",
         "reference_search_planning",
+        "reference_plan_enrichment",
         "reference_search",
         "context_assembly",
     ]
+    assert prepared.metadata["query_sketch"]["reasoning_hint"] == "FAST_OK"
     assert prepared.metadata["memory_retrieval_plan_mode"] == "l2_l3"
     assert prepared.metadata["external_memory_count"] == 1
     assert prepared.metadata["reference_search_level"] == "soft"
+    assert prepared.metadata["reference_search_knowledge_scope"] == "internal"
     assert prepared.metadata["reference_snippet_count"] == 1
+    assert prepared.metadata["reference_plan_enriched"] is True
 
 
 @pytest.mark.asyncio
@@ -251,6 +261,7 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(tmp_path: Path)
             session=session,
             session_key="cli:direct",
             history=[],
+            query_sketch=None,
             memory_retrieval_plan=MemoryRetrievalPlan(),
             external_memory=[],
             reference_search_plan=ReferenceSearchPlan(),

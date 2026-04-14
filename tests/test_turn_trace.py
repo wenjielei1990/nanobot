@@ -199,22 +199,58 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
     assert trace is not None
     assert trace.trace_id == "trace-1"
     assert trace.preflight["history_count"] == 0
+    assert trace.preflight["query_sketch"] == {
+        "knowledge_scope": "external",
+        "evidence_mode": "abstract",
+        "view_hint": "current",
+        "reasoning_hint": "FAST_OK",
+        "entity_kind": None,
+        "selector_kind": None,
+        "external_fact_kind": None,
+        "temporal_scope": None,
+        "internal_resolution_required": False,
+        "parser_confidence": 0.86,
+        "routing_confidence": 0.88,
+        "metadata": {"cues": []},
+    }
     assert trace.preflight["memory_retrieval_plan"]["mode"] == "l2_l3"
     assert trace.preflight["external_memory_count"] == 1
     assert trace.preflight["reference_search_plan"] == {
         "level": "none",
+        "knowledge_scope": "external",
         "source_types": [],
-        "query_text": None,
+        "query_text": "hello trace",
         "query_mode": "fact",
-        "reason": None,
-        "metadata": {},
+        "reason": "no_reference_needed",
+        "metadata": {
+            "route_kind": "model-first",
+            "evidence_mode": "abstract",
+            "l1_overlap_terms": [],
+            "query_sketch_present": True,
+            "query_sketch": {
+                "knowledge_scope": "external",
+                "evidence_mode": "abstract",
+                "view_hint": "current",
+                "reasoning_hint": "FAST_OK",
+                "entity_kind": None,
+                "selector_kind": None,
+                "external_fact_kind": None,
+                "temporal_scope": None,
+                "internal_resolution_required": False,
+            },
+            "memory_plan_mode": "l2_l3",
+            "abstract_memory_present": True,
+            "memory_hint_sources": ["file_memory"],
+        },
     }
     assert trace.preflight["reference_snippet_count"] == 0
     assert trace.preflight["metadata"]["stages"] == [
         "session_snapshot",
+        "query_sketch",
         "memory_retrieval_planning",
         "external_memory_fetch",
         "reference_search_planning",
+        "reference_plan_enrichment",
         "reference_search",
         "context_assembly",
     ]

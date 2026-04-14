@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from nanobot.core.contracts import (
     MemoryItem,
     MemoryRetrievalPlan,
+    QuerySketch,
     ReferenceSearchPlan,
     ReferenceSnippet,
 )
@@ -61,11 +62,31 @@ def _serialize_memory_items(items: list[MemoryItem]) -> list[dict[str, Any]]:
     ]
 
 
+def _serialize_query_sketch(sketch: QuerySketch | None) -> dict[str, Any] | None:
+    if sketch is None:
+        return None
+    return {
+        "knowledge_scope": sketch.knowledge_scope,
+        "evidence_mode": sketch.evidence_mode,
+        "view_hint": sketch.view_hint,
+        "reasoning_hint": sketch.reasoning_hint,
+        "entity_kind": sketch.entity_kind,
+        "selector_kind": sketch.selector_kind,
+        "external_fact_kind": sketch.external_fact_kind,
+        "temporal_scope": sketch.temporal_scope,
+        "internal_resolution_required": sketch.internal_resolution_required,
+        "parser_confidence": sketch.parser_confidence,
+        "routing_confidence": sketch.routing_confidence,
+        "metadata": dict(sketch.metadata),
+    }
+
+
 def _serialize_reference_search_plan(plan: ReferenceSearchPlan | None) -> dict[str, Any] | None:
     if plan is None:
         return None
     return {
         "level": plan.level,
+        "knowledge_scope": plan.knowledge_scope,
         "source_types": list(plan.source_types),
         "query_text": plan.query_text,
         "query_mode": plan.query_mode,
@@ -133,6 +154,7 @@ class TraceCollector:
         self._trace.preflight = {
             "history_count": len(prepared_turn.history),
             "history_messages": [dict(message) for message in prepared_turn.history],
+            "query_sketch": _serialize_query_sketch(prepared_turn.query_sketch),
             "memory_retrieval_plan": _serialize_memory_retrieval_plan(
                 prepared_turn.memory_retrieval_plan
             ),

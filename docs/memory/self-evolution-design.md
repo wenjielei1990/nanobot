@@ -8,6 +8,14 @@ Scope: Let the agent improve from user interactions with strict safety and audit
 
 The agent should not remain static. It should learn from daily usage and become more helpful over time.
 
+This design can be viewed as one focused sub-pipeline inside a broader
+[Dreaming Mode Design](./dreaming-mode-design.md).
+
+In that larger framing:
+
+1. `Dreaming Mode` is the overall low-activity background maintenance framework
+2. `Self-Evolution` is the part that turns accumulated evidence into safe proposals for behavior/configuration updates
+
 Initial proposal:
 
 1. Run a nightly job during low-activity hours (for example, 2:00-4:00 AM local time).

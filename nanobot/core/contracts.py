@@ -63,10 +63,67 @@ class MemoryRetrievalPlan:
 
 
 @dataclass
+class QuerySketch:
+    """Lightweight preflight semantic sketch for query-time routing.
+
+    This is intentionally not a full semantic parse. It is only a cheap
+    control-plane summary that helps preflight, retrieval planning, tracing,
+    and later loop-side escalation make consistent decisions.
+    """
+
+    # Which broad knowledge boundary the query appears to target:
+    # internal, external, or mixed.
+    knowledge_scope: str = "external"
+
+    # Whether the query mainly needs abstract/background help or exact evidence.
+    evidence_mode: str = "abstract"
+
+    # Which retrieval view should be preferred first:
+    # current, recent_episodic, or historical.
+    view_hint: str = "current"
+
+    # Initial fast/slow routing hint for the runtime:
+    # FAST_OK, FAST_THEN_ESCALATE, or SLOW_REQUIRED.
+    reasoning_hint: str = "FAST_OK"
+
+    # Optional coarse entity label extracted from the query, such as
+    # restaurant, framework, file, or api.
+    entity_kind: str | None = None
+
+    # Optional selector describing how the entity should be resolved, such as
+    # last_mentioned, previous_discussed, or explicit_name.
+    selector_kind: str | None = None
+
+    # Optional label for the kind of external fact being requested, such as
+    # closing_time, latest_version, price, source, or link.
+    external_fact_kind: str | None = None
+
+    # Cheap temporal intent hint. In the current V1 it is still shallow and is
+    # mainly used as an upstream signal rather than a full normalized window.
+    temporal_scope: str | None = None
+
+    # Whether an internal referent should be resolved before later retrieval
+    # can safely continue, especially for mixed queries.
+    internal_resolution_required: bool = False
+
+    # Confidence that the shallow parser itself produced a stable sketch.
+    parser_confidence: float = 0.0
+
+    # Confidence that the routing decision is good enough to guide the next
+    # stage, even if the sketch is still incomplete.
+    routing_confidence: float = 0.0
+
+    # Extra debug-facing metadata such as matched cues. This is intentionally
+    # non-contractual and can evolve without changing core fields.
+    metadata: dict[str, Any] = field(default_factory=dict)
+
+
+@dataclass
 class ReferenceSearchPlan:
     """Read-policy envelope for query-time reference search."""
 
     level: str = "none"
+    knowledge_scope: str = "internal"
     source_types: list[str] = field(default_factory=list)
     query_text: str | None = None
     query_mode: str = "fact"
@@ -201,6 +258,7 @@ class MemoryRetrievalPlanner(Protocol):
         session_key: str,
         user_text: str,
         l1_history: list[dict[str, Any]],
+        query_sketch: QuerySketch | None = None,
     ) -> MemoryRetrievalPlan: ...
 
 
@@ -213,6 +271,7 @@ class ReferenceSearchPlanner(Protocol):
         session_key: str,
         user_text: str,
         l1_history: list[dict[str, Any]],
+        query_sketch: QuerySketch | None = None,
     ) -> ReferenceSearchPlan: ...
 
 
@@ -242,6 +301,8 @@ class ContextAssembler(Protocol):
         channel: str | None = None,
         chat_id: str | None = None,
         external_memory: list[MemoryItem] | None = None,
+        reference_search_plan: ReferenceSearchPlan | None = None,
+        reference_snippets: list[ReferenceSnippet] | None = None,
     ) -> list[RuntimeMessage]: ...
 
     def add_runtime_tool_result(

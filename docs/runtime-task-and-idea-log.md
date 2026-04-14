@@ -300,7 +300,7 @@
 
 相关文档：
 
-1. [Per-Turn Memory Ingest and Consolidation Design](/Users/wenjielei/Projects/claw/nanobot/docs/per-turn-memory-ingest-and-consolidation-design.md)
+1. [Per-Turn Memory Ingest and Consolidation Design](/Users/wenjielei/Projects/claw/nanobot/docs/memory/per-turn-memory-ingest-and-consolidation-design.md)
 
 ### 5.2 Query-Time Context Governance 和 Background Memory Maintenance 需要分层
 

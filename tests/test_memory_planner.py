@@ -4,7 +4,7 @@ from nanobot.agent.memory_planner import (
     DefaultMemoryRetrievalPlanner,
     HeuristicMemoryRetrievalPlanner,
 )
-from nanobot.core.contracts import MemoryRetrievalPlan
+from nanobot.core.contracts import MemoryRetrievalPlan, QuerySketch
 
 
 def test_default_memory_retrieval_planner_returns_configured_plan_for_normal_turn() -> None:
@@ -100,3 +100,17 @@ def test_heuristic_memory_retrieval_planner_uses_l2_l3_for_unresolved_reference(
 
     assert plan.mode == "l2_l3"
     assert plan.metadata["planner_trigger"] == "unresolved_reference"
+
+
+def test_heuristic_memory_retrieval_planner_respects_query_sketch_view_hint() -> None:
+    planner = HeuristicMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_only", top_k=4))
+
+    plan = planner.plan(
+        session_key="cli:direct",
+        user_text="最近我们主要在忙什么？",
+        l1_history=[],
+        query_sketch=QuerySketch(view_hint="recent_episodic", reasoning_hint="FAST_THEN_ESCALATE"),
+    )
+
+    assert plan.mode == "l2_l3"
+    assert plan.metadata["planner_trigger"] == "query_sketch:recent_episodic"

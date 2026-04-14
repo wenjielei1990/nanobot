@@ -6,12 +6,15 @@ from dataclasses import dataclass, field
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
+from nanobot.agent.query_sketch import DefaultQuerySketcher
+from nanobot.agent.reference_search import enrich_reference_search_plan_from_memory
 from nanobot.core.contracts import (
     ContextAssembler,
     MemoryBackend,
     MemoryItem,
     MemoryRetrievalPlan,
     MemoryRetrievalPlanner,
+    QuerySketch,
     ReferenceSearcher,
     ReferenceSearchPlan,
     ReferenceSearchPlanner,
@@ -39,6 +42,7 @@ class QueryPreflightState:
     """Mutable state accumulated while preparing a turn."""
 
     history: list[dict[str, Any]] = field(default_factory=list)
+    query_sketch: QuerySketch | None = None
     memory_retrieval_plan: MemoryRetrievalPlan | None = None
     external_memory: list[MemoryItem] = field(default_factory=list)
     reference_search_plan: ReferenceSearchPlan | None = None
@@ -54,6 +58,7 @@ class PreparedQueryTurn:
     session: Any
     session_key: str
     history: list[dict[str, Any]]
+    query_sketch: QuerySketch | None
     memory_retrieval_plan: MemoryRetrievalPlan | None
     external_memory: list[MemoryItem]
     reference_search_plan: ReferenceSearchPlan | None
@@ -75,6 +80,7 @@ class QueryPreflightPipeline:
         reference_searcher: ReferenceSearcher,
         context_assembler: ContextAssembler,
         memory_window: int,
+        query_sketcher: DefaultQuerySketcher | None = None,
     ) -> None:
         self.session_store = session_store
         self.memory_retrieval_planner = memory_retrieval_planner
@@ -83,6 +89,7 @@ class QueryPreflightPipeline:
         self.reference_searcher = reference_searcher
         self.context_assembler = context_assembler
         self.memory_window = memory_window
+        self.query_sketcher = query_sketcher or DefaultQuerySketcher()
 
     def prepare(
         self,
@@ -100,6 +107,7 @@ class QueryPreflightPipeline:
         state = QueryPreflightState()
 
         self._run_timed_stage("session_snapshot", self._run_session_snapshot_stage, preflight_input, state)
+        self._run_timed_stage("query_sketch", self._run_query_sketch_stage, preflight_input, state)
         self._run_timed_stage(
             "memory_retrieval_planning",
             self._run_memory_retrieval_planning_stage,
@@ -119,6 +127,12 @@ class QueryPreflightPipeline:
             state,
         )
         self._run_timed_stage(
+            "reference_plan_enrichment",
+            self._run_reference_plan_enrichment_stage,
+            preflight_input,
+            state,
+        )
+        self._run_timed_stage(
             "reference_search",
             self._run_reference_search_stage,
             preflight_input,
@@ -130,6 +144,7 @@ class QueryPreflightPipeline:
             session=preflight_input.session,
             session_key=preflight_input.request.session_key,
             history=list(state.history),
+            query_sketch=state.query_sketch,
             memory_retrieval_plan=state.memory_retrieval_plan,
             external_memory=list(state.external_memory),
             reference_search_plan=state.reference_search_plan,
@@ -168,6 +183,33 @@ class QueryPreflightPipeline:
         )
         state.metadata["history_count"] = len(state.history)
 
+    def _run_query_sketch_stage(
+        self,
+        preflight_input: QueryPreflightInput,
+        state: QueryPreflightState,
+    ) -> None:
+        state.query_sketch = self.query_sketcher.sketch(
+            user_text=preflight_input.request.content,
+            l1_history=state.history,
+        )
+        sketch = state.query_sketch
+        state.metadata["query_sketch"] = {
+            "knowledge_scope": sketch.knowledge_scope,
+            "evidence_mode": sketch.evidence_mode,
+            "view_hint": sketch.view_hint,
+            "reasoning_hint": sketch.reasoning_hint,
+            "entity_kind": sketch.entity_kind,
+            "selector_kind": sketch.selector_kind,
+            "external_fact_kind": sketch.external_fact_kind,
+            "temporal_scope": sketch.temporal_scope,
+            "internal_resolution_required": sketch.internal_resolution_required,
+            "parser_confidence": sketch.parser_confidence,
+            "routing_confidence": sketch.routing_confidence,
+            "metadata": dict(sketch.metadata),
+        }
+        state.metadata["reasoning_hint"] = sketch.reasoning_hint
+        state.metadata["view_hint"] = sketch.view_hint
+
     def _run_memory_retrieval_planning_stage(
         self,
         preflight_input: QueryPreflightInput,
@@ -177,6 +219,7 @@ class QueryPreflightPipeline:
             session_key=preflight_input.request.session_key,
             user_text=preflight_input.request.content,
             l1_history=state.history,
+            query_sketch=state.query_sketch,
         )
         if state.memory_retrieval_plan is not None:
             state.metadata["memory_retrieval_plan_mode"] = state.memory_retrieval_plan.mode
@@ -204,13 +247,32 @@ class QueryPreflightPipeline:
             session_key=preflight_input.request.session_key,
             user_text=preflight_input.request.content,
             l1_history=state.history,
+            query_sketch=state.query_sketch,
         )
         if state.reference_search_plan is not None:
             state.metadata["reference_search_level"] = state.reference_search_plan.level
+            state.metadata["reference_search_knowledge_scope"] = (
+                state.reference_search_plan.knowledge_scope
+            )
             state.metadata["reference_search_source_types"] = list(
                 state.reference_search_plan.source_types
             )
             state.metadata["reference_search_query_mode"] = state.reference_search_plan.query_mode
+
+    def _run_reference_plan_enrichment_stage(
+        self,
+        preflight_input: QueryPreflightInput,
+        state: QueryPreflightState,
+    ) -> None:
+        del preflight_input
+        if state.reference_search_plan is None:
+            return
+        state.reference_search_plan = enrich_reference_search_plan_from_memory(
+            state.reference_search_plan,
+            memory_retrieval_plan=state.memory_retrieval_plan,
+            external_memory=state.external_memory,
+        )
+        state.metadata["reference_plan_enriched"] = True
 
     def _run_reference_search_stage(
         self,
@@ -243,5 +305,7 @@ class QueryPreflightPipeline:
             channel=preflight_input.request.channel,
             chat_id=preflight_input.request.chat_id,
             external_memory=state.external_memory,
+            reference_search_plan=state.reference_search_plan,
+            reference_snippets=state.reference_snippets,
         )
         state.metadata["runtime_message_count"] = len(state.runtime_messages)
