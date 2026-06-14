@@ -134,6 +134,37 @@ class ToolsConfig(Base):
     mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)
 
 
+class MemstoreConfig(Base):
+    """Configuration for the memstore-based memory backend."""
+
+    enabled: bool = False
+    db_path: str = "~/.nanobot/workspace/memory.db"
+    user_id: str = "local"
+
+    # ChatTurnQueue compression parameters
+    compress_trigger_turns: int = 8  # trigger async compression when uncompressed turns exceed this
+    compress_batch_size: int = 2  # turns to compress per batch; 1 means compress every turn
+    # previous compressed turns fed to LLM as context; also the number retained after trim
+    compress_context_turns: int = 4
+    # force-evict oldest turn and log ERROR when queue exceeds this
+    queue_hard_limit: int = 64
+
+    # L2 retrieval parameters
+    # inject recent L2 memory items as extra context during compression
+    l2_context_in_compress: bool = True
+    l2_top_k: int = 8
+    search_mode: str = "hybrid"  # "hybrid" (vector + FTS5) or "vector"
+
+    # Embedding configuration
+    embedding_model: str = "bge-m3"
+    embedding_provider: str = "ollama"
+    embedding_dim: int = 1024
+    ollama_base_url: str = "http://localhost:11434"
+
+    # Misc
+    tool_result_max_chars: int = 500  # truncate tool results before storing in SourceItem
+
+
 class Config(BaseSettings):
     """Root configuration for nanobot."""
 
@@ -142,6 +173,7 @@ class Config(BaseSettings):
     providers: ProvidersConfig = Field(default_factory=ProvidersConfig)
     gateway: GatewayConfig = Field(default_factory=GatewayConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
+    memstore: MemstoreConfig = Field(default_factory=MemstoreConfig)
 
     @property
     def workspace_path(self) -> Path:
