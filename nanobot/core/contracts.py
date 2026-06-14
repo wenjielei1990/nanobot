@@ -5,8 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from nanobot.providers.base import LLMProvider
 from nanobot.core.runtime_messages import RuntimeMessage
+from nanobot.providers.base import LLMProvider
 
 
 @dataclass
@@ -230,6 +230,19 @@ class MemoryBackend(Protocol):
         l1_history: list[dict[str, Any]],
         plan: MemoryRetrievalPlan | None = None,
     ) -> list[MemoryItem]: ...
+
+    def get_turn_history(
+        self,
+        *,
+        session_key: str,
+        max_messages: int,
+    ) -> list[dict[str, Any]] | None:
+        """Return recent turn history from the backend's own store.
+
+        Returns None to signal that the caller should fall back to the
+        session store. FileMemoryBackend relies on this default.
+        """
+        return None
 
     async def ingest_turns(
         self,
