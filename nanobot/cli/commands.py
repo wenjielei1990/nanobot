@@ -410,6 +410,7 @@ def _build_agent_runtime(
         session_store=session_store,
         transcript_store=transcript_store,
         memory_coordinator=memory_coordinator,
+        memstore_active=memstore_backend is not None,
     )
     session_recovery_loader = SessionRecoveryLoader(
         session_store=session_store,

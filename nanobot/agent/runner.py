@@ -222,9 +222,10 @@ class AgentRunner:
             ctx_message_id.set(request.message_id)
 
             session = self.session_store.get_or_create(request.session_key)
-            self._session_recovery_loader.maybe_recover(session)
             if self._memstore_backend is not None:
                 self._memstore_backend.recover(request.session_key)
+            else:
+                self._session_recovery_loader.maybe_recover(session)
 
             if not request.is_system:
                 self.transcript_store.append_user_message(

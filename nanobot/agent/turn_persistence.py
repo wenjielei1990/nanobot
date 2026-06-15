@@ -31,12 +31,14 @@ class TurnPersistencePipeline:
         runtime_context_tag: str = DefaultContextAssembler._RUNTIME_CONTEXT_TAG,
         tool_result_max_chars: int = 500,
         checkpoint_save_interval: int = 10,
+        memstore_active: bool = False,
     ) -> None:
         self.session_store = session_store
         self.transcript_store = transcript_store
         self.memory_coordinator = memory_coordinator
         self.runtime_context_tag = runtime_context_tag
         self.tool_result_max_chars = tool_result_max_chars
+        self._memstore_active = memstore_active
 
         self._checkpoint_save_interval = max(1, checkpoint_save_interval)
         self._turns_since_checkpoint: dict[str, int] = {}
@@ -61,14 +63,16 @@ class TurnPersistencePipeline:
 
         all_message_dicts = MessageNormalizer.to_message_dicts(all_runtime_messages)
         turn_skip = 1 + history_count
-        self.session_store.persist_turn_messages(
-            session,
-            all_message_dicts,
-            skip=turn_skip,
-            runtime_context_tag=self.runtime_context_tag,
-            tool_result_max_chars=self.tool_result_max_chars,
-        )
-        self._batched_checkpoint_save(session_key, session)
+
+        if not self._memstore_active:
+            self.session_store.persist_turn_messages(
+                session,
+                all_message_dicts,
+                skip=turn_skip,
+                runtime_context_tag=self.runtime_context_tag,
+                tool_result_max_chars=self.tool_result_max_chars,
+            )
+            self._batched_checkpoint_save(session_key, session)
 
         if is_system:
             return
@@ -81,7 +85,8 @@ class TurnPersistencePipeline:
                 turn_skip=turn_skip,
             ),
         )
-        self.memory_coordinator.maybe_trigger_consolidation(session)
+        if not self._memstore_active:
+            self.memory_coordinator.maybe_trigger_consolidation(session)
 
     def _batched_checkpoint_save(self, session_key: str, session: Any) -> None:
         """Save the checkpoint only when the per-session turn counter reaches the interval."""
