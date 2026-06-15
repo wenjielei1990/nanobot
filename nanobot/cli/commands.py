@@ -11,7 +11,6 @@ from typing import Any
 
 # Force UTF-8 encoding for Windows console
 if sys.platform == "win32":
-
     if sys.stdout.encoding != "utf-8":
         os.environ["PYTHONIOENCODING"] = "utf-8"
         # Re-open stdout/stderr with UTF-8 encoding
@@ -57,6 +56,7 @@ class _AgentRuntimeBundle:
     mcp_manager: Any
     agent_loop: Any
     runner: Any
+
 
 # ---------------------------------------------------------------------------
 # CLI input: prompt_toolkit for editing, paste, history, and display
@@ -170,7 +170,9 @@ def version_callback(value: bool):
 
 @app.callback()
 def main(
-    version: bool = typer.Option(None, "--version", "-v", callback=version_callback, is_eager=True),
+    version: bool = typer.Option(
+        None, "--version", "-v", callback=version_callback, is_eager=True
+    ),
 ):
     """nanobot - Personal AI Assistant."""
     pass
@@ -192,7 +194,9 @@ def onboard():
 
     if config_path.exists():
         console.print(f"[yellow]Config already exists at {config_path}[/yellow]")
-        console.print("  [bold]y[/bold] = overwrite with defaults (existing values will be lost)")
+        console.print(
+            "  [bold]y[/bold] = overwrite with defaults (existing values will be lost)"
+        )
         console.print(
             "  [bold]N[/bold] = refresh config, keeping existing values and adding new fields"
         )
@@ -253,8 +257,12 @@ def _make_provider(config: Config):
     # Azure OpenAI: direct Azure OpenAI endpoint with deployment name
     if provider_name == "azure_openai":
         if not p or not p.api_key or not p.api_base:
-            console.print("[red]Error: Azure OpenAI requires api_key and api_base.[/red]")
-            console.print("Set them in ~/.nanobot/config.json under providers.azure_openai section")
+            console.print(
+                "[red]Error: Azure OpenAI requires api_key and api_base.[/red]"
+            )
+            console.print(
+                "Set them in ~/.nanobot/config.json under providers.azure_openai section"
+            )
             console.print("Use the model field to specify the deployment name.")
             raise typer.Exit(1)
 
@@ -268,7 +276,11 @@ def _make_provider(config: Config):
     from nanobot.providers.registry import find_by_name
 
     spec = find_by_name(provider_name)
-    if not model.startswith("bedrock/") and not (p and p.api_key) and not (spec and spec.is_oauth):
+    if (
+        not model.startswith("bedrock/")
+        and not (p and p.api_key)
+        and not (spec and spec.is_oauth)
+    ):
         console.print("[red]Error: No API key configured.[/red]")
         console.print("Set one in ~/.nanobot/config.json under providers section")
         raise typer.Exit(1)
@@ -307,8 +319,8 @@ def _build_agent_runtime(
     from nanobot.agent.memory_planner import HeuristicMemoryRetrievalPlanner
     from nanobot.agent.query_preflight import QueryPreflightPipeline
     from nanobot.agent.reference_search import (
-        DefaultReferenceSearchPlanner,
         DefaultReferenceSearcher,
+        DefaultReferenceSearchPlanner,
     )
     from nanobot.agent.runner import AgentRunner
     from nanobot.agent.subagent import SubagentManager
@@ -316,8 +328,8 @@ def _build_agent_runtime(
     from nanobot.agent.tools.mcp import McpManager
     from nanobot.agent.turn_persistence import TurnPersistencePipeline
     from nanobot.bus.queue import MessageBus
-    from nanobot.cron.service import CronService
     from nanobot.core.json_trace_store import JsonTraceStore
+    from nanobot.cron.service import CronService
     from nanobot.session.jsonl_session_store import JsonlSessionStore
     from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
     from nanobot.session.recovery_loader import SessionRecoveryLoader
@@ -328,7 +340,22 @@ def _build_agent_runtime(
     if not llm_options.model:
         llm_options.model = provider.get_default_model()
     context_assembler = DefaultContextAssembler(config.workspace_path)
-    memory_backend = FileMemoryBackend(config.workspace_path)
+    memstore_backend = None
+    if config.memstore.enabled:
+        from memstore.store import MemStore
+
+        from nanobot.agent.memstore_memory_backend import MemstoreMemoryBackend
+
+        _store = MemStore(Path(config.memstore.db_path).expanduser())
+        memstore_backend = MemstoreMemoryBackend(
+            _store,
+            config.memstore,
+            provider,
+            llm_options.model or provider.get_default_model(),
+        )
+        memory_backend = memstore_backend
+    else:
+        memory_backend = FileMemoryBackend(config.workspace_path)
     memory_retrieval_planner = HeuristicMemoryRetrievalPlanner()
     reference_search_planner = DefaultReferenceSearchPlanner()
     transcript_store = JsonlTranscriptStore(config.workspace_path)
@@ -411,6 +438,7 @@ def _build_agent_runtime(
         transcript_store=transcript_store,
         session_recovery_loader=session_recovery_loader,
         trace_store=trace_store,
+        memstore_backend=memstore_backend,
     )
 
     return _AgentRuntimeBundle(
@@ -435,12 +463,16 @@ def _build_agent_runtime(
 def gateway(
     host: str = typer.Option("127.0.0.1", "--host", help="WebSocket host"),
     port: int = typer.Option(18791, "--port", "-p", help="WebSocket port"),
-    workspace: str | None = typer.Option(None, "--workspace", "-w", help="Workspace directory"),
+    workspace: str | None = typer.Option(
+        None, "--workspace", "-w", help="Workspace directory"
+    ),
     config: str | None = typer.Option(None, "--config", "-c", help="Config file path"),
     verbose: bool = typer.Option(False, "--verbose", "-v", help="Verbose output"),
 ):
     """Deprecated alias for `serve`."""
-    console.print("[yellow]`nanobot gateway` is deprecated; using `nanobot serve`.[/yellow]")
+    console.print(
+        "[yellow]`nanobot gateway` is deprecated; using `nanobot serve`.[/yellow]"
+    )
     serve(
         host=host,
         port=port,
@@ -454,7 +486,9 @@ def gateway(
 def serve(
     host: str = typer.Option("127.0.0.1", "--host", help="WebSocket host"),
     port: int = typer.Option(18791, "--port", "-p", help="WebSocket port"),
-    workspace: str | None = typer.Option(None, "--workspace", "-w", help="Workspace directory"),
+    workspace: str | None = typer.Option(
+        None, "--workspace", "-w", help="Workspace directory"
+    ),
     config: str | None = typer.Option(None, "--config", "-c", help="Config file path"),
     verbose: bool = typer.Option(False, "--verbose", help="Verbose output"),
 ):
@@ -535,6 +569,7 @@ def serve(
             if shutdown.is_set():
                 return
             from loguru import logger as _logger
+
             _logger.info("Shutdown signal received, initiating graceful shutdown…")
             runner.stop()
             shutdown.set()
@@ -558,6 +593,7 @@ def serve(
                 exc = runner_task.exception()
                 if exc:
                     from loguru import logger as _logger
+
                     _logger.error("runner.run() exited with error: {}", exc)
                     raise exc
             else:
@@ -568,6 +604,7 @@ def serve(
                     pass
         finally:
             from loguru import logger as _logger
+
             _logger.info("Stopping cron service…")
             cron.stop()
             _logger.info("Closing agent runner (flush checkpoints, close memory)…")
@@ -588,7 +625,9 @@ def serve(
 
 @app.command()
 def agent(
-    message: str = typer.Option(None, "--message", "-m", help="Message to send to the agent"),
+    message: str = typer.Option(
+        None, "--message", "-m", help="Message to send to the agent"
+    ),
     session_id: str = typer.Option("cli:direct", "--session", "-s", help="Session ID"),
     markdown: bool = typer.Option(
         True, "--markdown/--no-markdown", help="Render assistant output as Markdown"
@@ -688,8 +727,12 @@ def agent(
 
                 while True:
                     try:
-                        msg = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
-                        runtime_event = RuntimeEventNormalizer.from_outbound_message(msg)
+                        msg = await asyncio.wait_for(
+                            bus.consume_outbound(), timeout=1.0
+                        )
+                        runtime_event = RuntimeEventNormalizer.from_outbound_message(
+                            msg
+                        )
                         metadata = runtime_event.metadata
                         if runtime_event.event_type == "progress":
                             is_tool_hint = metadata.get("_tool_hint", False)
@@ -709,7 +752,9 @@ def agent(
                             turn_done.set()
                         elif runtime_event.content:
                             console.print()
-                            _print_agent_response(runtime_event.content, render_markdown=markdown)
+                            _print_agent_response(
+                                runtime_event.content, render_markdown=markdown
+                            )
                     except asyncio.TimeoutError:
                         continue
                     except asyncio.CancelledError:
@@ -747,7 +792,9 @@ def agent(
                             await turn_done.wait()
 
                         if turn_response:
-                            _print_agent_response(turn_response[0], render_markdown=markdown)
+                            _print_agent_response(
+                                turn_response[0], render_markdown=markdown
+                            )
                     except KeyboardInterrupt:
                         _restore_terminal()
                         console.print("\nGoodbye!")
@@ -845,7 +892,9 @@ def provider_login(
     spec = next((s for s in PROVIDERS if s.name == key and s.is_oauth), None)
     if not spec:
         names = ", ".join(s.name.replace("_", "-") for s in PROVIDERS if s.is_oauth)
-        console.print(f"[red]Unknown OAuth provider: {provider}[/red]  Supported: {names}")
+        console.print(
+            f"[red]Unknown OAuth provider: {provider}[/red]  Supported: {names}"
+        )
         raise typer.Exit(1)
 
     handler = _LOGIN_HANDLERS.get(spec.name)
@@ -880,7 +929,9 @@ def _login_openai_codex() -> None:
             f"[green]✓ Authenticated with OpenAI Codex[/green]  [dim]{token.account_id}[/dim]"
         )
     except ImportError:
-        console.print("[red]oauth_cli_kit not installed. Run: pip install oauth-cli-kit[/red]")
+        console.print(
+            "[red]oauth_cli_kit not installed. Run: pip install oauth-cli-kit[/red]"
+        )
         raise typer.Exit(1)
 
 

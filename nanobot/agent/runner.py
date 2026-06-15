@@ -30,14 +30,15 @@ from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import SessionStore, TranscriptStore
 from nanobot.core.json_trace_store import JsonTraceStore
-from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
+from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.trace_collector import TraceCollector
 from nanobot.core.trace_manager import TraceManager
 from nanobot.core.turn_trace import TurnTrace
 from nanobot.session.recovery_loader import SessionRecoveryLoader
 
 if TYPE_CHECKING:
+    from nanobot.agent.memstore_memory_backend import MemstoreMemoryBackend
     from nanobot.agent.subagent import SubagentManager
     from nanobot.agent.tools.mcp import McpManager
     from nanobot.config.schema import ChannelsConfig
@@ -67,6 +68,7 @@ class AgentRunner:
         transcript_store: TranscriptStore | None = None,
         session_recovery_loader: SessionRecoveryLoader | None = None,
         trace_store: JsonTraceStore | None = None,
+        memstore_backend: MemstoreMemoryBackend | None = None,
     ) -> None:
         """Initialize the outer runtime gateway around an ``AgentLoop``.
 
@@ -82,10 +84,14 @@ class AgentRunner:
         self._mcp_manager = mcp_manager
         self.session_store = session_store
         self.transcript_store = transcript_store
-        self._session_recovery_loader = session_recovery_loader or SessionRecoveryLoader(
-            session_store=self.session_store,
-            transcript_store=self.transcript_store,
+        self._session_recovery_loader = (
+            session_recovery_loader
+            or SessionRecoveryLoader(
+                session_store=self.session_store,
+                transcript_store=self.transcript_store,
+            )
         )
+        self._memstore_backend = memstore_backend
         self._running = False
         self._stopped = False
 
@@ -217,6 +223,8 @@ class AgentRunner:
 
             session = self.session_store.get_or_create(request.session_key)
             self._session_recovery_loader.maybe_recover(session)
+            if self._memstore_backend is not None:
+                self._memstore_backend.recover(request.session_key)
 
             if not request.is_system:
                 self.transcript_store.append_user_message(
@@ -295,6 +303,9 @@ class AgentRunner:
         await self._close_mcp_if_needed()
         logger.info("Closing memory coordinator…")
         await self._loop.memory_coordinator.close()
+        if self._memstore_backend is not None:
+            logger.info("Closing memstore backend…")
+            await self._memstore_backend.close()
         logger.info("Flushing pending session checkpoints…")
         self._loop.turn_persistence_pipeline.flush_pending_checkpoints()
 
@@ -312,7 +323,9 @@ class AgentRunner:
                 pass
 
         sub_cancelled = (
-            await self._subagents.cancel_by_session(session_key) if self._subagents is not None else 0
+            await self._subagents.cancel_by_session(session_key)
+            if self._subagents is not None
+            else 0
         )
         return cancelled + sub_cancelled
 
@@ -368,7 +381,9 @@ class AgentRunner:
             raise
         except Exception:
             logger.exception("Error processing message for session {}", msg.session_key)
-            self.trace_manager.record_error(trace_collector, "Sorry, I encountered an error.")
+            self.trace_manager.record_error(
+                trace_collector, "Sorry, I encountered an error."
+            )
             error_event = RuntimeEvent(
                 event_type="error",
                 channel=request.channel,
@@ -397,7 +412,9 @@ class AgentRunner:
         if self._mcp_manager:
             await self._mcp_manager.connect()
 
-        session_key_override = None if session_key == f"{channel}:{chat_id}" else session_key
+        session_key_override = (
+            None if session_key == f"{channel}:{chat_id}" else session_key
+        )
         msg = InboundMessage(
             channel=channel,
             sender_id="user",
@@ -420,5 +437,7 @@ class AgentRunner:
         if response is not None:
             self.trace_manager.finish(trace_collector, response)
         else:
-            self.trace_manager.finish(trace_collector, self._build_completion_event(request))
+            self.trace_manager.finish(
+                trace_collector, self._build_completion_event(request)
+            )
         return response.content if response else ""

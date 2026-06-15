@@ -28,6 +28,7 @@ def _make_config(tmp_path: Path):
         agents=SimpleNamespace(defaults=defaults),
         tools=tools,
         channels=SimpleNamespace(),
+        memstore=SimpleNamespace(enabled=False),
     )
 
 
