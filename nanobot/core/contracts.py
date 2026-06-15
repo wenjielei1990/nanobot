@@ -147,7 +147,9 @@ class SessionStore(Protocol):
 
     def get_key(self, session: Any) -> str: ...
 
-    def get_history(self, session: Any, *, max_messages: int) -> list[dict[str, Any]]: ...
+    def get_history(
+        self, session: Any, *, max_messages: int
+    ) -> list[dict[str, Any]]: ...
 
     def get_unconsolidated_count(self, session: Any) -> int: ...
 
@@ -214,7 +216,9 @@ class TranscriptStore(Protocol):
 
     def read_entries(self, key: str) -> list[dict[str, Any]]: ...
 
-    def read_recent_entries(self, key: str, *, target_count: int) -> list[dict[str, Any]]: ...
+    def read_recent_entries(
+        self, key: str, *, target_count: int
+    ) -> list[dict[str, Any]]: ...
 
 
 class MemoryBackend(Protocol):
@@ -244,11 +248,11 @@ class MemoryBackend(Protocol):
         """
         return None
 
-    async def ingest_turns(
+    async def ingest_turn(
         self,
         *,
         session_key: str,
-        turns: list[dict[str, Any]],
+        messages: list[dict[str, Any]],
     ) -> None: ...
 
     async def consolidate(

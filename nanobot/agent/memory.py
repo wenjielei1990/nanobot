@@ -120,18 +120,18 @@ class FileMemoryBackend:
             return []
         return [MemoryItem(text=context, tier="l2", source="file_memory")]
 
-    async def ingest_turns(
+    async def ingest_turn(
         self,
         *,
         session_key: str,
-        turns: list[dict[str, object]],
+        messages: list[dict[str, object]],
     ) -> None:
         """Ingestion hook for future backends.
 
         The file-backed backend keeps existing behavior for now and performs
         consolidation on demand from the agent loop.
         """
-        del session_key, turns
+        del session_key, messages
 
     async def consolidate(
         self,
@@ -150,13 +150,18 @@ class FileMemoryBackend:
             old_messages = consolidation_state.messages
             keep_count = 0
             logger.info(
-                "Memory consolidation (archive_all): {} messages", len(consolidation_state.messages)
+                "Memory consolidation (archive_all): {} messages",
+                len(consolidation_state.messages),
             )
         else:
             keep_count = memory_window // 2
             if len(consolidation_state.messages) <= keep_count:
                 return True
-            if len(consolidation_state.messages) - consolidation_state.last_consolidated <= 0:
+            if (
+                len(consolidation_state.messages)
+                - consolidation_state.last_consolidated
+                <= 0
+            ):
                 return True
             old_messages = consolidation_state.messages[
                 consolidation_state.last_consolidated : -keep_count
@@ -164,14 +169,18 @@ class FileMemoryBackend:
             if not old_messages:
                 return True
             logger.info(
-                "Memory consolidation: {} to consolidate, {} keep", len(old_messages), keep_count
+                "Memory consolidation: {} to consolidate, {} keep",
+                len(old_messages),
+                keep_count,
             )
 
         lines = []
         for m in old_messages:
             if not m.get("content"):
                 continue
-            tools = f" [tools: {', '.join(m['tools_used'])}]" if m.get("tools_used") else ""
+            tools = (
+                f" [tools: {', '.join(m['tools_used'])}]" if m.get("tools_used") else ""
+            )
             lines.append(
                 f"[{m.get('timestamp', '?')[:16]}] {m['role'].upper()}{tools}: {m['content']}"
             )
@@ -200,7 +209,9 @@ class FileMemoryBackend:
                 tool_choice=forced,
             )
 
-            if response.finish_reason == "error" and _is_tool_choice_unsupported(response.content):
+            if response.finish_reason == "error" and _is_tool_choice_unsupported(
+                response.content
+            ):
                 logger.warning("Forced tool_choice unsupported, retrying with auto")
                 response = await provider.chat_with_retry(
                     messages=[
@@ -216,7 +227,9 @@ class FileMemoryBackend:
                 )
 
             if not response.has_tool_calls:
-                logger.warning("Memory consolidation: LLM did not call save_memory, skipping")
+                logger.warning(
+                    "Memory consolidation: LLM did not call save_memory, skipping"
+                )
                 return False
 
             args = _normalize_save_memory_args(response.tool_calls[0].arguments)
@@ -225,7 +238,9 @@ class FileMemoryBackend:
                 return False
 
             if "history_entry" not in args or "memory_update" not in args:
-                logger.warning("Memory consolidation: save_memory payload missing required fields")
+                logger.warning(
+                    "Memory consolidation: save_memory payload missing required fields"
+                )
                 return False
 
             entry = args["history_entry"]
@@ -239,12 +254,16 @@ class FileMemoryBackend:
 
             entry_text = _ensure_text(entry).strip()
             if not entry_text:
-                logger.warning("Memory consolidation: history_entry is empty after normalization")
+                logger.warning(
+                    "Memory consolidation: history_entry is empty after normalization"
+                )
                 return False
 
             update_text = _ensure_text(update).strip()
             if not update_text:
-                logger.warning("Memory consolidation: memory_update is empty after normalization")
+                logger.warning(
+                    "Memory consolidation: memory_update is empty after normalization"
+                )
                 return False
 
             self.append_history(entry_text)

@@ -73,9 +73,9 @@ class TurnPersistencePipeline:
         if is_system:
             return
 
-        self.memory_coordinator.ingest_turns(
+        self.memory_coordinator.ingest_turn(
             session_key=session_key,
-            turns=self._build_turn_memory_ingest_entries(
+            messages=self._build_turn_memory_ingest_entries(
                 request=request,
                 all_message_dicts=all_message_dicts,
                 turn_skip=turn_skip,
@@ -135,7 +135,8 @@ class TurnPersistencePipeline:
             if request.content:
                 content_blocks.append({"type": "text", "text": request.content})
             content_blocks.extend(
-                {"type": "image_url", "image_url": {"url": item}} for item in request.media
+                {"type": "image_url", "image_url": {"url": item}}
+                for item in request.media
             )
             user_content = content_blocks
 

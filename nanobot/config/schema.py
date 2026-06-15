@@ -26,14 +26,14 @@ class AgentDefaults(Base):
 
     workspace: str = "~/.nanobot/workspace"
     model: str = "anthropic/claude-opus-4-5"
-    provider: str = (
-        "auto"  # Provider name (e.g. "anthropic", "openrouter") or "auto" for auto-detection
-    )
+    provider: str = "auto"  # Provider name (e.g. "anthropic", "openrouter") or "auto" for auto-detection
     max_tokens: int = 8192
     temperature: float = 0.1
     max_tool_iterations: int = 40
     memory_window: int = 100
-    reasoning_effort: str | None = None  # low / medium / high — enables LLM thinking mode
+    reasoning_effort: str | None = (
+        None  # low / medium / high — enables LLM thinking mode
+    )
 
 
 class AgentsConfig(Base):
@@ -47,13 +47,17 @@ class ProviderConfig(Base):
 
     api_key: str = ""
     api_base: str | None = None
-    extra_headers: dict[str, str] | None = None  # Custom headers (e.g. APP-Code for AiHubMix)
+    extra_headers: dict[str, str] | None = (
+        None  # Custom headers (e.g. APP-Code for AiHubMix)
+    )
 
 
 class ProvidersConfig(Base):
     """Configuration for LLM providers."""
 
-    custom: ProviderConfig = Field(default_factory=ProviderConfig)  # Any OpenAI-compatible endpoint
+    custom: ProviderConfig = Field(
+        default_factory=ProviderConfig
+    )  # Any OpenAI-compatible endpoint
     azure_openai: ProviderConfig = Field(
         default_factory=ProviderConfig
     )  # Azure OpenAI (model = deployment name)
@@ -68,11 +72,21 @@ class ProvidersConfig(Base):
     gemini: ProviderConfig = Field(default_factory=ProviderConfig)
     moonshot: ProviderConfig = Field(default_factory=ProviderConfig)
     minimax: ProviderConfig = Field(default_factory=ProviderConfig)
-    aihubmix: ProviderConfig = Field(default_factory=ProviderConfig)  # AiHubMix API gateway
-    siliconflow: ProviderConfig = Field(default_factory=ProviderConfig)  # SiliconFlow (硅基流动)
-    volcengine: ProviderConfig = Field(default_factory=ProviderConfig)  # VolcEngine (火山引擎)
-    openai_codex: ProviderConfig = Field(default_factory=ProviderConfig)  # OpenAI Codex (OAuth)
-    github_copilot: ProviderConfig = Field(default_factory=ProviderConfig)  # Github Copilot (OAuth)
+    aihubmix: ProviderConfig = Field(
+        default_factory=ProviderConfig
+    )  # AiHubMix API gateway
+    siliconflow: ProviderConfig = Field(
+        default_factory=ProviderConfig
+    )  # SiliconFlow (硅基流动)
+    volcengine: ProviderConfig = Field(
+        default_factory=ProviderConfig
+    )  # VolcEngine (火山引擎)
+    openai_codex: ProviderConfig = Field(
+        default_factory=ProviderConfig
+    )  # OpenAI Codex (OAuth)
+    github_copilot: ProviderConfig = Field(
+        default_factory=ProviderConfig
+    )  # Github Copilot (OAuth)
 
 
 class HeartbeatConfig(Base):
@@ -116,7 +130,9 @@ class ExecToolConfig(Base):
 class MCPServerConfig(Base):
     """MCP server connection configuration (stdio or HTTP)."""
 
-    type: Literal["stdio", "sse", "streamableHttp"] | None = None  # auto-detected if omitted
+    type: Literal["stdio", "sse", "streamableHttp"] | None = (
+        None  # auto-detected if omitted
+    )
     command: str = ""  # Stdio: command to run (e.g. "npx")
     args: list[str] = Field(default_factory=list)  # Stdio: command arguments
     env: dict[str, str] = Field(default_factory=dict)  # Stdio: extra env vars
@@ -130,7 +146,9 @@ class ToolsConfig(Base):
 
     web: WebToolsConfig = Field(default_factory=WebToolsConfig)
     exec: ExecToolConfig = Field(default_factory=ExecToolConfig)
-    restrict_to_workspace: bool = False  # If true, restrict all tool access to workspace directory
+    restrict_to_workspace: bool = (
+        False  # If true, restrict all tool access to workspace directory
+    )
     mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)
 
 
@@ -139,12 +157,13 @@ class MemstoreConfig(Base):
 
     enabled: bool = False
     db_path: str = "~/.nanobot/workspace/memory.db"
-    user_id: str = "local"
 
     # ChatTurnQueue compression parameters
-    compress_trigger_turns: int = 8  # trigger async compression when uncompressed turns exceed this
-    compress_batch_size: int = 2  # turns to compress per batch; 1 means compress every turn
-    # previous compressed turns fed to LLM as context; also the number retained after trim
+    # trigger async compression when uncompressed turns exceed this
+    compress_trigger_turns: int = 8
+    # turns to compress per batch; 1 means compress every turn
+    compress_batch_size: int = 2
+    # previous compressed turns fed to LLM as context; also retained after trim
     compress_context_turns: int = 4
     # force-evict oldest turn and log ERROR when queue exceeds this
     queue_hard_limit: int = 64
@@ -162,7 +181,8 @@ class MemstoreConfig(Base):
     ollama_base_url: str = "http://localhost:11434"
 
     # Misc
-    tool_result_max_chars: int = 500  # truncate tool results before storing in SourceItem
+    # truncate tool results before storing in SourceItem
+    tool_result_max_chars: int = 500
 
 
 class Config(BaseSettings):

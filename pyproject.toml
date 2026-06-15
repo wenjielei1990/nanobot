@@ -34,6 +34,7 @@ dependencies = [
     "json-repair>=0.57.0,<1.0.0",
     "chardet>=3.0.2,<6.0.0",
     "openai>=2.8.0",
+    "memstore",
 ]
 
 [project.optional-dependencies]
@@ -73,7 +74,7 @@ include = [
 ]
 
 [tool.ruff]
-line-length = 100
+line-length = 88
 target-version = "py311"
 
 [tool.ruff.lint]
@@ -83,3 +84,6 @@ ignore = ["E501"]
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 testpaths = ["tests", "nanobot"]
+
+[tool.uv.sources]
+memstore = { path = "../memstore", editable = true }

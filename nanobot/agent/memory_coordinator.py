@@ -35,7 +35,9 @@ class MemoryCoordinator:
         )
         self._stopping = False
 
-    async def _consolidate_memory(self, session: Any, archive_all: bool = False) -> bool:
+    async def _consolidate_memory(
+        self, session: Any, archive_all: bool = False
+    ) -> bool:
         """Delegate to the configured memory backend. Returns True on success."""
         consolidation_state = self.session_store.build_consolidation_state(
             session,
@@ -64,9 +66,14 @@ class MemoryCoordinator:
         unconsolidated = self.session_store.get_unconsolidated_count(session)
         session_key_value = self.session_store.get_key(session)
 
-        if unconsolidated >= self.memory_window and session_key_value not in self._consolidating:
+        if (
+            unconsolidated >= self.memory_window
+            and session_key_value not in self._consolidating
+        ):
             self._consolidating.add(session_key_value)
-            lock = self._consolidation_locks.setdefault(session_key_value, asyncio.Lock())
+            lock = self._consolidation_locks.setdefault(
+                session_key_value, asyncio.Lock()
+            )
 
             async def _consolidate_and_unlock() -> None:
                 try:
@@ -81,14 +88,18 @@ class MemoryCoordinator:
             _task = asyncio.create_task(_consolidate_and_unlock())
             self._consolidation_tasks.add(_task)
 
-    def ingest_turns(self, *, session_key: str, turns: list[dict[str, object]]) -> None:
+    def ingest_turn(
+        self, *, session_key: str, messages: list[dict[str, object]]
+    ) -> None:
         """Asynchronously forward completed exact turns into the memory backend."""
-        if self._stopping or not turns:
+        if self._stopping or not messages:
             return
 
         async def _ingest() -> None:
             try:
-                await self.memory_backend.ingest_turns(session_key=session_key, turns=turns)
+                await self.memory_backend.ingest_turn(
+                    session_key=session_key, messages=messages
+                )
             except Exception:
                 logger.exception("Per-turn memory ingest failed for {}", session_key)
             finally:
