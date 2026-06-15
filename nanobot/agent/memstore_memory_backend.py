@@ -202,6 +202,46 @@ class MemstoreMemoryBackend:
         if self._compression_tasks:
             await asyncio.gather(*self._compression_tasks, return_exceptions=True)
 
+    def recover(self, session_key: str) -> None:
+        """Rebuild ChatTurnQueue from persisted SourceItems after a restart.
+
+        Loads the most recent compress_context_turns items and marks them all
+        as compressed, populating the overlap buffer for future compression.
+        Turns that were uncompressed at crash time are not recoverable.
+        No-op if the queue is already populated.
+        """
+        if self._queues.get(session_key):
+            return
+
+        try:
+            items = self._store.list_source_items(
+                user_id=self._user_id,
+                session_id=session_key,
+                limit=self._config.compress_context_turns,
+                order="desc",
+            )
+        except Exception:
+            logger.warning("Failed to recover ChatTurnQueue for {}", session_key)
+            return
+
+        if not items:
+            return
+
+        items.reverse()  # restore chronological order
+        queue = self._get_queue(session_key)
+        for item in items:
+            messages = item.content if isinstance(item.content, list) else []
+            queue.append(
+                ChatTurnEntry(
+                    messages=messages,
+                    source_item_id=item.id or "",
+                    compressed=True,
+                )
+            )
+        logger.debug(
+            "Recovered {} turns into ChatTurnQueue for {}", len(items), session_key
+        )
+
     # ------------------------------------------------------------------
     # Internal — emergency eviction
     # ------------------------------------------------------------------

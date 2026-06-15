@@ -404,6 +404,112 @@ async def test_compress_batch_passes_prev_and_target_to_compressor():
 
 
 # ---------------------------------------------------------------------------
+# recover
+# ---------------------------------------------------------------------------
+
+
+def _make_source_item(
+    messages: list[dict], *, id_: str, session_id: str = "s1"
+) -> SourceItem:
+    item = SourceItem(
+        source_type="chat_turn",
+        user_id="u1",
+        session_id=session_id,
+        content=messages,
+    )
+    item.id = id_
+    return item
+
+
+def test_recover_populates_queue_as_compressed():
+    backend, store = _make_backend(compress_context_turns=4)
+    # store returns desc order (newest first)
+    store.list_source_items.return_value = [
+        _make_source_item([_user_msg("b")], id_="s2"),
+        _make_source_item([_user_msg("a")], id_="s1"),
+    ]
+
+    backend.recover("sess1")
+
+    queue = list(backend._get_queue("sess1"))
+    assert len(queue) == 2
+    assert all(e.compressed for e in queue)
+    # after reverse: chronological order (oldest first)
+    assert queue[0].source_item_id == "s1"
+    assert queue[1].source_item_id == "s2"
+
+
+def test_recover_uses_compress_context_turns_as_limit():
+    backend, store = _make_backend(compress_context_turns=3)
+    store.list_source_items.return_value = []
+
+    backend.recover("sess1")
+
+    store.list_source_items.assert_called_once_with(
+        user_id="u1",
+        session_id="sess1",
+        limit=3,
+        order="desc",
+    )
+
+
+def test_recover_reverses_order_to_chronological():
+    backend, store = _make_backend(compress_context_turns=4)
+    # store returns desc order (newest first)
+    store.list_source_items.return_value = [
+        _make_source_item([_user_msg("newest")], id_="s3"),
+        _make_source_item([_user_msg("middle")], id_="s2"),
+        _make_source_item([_user_msg("oldest")], id_="s1"),
+    ]
+
+    backend.recover("sess1")
+
+    queue = list(backend._get_queue("sess1"))
+    # after reverse: oldest first
+    assert queue[0].source_item_id == "s1"
+    assert queue[2].source_item_id == "s3"
+
+
+def test_recover_is_noop_if_queue_already_populated():
+    backend, store = _make_backend()
+    backend._get_queue("sess1").append(_make_entry([_user_msg("existing")]))
+
+    backend.recover("sess1")
+
+    store.list_source_items.assert_not_called()
+
+
+def test_recover_is_noop_if_no_source_items():
+    backend, store = _make_backend()
+    store.list_source_items.return_value = []
+
+    backend.recover("sess1")
+
+    assert "sess1" not in backend._queues or len(backend._queues["sess1"]) == 0
+
+
+def test_recover_handles_store_exception_gracefully():
+    backend, store = _make_backend()
+    store.list_source_items.side_effect = RuntimeError("db error")
+
+    backend.recover("sess1")  # should not raise
+
+    assert "sess1" not in backend._queues or len(backend._queues.get("sess1", [])) == 0
+
+
+def test_recover_get_turn_history_returns_empty_after_recovery():
+    backend, store = _make_backend(compress_context_turns=4)
+    store.list_source_items.return_value = [
+        _make_source_item([_user_msg("a"), _assistant_msg("b")], id_="s1"),
+    ]
+
+    backend.recover("sess1")
+
+    history = backend.get_turn_history(session_key="sess1", max_messages=100)
+    assert history == []  # all recovered entries are compressed
+
+
+# ---------------------------------------------------------------------------
 # _maybe_trigger_compression (task scheduling)
 # ---------------------------------------------------------------------------
 
