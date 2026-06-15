@@ -9,8 +9,10 @@ from typing import Any
 
 from loguru import logger
 from memstore.protocol import MemStoreProtocol
+from memstore.types import MemoryItem as StoreMemoryItem
 from memstore.types import SourceItem, SourceType
 
+from nanobot.agent.memstore_compressor import MemstoreCompressor
 from nanobot.config.schema import MemstoreConfig
 from nanobot.core.contracts import (
     ConsolidationState,
@@ -60,13 +62,19 @@ class MemstoreMemoryBackend:
     ) -> None:
         self._store = store
         self._config = config
-        self._provider = provider
-        self._model = model
         self._user_id = user_id
         self._queues: dict[str, deque[ChatTurnEntry]] = {}
         self._compression_tasks: set[asyncio.Task] = set()
         self._compressing: set[str] = set()
         self._stopping = False
+        self._compressor = MemstoreCompressor(
+            store,
+            provider,
+            model,
+            user_id,
+            require_current_citation=config.compress_require_current_citation,
+            require_any_citation=config.compress_require_any_citation,
+        )
 
     def _get_queue(self, session_key: str) -> deque[ChatTurnEntry]:
         if session_key not in self._queues:
@@ -195,7 +203,7 @@ class MemstoreMemoryBackend:
             await asyncio.gather(*self._compression_tasks, return_exceptions=True)
 
     # ------------------------------------------------------------------
-    # Internal
+    # Internal — emergency eviction
     # ------------------------------------------------------------------
 
     def _check_emergency(self, session_key: str, queue: deque[ChatTurnEntry]) -> None:
@@ -212,15 +220,83 @@ class MemstoreMemoryBackend:
             session_key,
         )
 
+    # ------------------------------------------------------------------
+    # Internal — async compression scheduling
+    # ------------------------------------------------------------------
+
     def _maybe_trigger_compression(
         self, session_key: str, queue: deque[ChatTurnEntry]
     ) -> None:
-        # Phase 2: async compression not yet implemented.
+        if self._stopping:
+            return
         uncompressed = sum(1 for e in queue if not e.compressed)
-        if uncompressed > self._config.compress_trigger_turns:
-            logger.debug(
-                "Compression needed for {} ({} uncompressed, trigger={})",
-                session_key,
-                uncompressed,
-                self._config.compress_trigger_turns,
+        if uncompressed <= self._config.compress_trigger_turns:
+            return
+        if session_key in self._compressing:
+            return
+
+        self._compressing.add(session_key)
+
+        async def _run() -> None:
+            try:
+                await self._compress_batch_async(session_key)
+            except Exception:
+                logger.exception(
+                    "Unexpected error in compression task for {}", session_key
+                )
+            finally:
+                self._compressing.discard(session_key)
+                task = asyncio.current_task()
+                if task is not None:
+                    self._compression_tasks.discard(task)
+
+        task = asyncio.create_task(_run())
+        self._compression_tasks.add(task)
+
+    async def _compress_batch_async(self, session_key: str) -> None:
+        queue = self._get_queue(session_key)
+
+        prev_entries = [e for e in queue if e.compressed][
+            -self._config.compress_context_turns :
+        ]
+        target_entries = [e for e in queue if not e.compressed][
+            : self._config.compress_batch_size
+        ]
+
+        if not target_entries:
+            return
+
+        recent_l2 = self._fetch_l2_context(session_key)
+        success = await self._compressor.compress(
+            session_key, prev_entries, target_entries, recent_l2
+        )
+        if not success:
+            return
+
+        for entry in target_entries:
+            entry.compressed = True
+        self._trim_compressed(queue)
+
+    def _fetch_l2_context(self, session_key: str) -> list[StoreMemoryItem]:
+        if not self._config.l2_context_in_compress:
+            return []
+        try:
+            return self._store.list_memory_items(
+                user_id=self._user_id,
+                session_id=session_key,
+                limit=self._config.compress_l2_context_limit,
             )
+        except Exception:
+            logger.warning(
+                "Failed to fetch L2 context for compression ({})", session_key
+            )
+            return []
+
+    def _trim_compressed(self, queue: deque[ChatTurnEntry]) -> None:
+        """Remove oldest compressed entries, keeping compress_context_turns most recent."""
+        compressed_count = sum(1 for e in queue if e.compressed)
+        to_remove = max(0, compressed_count - self._config.compress_context_turns)
+        removed = 0
+        while removed < to_remove and queue and queue[0].compressed:
+            queue.popleft()
+            removed += 1

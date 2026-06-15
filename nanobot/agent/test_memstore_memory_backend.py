@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
-from collections import deque
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from memstore.types import (
+    AddMemoryResult,
+    MemorySearchResult,
+    SourceItem,
+)
+from memstore.types import MemoryItem as StoreMemoryItem
 
-from memstore.types import MemoryItem as StoreMemoryItem, MemorySearchResult, SourceItem
 from nanobot.agent.memstore_memory_backend import (
     ChatTurnEntry,
     MemstoreMemoryBackend,
@@ -15,7 +19,6 @@ from nanobot.agent.memstore_memory_backend import (
 )
 from nanobot.config.schema import MemstoreConfig
 from nanobot.core.contracts import MemoryRetrievalPlan
-
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -25,18 +28,28 @@ from nanobot.core.contracts import MemoryRetrievalPlan
 def _make_backend(
     *,
     compress_trigger_turns: int = 8,
+    compress_batch_size: int = 2,
+    compress_context_turns: int = 4,
     queue_hard_limit: int = 64,
     l2_top_k: int = 5,
     tool_result_max_chars: int = 20,
+    l2_context_in_compress: bool = False,
 ) -> tuple[MemstoreMemoryBackend, MagicMock]:
     store = MagicMock()
     store.append_source_item.side_effect = lambda item: _assign_id(item, "src-1")
+    store.add_memory_items.return_value = AddMemoryResult(
+        items=[], inserted_count=0, lineage_edge_count=0
+    )
+    store.list_memory_items.return_value = []
 
     config = MemstoreConfig(
         compress_trigger_turns=compress_trigger_turns,
+        compress_batch_size=compress_batch_size,
+        compress_context_turns=compress_context_turns,
         queue_hard_limit=queue_hard_limit,
         l2_top_k=l2_top_k,
         tool_result_max_chars=tool_result_max_chars,
+        l2_context_in_compress=l2_context_in_compress,
     )
     provider = MagicMock()
     backend = MemstoreMemoryBackend(store, config, provider, "test-model", user_id="u1")
@@ -44,7 +57,9 @@ def _make_backend(
 
 
 def _assign_id(item: SourceItem, id_: str) -> SourceItem:
-    object.__setattr__(item, "id", id_) if hasattr(item, "__dataclass_fields__") else setattr(item, "id", id_)
+    object.__setattr__(item, "id", id_) if hasattr(
+        item, "__dataclass_fields__"
+    ) else setattr(item, "id", id_)
     item.id = id_
     return item
 
@@ -104,7 +119,9 @@ def test_get_turn_history_returns_only_uncompressed():
     backend, _ = _make_backend()
     queue = backend._get_queue("s1")
     queue.append(_make_entry([_user_msg("old")], compressed=True))
-    queue.append(_make_entry([_user_msg("new"), _assistant_msg("reply")], compressed=False))
+    queue.append(
+        _make_entry([_user_msg("new"), _assistant_msg("reply")], compressed=False)
+    )
 
     result = backend.get_turn_history(session_key="s1", max_messages=100)
     assert len(result) == 2
@@ -120,7 +137,6 @@ def test_get_turn_history_max_messages_truncates():
 
     result = backend.get_turn_history(session_key="s1", max_messages=4)
     assert len(result) == 4
-    # Should be the 4 most recent messages
     assert result[0]["content"] == "msg3"
 
 
@@ -205,7 +221,6 @@ def test_check_emergency_evicts_oldest_when_over_limit():
     backend._check_emergency("s1", queue)
 
     assert len(queue) == 3
-    # Oldest (msg0) was evicted; msg1 is now the front
     assert queue[0].messages[0]["content"] == "msg1"
 
 
@@ -219,7 +234,6 @@ def test_check_emergency_evicts_compressed_from_front():
     backend._check_emergency("s1", queue)
 
     assert len(queue) == 2
-    # Oldest compressed entry should be gone
     assert queue[0].messages[0]["content"] == "mid"
 
 
@@ -242,9 +256,7 @@ def test_check_emergency_logs_error():
 
 def test_get_context_memory_empty_user_text():
     backend, store = _make_backend()
-    result = backend.get_context_memory(
-        session_key="s1", user_text="", l1_history=[]
-    )
+    result = backend.get_context_memory(session_key="s1", user_text="", l1_history=[])
     assert result == []
     store.search_memory.assert_not_called()
 
@@ -315,3 +327,117 @@ def test_capabilities_includes_expected_features():
     assert "l2_search" in caps.features
     assert "source_items" in caps.features
     assert caps.async_ingest is True
+
+
+# ---------------------------------------------------------------------------
+# _compress_batch_async
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_compress_batch_marks_entries_compressed():
+    backend, _ = _make_backend(compress_batch_size=2, compress_context_turns=4)
+    backend._compressor.compress = AsyncMock(return_value=True)
+
+    queue = backend._get_queue("s1")
+    for i in range(4):
+        queue.append(_make_entry([_user_msg(f"m{i}")]))
+
+    await backend._compress_batch_async("s1")
+
+    compressed = [e for e in queue if e.compressed]
+    uncompressed = [e for e in queue if not e.compressed]
+    assert len(compressed) == 2
+    assert len(uncompressed) == 2
+
+
+@pytest.mark.asyncio
+async def test_compress_batch_trims_old_compressed_entries():
+    backend, _ = _make_backend(compress_batch_size=2, compress_context_turns=2)
+    backend._compressor.compress = AsyncMock(return_value=True)
+
+    queue = backend._get_queue("s1")
+    for i in range(3):
+        queue.append(_make_entry([_user_msg(f"old{i}")], compressed=True))
+    queue.append(_make_entry([_user_msg("new0")]))
+    queue.append(_make_entry([_user_msg("new1")]))
+
+    await backend._compress_batch_async("s1")
+
+    compressed = [e for e in queue if e.compressed]
+    # 3 pre-existing + 2 new = 5 total, trim to compress_context_turns=2
+    assert len(compressed) == 2
+    assert compressed[0].messages[0]["content"] == "new0"
+    assert compressed[1].messages[0]["content"] == "new1"
+
+
+@pytest.mark.asyncio
+async def test_compress_batch_skips_marking_on_compressor_failure():
+    backend, _ = _make_backend(compress_batch_size=2)
+    backend._compressor.compress = AsyncMock(return_value=False)
+
+    queue = backend._get_queue("s1")
+    queue.append(_make_entry([_user_msg("m0")]))
+    queue.append(_make_entry([_user_msg("m1")]))
+
+    await backend._compress_batch_async("s1")
+
+    assert not any(e.compressed for e in queue)
+
+
+@pytest.mark.asyncio
+async def test_compress_batch_passes_prev_and_target_to_compressor():
+    backend, _ = _make_backend(compress_batch_size=2, compress_context_turns=1)
+    backend._compressor.compress = AsyncMock(return_value=True)
+
+    queue = backend._get_queue("s1")
+    prev_entry = _make_entry([_user_msg("prev")], compressed=True)
+    queue.append(prev_entry)
+    queue.append(_make_entry([_user_msg("t0")]))
+    queue.append(_make_entry([_user_msg("t1")]))
+
+    await backend._compress_batch_async("s1")
+
+    call_args = backend._compressor.compress.call_args
+    assert call_args.args[1] == [prev_entry]  # prev_entries
+    assert len(call_args.args[2]) == 2  # target_entries
+
+
+# ---------------------------------------------------------------------------
+# _maybe_trigger_compression (task scheduling)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_maybe_trigger_compression_launches_task():
+    import asyncio
+
+    backend, _ = _make_backend(compress_trigger_turns=2, compress_batch_size=2)
+    backend._compressor.compress = AsyncMock(return_value=True)
+
+    queue = backend._get_queue("s1")
+    for i in range(3):
+        queue.append(_make_entry([_user_msg(f"m{i}")]))
+
+    backend._maybe_trigger_compression("s1", queue)
+    assert "s1" in backend._compressing
+
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    backend._compressor.compress.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_maybe_trigger_compression_no_duplicate_task():
+    backend, _ = _make_backend(compress_trigger_turns=2)
+    backend._compressor.compress = AsyncMock(return_value=True)
+
+    queue = backend._get_queue("s1")
+    for i in range(3):
+        queue.append(_make_entry([_user_msg(f"m{i}")]))
+
+    backend._maybe_trigger_compression("s1", queue)
+    task_count = len(backend._compression_tasks)
+    backend._maybe_trigger_compression("s1", queue)  # already compressing
+    assert len(backend._compression_tasks) == task_count

@@ -171,6 +171,12 @@ class MemstoreConfig(Base):
     # L2 retrieval parameters
     # inject recent L2 memory items as extra context during compression
     l2_context_in_compress: bool = True
+    # how many L2 items to pull as compression context
+    compress_l2_context_limit: int = 8
+    # if True, drop memories that cite no [C_] label (not from target turns)
+    compress_require_current_citation: bool = False
+    # if True, drop memories with no citations at all (empty contributing_items)
+    compress_require_any_citation: bool = False
     l2_top_k: int = 8
     search_mode: str = "hybrid"  # "hybrid" (vector + FTS5) or "vector"
 
