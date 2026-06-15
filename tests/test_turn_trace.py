@@ -78,11 +78,14 @@ class _FakeMemoryBackend:
     def __init__(self, items: list[MemoryItem] | None = None) -> None:
         self.items = items or []
 
+    def get_turn_history(self, *, session_key: str, max_messages: int):
+        return None  # delegate to session store
+
     def get_context_memory(self, **kwargs):
         del kwargs
         return list(self.items)
 
-    async def ingest_turns(self, **kwargs) -> None:
+    async def ingest_turn(self, **kwargs) -> None:
         del kwargs
 
 

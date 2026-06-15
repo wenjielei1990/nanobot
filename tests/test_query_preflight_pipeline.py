@@ -74,11 +74,14 @@ class _FakeMemoryBackend:
         self.items = items or []
         self.calls: list[dict] = []
 
+    def get_turn_history(self, *, session_key: str, max_messages: int):
+        return None  # delegate to session store
+
     def get_context_memory(self, **kwargs):
         self.calls.append(kwargs)
         return list(self.items)
 
-    async def ingest_turns(self, **kwargs) -> None:
+    async def ingest_turn(self, **kwargs) -> None:
         del kwargs
 
 

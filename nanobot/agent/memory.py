@@ -120,6 +120,15 @@ class FileMemoryBackend:
             return []
         return [MemoryItem(text=context, tier="l2", source="file_memory")]
 
+    def get_turn_history(
+        self,
+        *,
+        session_key: str,
+        max_messages: int,
+    ) -> list[dict] | None:
+        del session_key, max_messages
+        return None  # delegate to session store
+
     async def ingest_turn(
         self,
         *,

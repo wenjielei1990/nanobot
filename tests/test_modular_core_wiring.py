@@ -112,11 +112,14 @@ class FakeMemoryBackend:
     def capabilities(self) -> MemoryCapabilities:
         return MemoryCapabilities()
 
+    def get_turn_history(self, *, session_key: str, max_messages: int):
+        return None  # delegate to session store
+
     def get_context_memory(self, **kwargs):
         self.context_calls.append(kwargs)
         return list(self.items)
 
-    async def ingest_turns(self, **kwargs) -> None:
+    async def ingest_turn(self, **kwargs) -> None:
         self.ingest_calls.append(kwargs)
 
 
@@ -340,9 +343,9 @@ async def test_agent_loop_ingests_completed_turns_into_memory_backend(tmp_path: 
     assert len(memory_backend.ingest_calls) == 1
     ingest = memory_backend.ingest_calls[0]
     assert ingest["session_key"] == "cli:direct"
-    assert [entry["role"] for entry in ingest["turns"]] == ["user", "assistant"]
-    assert ingest["turns"][0]["content"] == "hello"
-    assert ingest["turns"][1]["content"] == "done"
+    assert [entry["role"] for entry in ingest["messages"]] == ["user", "assistant"]
+    assert ingest["messages"][0]["content"] == "hello"
+    assert ingest["messages"][1]["content"] == "done"
 
 
 @pytest.mark.asyncio

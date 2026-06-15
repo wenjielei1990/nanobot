@@ -1,0 +1,317 @@
+"""Tests for MemstoreMemoryBackend."""
+
+from __future__ import annotations
+
+from collections import deque
+from unittest.mock import MagicMock, patch
+
+import pytest
+
+from memstore.types import MemoryItem as StoreMemoryItem, MemorySearchResult, SourceItem
+from nanobot.agent.memstore_memory_backend import (
+    ChatTurnEntry,
+    MemstoreMemoryBackend,
+    _truncate_tool_results,
+)
+from nanobot.config.schema import MemstoreConfig
+from nanobot.core.contracts import MemoryRetrievalPlan
+
+
+# ---------------------------------------------------------------------------
+# Helpers
+# ---------------------------------------------------------------------------
+
+
+def _make_backend(
+    *,
+    compress_trigger_turns: int = 8,
+    queue_hard_limit: int = 64,
+    l2_top_k: int = 5,
+    tool_result_max_chars: int = 20,
+) -> tuple[MemstoreMemoryBackend, MagicMock]:
+    store = MagicMock()
+    store.append_source_item.side_effect = lambda item: _assign_id(item, "src-1")
+
+    config = MemstoreConfig(
+        compress_trigger_turns=compress_trigger_turns,
+        queue_hard_limit=queue_hard_limit,
+        l2_top_k=l2_top_k,
+        tool_result_max_chars=tool_result_max_chars,
+    )
+    provider = MagicMock()
+    backend = MemstoreMemoryBackend(store, config, provider, "test-model", user_id="u1")
+    return backend, store
+
+
+def _assign_id(item: SourceItem, id_: str) -> SourceItem:
+    object.__setattr__(item, "id", id_) if hasattr(item, "__dataclass_fields__") else setattr(item, "id", id_)
+    item.id = id_
+    return item
+
+
+def _make_entry(messages: list[dict], *, compressed: bool = False) -> ChatTurnEntry:
+    return ChatTurnEntry(messages=messages, source_item_id="x", compressed=compressed)
+
+
+def _user_msg(text: str) -> dict:
+    return {"role": "user", "content": text}
+
+
+def _assistant_msg(text: str) -> dict:
+    return {"role": "assistant", "content": text}
+
+
+def _tool_msg(content: str) -> dict:
+    return {"role": "tool", "content": content}
+
+
+# ---------------------------------------------------------------------------
+# _truncate_tool_results
+# ---------------------------------------------------------------------------
+
+
+def test_truncate_tool_results_short_passthrough():
+    msgs = [_tool_msg("short")]
+    result = _truncate_tool_results(msgs, max_chars=100)
+    assert result[0]["content"] == "short"
+
+
+def test_truncate_tool_results_long_truncated():
+    msgs = [_tool_msg("x" * 30)]
+    result = _truncate_tool_results(msgs, max_chars=10)
+    assert len(result[0]["content"]) == 11  # 10 chars + "…"
+    assert result[0]["content"].endswith("…")
+
+
+def test_truncate_tool_results_non_tool_untouched():
+    msgs = [_assistant_msg("a" * 30)]
+    result = _truncate_tool_results(msgs, max_chars=5)
+    assert result[0]["content"] == "a" * 30
+
+
+# ---------------------------------------------------------------------------
+# get_turn_history
+# ---------------------------------------------------------------------------
+
+
+def test_get_turn_history_empty_queue():
+    backend, _ = _make_backend()
+    result = backend.get_turn_history(session_key="s1", max_messages=100)
+    assert result == []
+
+
+def test_get_turn_history_returns_only_uncompressed():
+    backend, _ = _make_backend()
+    queue = backend._get_queue("s1")
+    queue.append(_make_entry([_user_msg("old")], compressed=True))
+    queue.append(_make_entry([_user_msg("new"), _assistant_msg("reply")], compressed=False))
+
+    result = backend.get_turn_history(session_key="s1", max_messages=100)
+    assert len(result) == 2
+    assert result[0]["content"] == "new"
+    assert result[1]["content"] == "reply"
+
+
+def test_get_turn_history_max_messages_truncates():
+    backend, _ = _make_backend()
+    queue = backend._get_queue("s1")
+    for i in range(5):
+        queue.append(_make_entry([_user_msg(f"msg{i}"), _assistant_msg(f"ans{i}")]))
+
+    result = backend.get_turn_history(session_key="s1", max_messages=4)
+    assert len(result) == 4
+    # Should be the 4 most recent messages
+    assert result[0]["content"] == "msg3"
+
+
+def test_get_turn_history_returns_empty_list_not_none():
+    backend, _ = _make_backend()
+    result = backend.get_turn_history(session_key="s1", max_messages=10)
+    # Must be [] not None — signals backend owns its own history
+    assert result is not None
+    assert result == []
+
+
+# ---------------------------------------------------------------------------
+# ingest_turn
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_ingest_turn_appends_to_queue():
+    backend, store = _make_backend()
+    msgs = [_user_msg("hello"), _assistant_msg("hi")]
+    await backend.ingest_turn(session_key="s1", messages=msgs)
+
+    queue = backend._get_queue("s1")
+    assert len(queue) == 1
+    assert queue[0].messages[0]["content"] == "hello"
+    assert not queue[0].compressed
+
+
+@pytest.mark.asyncio
+async def test_ingest_turn_calls_append_source_item():
+    backend, store = _make_backend()
+    msgs = [_user_msg("hello")]
+    await backend.ingest_turn(session_key="s1", messages=msgs)
+
+    store.append_source_item.assert_called_once()
+    item: SourceItem = store.append_source_item.call_args[0][0]
+    assert item.session_id == "s1"
+    assert item.user_id == "u1"
+
+
+@pytest.mark.asyncio
+async def test_ingest_turn_truncates_tool_results():
+    backend, store = _make_backend(tool_result_max_chars=5)
+    msgs = [_user_msg("q"), _tool_msg("x" * 30)]
+    await backend.ingest_turn(session_key="s1", messages=msgs)
+
+    queue = backend._get_queue("s1")
+    tool_msg = queue[0].messages[1]
+    assert len(tool_msg["content"]) == 6  # 5 chars + "…"
+
+
+@pytest.mark.asyncio
+async def test_ingest_turn_empty_is_noop():
+    backend, store = _make_backend()
+    await backend.ingest_turn(session_key="s1", messages=[])
+
+    store.append_source_item.assert_not_called()
+    assert len(backend._get_queue("s1")) == 0
+
+
+# ---------------------------------------------------------------------------
+# _check_emergency
+# ---------------------------------------------------------------------------
+
+
+def test_check_emergency_no_action_under_limit():
+    backend, _ = _make_backend(queue_hard_limit=4)
+    queue = backend._get_queue("s1")
+    for _ in range(4):
+        queue.append(_make_entry([_user_msg("x")]))
+
+    backend._check_emergency("s1", queue)
+    assert len(queue) == 4
+
+
+def test_check_emergency_evicts_oldest_when_over_limit():
+    backend, _ = _make_backend(queue_hard_limit=3)
+    queue = backend._get_queue("s1")
+    for i in range(4):
+        queue.append(_make_entry([_user_msg(f"msg{i}")]))
+
+    backend._check_emergency("s1", queue)
+
+    assert len(queue) == 3
+    # Oldest (msg0) was evicted; msg1 is now the front
+    assert queue[0].messages[0]["content"] == "msg1"
+
+
+def test_check_emergency_evicts_compressed_from_front():
+    backend, _ = _make_backend(queue_hard_limit=2)
+    queue = backend._get_queue("s1")
+    queue.append(_make_entry([_user_msg("oldest")], compressed=True))
+    queue.append(_make_entry([_user_msg("mid")], compressed=False))
+    queue.append(_make_entry([_user_msg("newest")], compressed=False))
+
+    backend._check_emergency("s1", queue)
+
+    assert len(queue) == 2
+    # Oldest compressed entry should be gone
+    assert queue[0].messages[0]["content"] == "mid"
+
+
+def test_check_emergency_logs_error():
+    backend, _ = _make_backend(queue_hard_limit=2)
+    queue = backend._get_queue("s1")
+    for i in range(3):
+        queue.append(_make_entry([_user_msg(f"m{i}")]))
+
+    with patch("nanobot.agent.memstore_memory_backend.logger") as mock_logger:
+        backend._check_emergency("s1", queue)
+        mock_logger.error.assert_called_once()
+        assert "hard limit" in mock_logger.error.call_args[0][0]
+
+
+# ---------------------------------------------------------------------------
+# get_context_memory
+# ---------------------------------------------------------------------------
+
+
+def test_get_context_memory_empty_user_text():
+    backend, store = _make_backend()
+    result = backend.get_context_memory(
+        session_key="s1", user_text="", l1_history=[]
+    )
+    assert result == []
+    store.search_memory.assert_not_called()
+
+
+def test_get_context_memory_calls_search_with_user_text():
+    backend, store = _make_backend(l2_top_k=5)
+    store.search_memory.return_value = []
+
+    backend.get_context_memory(session_key="s1", user_text="find this", l1_history=[])
+
+    store.search_memory.assert_called_once()
+    call_kwargs = store.search_memory.call_args.kwargs
+    assert call_kwargs["query"] == "find this"
+    assert call_kwargs["top_k"] == 5
+
+
+def test_get_context_memory_respects_plan_top_k():
+    backend, store = _make_backend(l2_top_k=5)
+    store.search_memory.return_value = []
+    plan = MemoryRetrievalPlan(top_k=12)
+
+    backend.get_context_memory(
+        session_key="s1", user_text="query", l1_history=[], plan=plan
+    )
+
+    call_kwargs = store.search_memory.call_args.kwargs
+    assert call_kwargs["top_k"] == 12
+
+
+def test_get_context_memory_wraps_results_as_memory_items():
+    backend, store = _make_backend()
+
+    store_item = StoreMemoryItem(
+        user_id="u1", source_item_id="s", memory_kind="episodic", text="remembered fact"
+    )
+    store_item.id = "mem-1"
+    store.search_memory.return_value = [MemorySearchResult(item=store_item, score=0.9)]
+
+    results = backend.get_context_memory(
+        session_key="s1", user_text="query", l1_history=[]
+    )
+
+    assert len(results) == 1
+    assert results[0].text == "remembered fact"
+    assert results[0].tier == "l2"
+    assert results[0].score == 0.9
+
+
+def test_get_context_memory_returns_empty_on_store_exception():
+    backend, store = _make_backend()
+    store.search_memory.side_effect = RuntimeError("db error")
+
+    result = backend.get_context_memory(
+        session_key="s1", user_text="query", l1_history=[]
+    )
+    assert result == []
+
+
+# ---------------------------------------------------------------------------
+# capabilities
+# ---------------------------------------------------------------------------
+
+
+def test_capabilities_includes_expected_features():
+    backend, _ = _make_backend()
+    caps = backend.capabilities()
+    assert "turn_history" in caps.features
+    assert "l2_search" in caps.features
+    assert "source_items" in caps.features
+    assert caps.async_ingest is True
