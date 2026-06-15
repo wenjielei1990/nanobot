@@ -21,8 +21,8 @@ from nanobot.core.contracts import (
     ReferenceSnippet,
     SessionStore,
 )
-from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_messages import RuntimeMessage
+from nanobot.core.runtime_request import RuntimeRequest
 
 if TYPE_CHECKING:
     from nanobot.core.trace_collector import TraceCollector
@@ -106,8 +106,12 @@ class QueryPreflightPipeline:
         )
         state = QueryPreflightState()
 
-        self._run_timed_stage("session_snapshot", self._run_session_snapshot_stage, preflight_input, state)
-        self._run_timed_stage("query_sketch", self._run_query_sketch_stage, preflight_input, state)
+        self._run_timed_stage(
+            "session_snapshot", self._run_session_snapshot_stage, preflight_input, state
+        )
+        self._run_timed_stage(
+            "query_sketch", self._run_query_sketch_stage, preflight_input, state
+        )
         self._run_timed_stage(
             "memory_retrieval_planning",
             self._run_memory_retrieval_planning_stage,
@@ -138,7 +142,9 @@ class QueryPreflightPipeline:
             preflight_input,
             state,
         )
-        self._run_timed_stage("context_assembly", self._run_context_assembly_stage, preflight_input, state)
+        self._run_timed_stage(
+            "context_assembly", self._run_context_assembly_stage, preflight_input, state
+        )
 
         prepared_turn = PreparedQueryTurn(
             session=preflight_input.session,
@@ -177,10 +183,19 @@ class QueryPreflightPipeline:
         preflight_input: QueryPreflightInput,
         state: QueryPreflightState,
     ) -> None:
-        state.history = self.session_store.get_history(
-            preflight_input.session,
+        turn_history = self.memory_backend.get_turn_history(
+            session_key=preflight_input.request.session_key,
             max_messages=preflight_input.memory_window,
         )
+        if turn_history is not None:
+            # Backend owns its own history (e.g. MemstoreMemoryBackend ChatTurnQueue).
+            state.history = turn_history
+        else:
+            # Fallback: FileMemoryBackend returns None, delegate to session store.
+            state.history = self.session_store.get_history(
+                preflight_input.session,
+                max_messages=preflight_input.memory_window,
+            )
         state.metadata["history_count"] = len(state.history)
 
     def _run_query_sketch_stage(
@@ -222,8 +237,12 @@ class QueryPreflightPipeline:
             query_sketch=state.query_sketch,
         )
         if state.memory_retrieval_plan is not None:
-            state.metadata["memory_retrieval_plan_mode"] = state.memory_retrieval_plan.mode
-            state.metadata["memory_retrieval_plan_top_k"] = state.memory_retrieval_plan.top_k
+            state.metadata["memory_retrieval_plan_mode"] = (
+                state.memory_retrieval_plan.mode
+            )
+            state.metadata["memory_retrieval_plan_top_k"] = (
+                state.memory_retrieval_plan.top_k
+            )
 
     def _run_external_memory_fetch_stage(
         self,
@@ -257,7 +276,9 @@ class QueryPreflightPipeline:
             state.metadata["reference_search_source_types"] = list(
                 state.reference_search_plan.source_types
             )
-            state.metadata["reference_search_query_mode"] = state.reference_search_plan.query_mode
+            state.metadata["reference_search_query_mode"] = (
+                state.reference_search_plan.query_mode
+            )
 
     def _run_reference_plan_enrichment_stage(
         self,
@@ -301,7 +322,9 @@ class QueryPreflightPipeline:
             history=state.history,
             current_message=preflight_input.request.content,
             current_message_id=preflight_input.request.message_id,
-            media=preflight_input.request.media if preflight_input.request.media else None,
+            media=preflight_input.request.media
+            if preflight_input.request.media
+            else None,
             channel=preflight_input.request.channel,
             chat_id=preflight_input.request.chat_id,
             external_memory=state.external_memory,
