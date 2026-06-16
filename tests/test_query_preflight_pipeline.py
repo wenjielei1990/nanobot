@@ -17,6 +17,7 @@ from nanobot.core.contracts import (
     MemoryRetrievalPlan,
     ReferenceSearchPlan,
     ReferenceSnippet,
+    TurnIngestStats,
 )
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.core.runtime_request import RuntimeRequest
@@ -41,8 +42,9 @@ class _FakeMemoryBackend:
         self.calls.append(kwargs)
         return list(self.items)
 
-    async def ingest_turn(self, **kwargs) -> None:
+    async def ingest_turn(self, **kwargs) -> TurnIngestStats:
         del kwargs
+        return TurnIngestStats(0, 0, 0, False)
 
 
 class _FakeMemoryRetrievalPlanner:

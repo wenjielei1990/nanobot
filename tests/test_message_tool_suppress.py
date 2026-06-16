@@ -19,7 +19,7 @@ from nanobot.agent.tools.message import MessageTool
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import LLMOptions
+from nanobot.core.contracts import LLMOptions, TurnIngestStats
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.providers.base import LLMResponse, ToolCallRequest
 from nanobot.session.session import Session
@@ -32,8 +32,8 @@ class _FakeMemoryBackend:
     def get_context_memory(self, **kwargs):
         return []
 
-    async def ingest_turn(self, **kwargs) -> None:
-        pass
+    async def ingest_turn(self, **kwargs) -> TurnIngestStats:
+        return TurnIngestStats(0, 0, 0, False)
 
 
 def _make_loop(tmp_path: Path):

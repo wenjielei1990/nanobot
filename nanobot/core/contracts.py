@@ -44,6 +44,20 @@ class ReferenceSnippet:
 
 
 @dataclass
+class TurnIngestStats:
+    """Synchronous queue stats returned immediately after ingest_turn() completes.
+
+    Compression results are NOT included here — compression runs as a background
+    task and delivers results asynchronously via ObserverBus memory.compress_done.
+    """
+
+    queue_total: int
+    compressed_turns: int
+    uncompressed_turns: int
+    compression_triggered: bool
+
+
+@dataclass
 class MemoryCapabilities:
     """Backend capability flags with minimal backend-specific assumptions."""
 
@@ -162,7 +176,7 @@ class MemoryBackend(Protocol):
         *,
         session_key: str,
         messages: list[dict[str, Any]],
-    ) -> None: ...
+    ) -> TurnIngestStats: ...
 
 
 class MemoryRetrievalPlanner(Protocol):

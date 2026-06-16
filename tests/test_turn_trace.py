@@ -21,6 +21,7 @@ from nanobot.core.contracts import (
     LLMOptions,
     MemoryItem,
     MemoryRetrievalPlan,
+    TurnIngestStats,
 )
 from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.runtime_events import RuntimeEvent
@@ -43,8 +44,9 @@ class _FakeMemoryBackend:
         del kwargs
         return list(self.items)
 
-    async def ingest_turn(self, **kwargs) -> None:
+    async def ingest_turn(self, **kwargs) -> TurnIngestStats:
         del kwargs
+        return TurnIngestStats(0, 0, 0, False)
 
 
 class _FakeMemoryRetrievalPlanner:

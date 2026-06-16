@@ -12,6 +12,7 @@ from nanobot.core.contracts import (
     ReferenceSearchPlan,
     ReferenceSearchPlanner,
     ReferenceSnippet,
+    TurnIngestStats,
 )
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
@@ -33,6 +34,7 @@ __all__ = [
     "ReferenceSearchPlan",
     "ReferenceSearchPlanner",
     "ReferenceSnippet",
+    "TurnIngestStats",
     "RuntimeEvent",
     "RuntimeEventNormalizer",
     "RuntimeRequest",

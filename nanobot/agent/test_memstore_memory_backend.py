@@ -18,7 +18,7 @@ from nanobot.agent.memstore_memory_backend import (
     _truncate_tool_results,
 )
 from nanobot.config.schema import MemstoreConfig
-from nanobot.core.contracts import MemoryRetrievalPlan
+from nanobot.core.contracts import MemoryRetrievalPlan, TurnIngestStats
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -41,6 +41,8 @@ def _make_backend(
         items=[], inserted_count=0, lineage_edge_count=0
     )
     store.list_memory_items.return_value = []
+    store.list_sessions.return_value = []
+    store.create_session.return_value.session_id = "uuid-test-session"
 
     config = MemstoreConfig(
         compress_trigger_turns=compress_trigger_turns,
@@ -166,6 +168,29 @@ async def test_ingest_turn_appends_to_queue():
 
 
 @pytest.mark.asyncio
+async def test_ingest_turn_returns_queue_stats():
+    backend, store = _make_backend()
+    msgs = [_user_msg("hello"), _assistant_msg("hi")]
+    stats = await backend.ingest_turn(session_key="s1", messages=msgs)
+
+    assert isinstance(stats, TurnIngestStats)
+    assert stats.queue_total == 1
+    assert stats.uncompressed_turns == 1
+    assert stats.compressed_turns == 0
+    assert stats.compression_triggered is False
+
+
+@pytest.mark.asyncio
+async def test_ingest_turn_empty_returns_zero_stats():
+    backend, store = _make_backend()
+    stats = await backend.ingest_turn(session_key="s1", messages=[])
+
+    assert isinstance(stats, TurnIngestStats)
+    assert stats.queue_total == 0
+    assert stats.compression_triggered is False
+
+
+@pytest.mark.asyncio
 async def test_ingest_turn_calls_append_source_item():
     backend, store = _make_backend()
     msgs = [_user_msg("hello")]
@@ -173,7 +198,7 @@ async def test_ingest_turn_calls_append_source_item():
 
     store.append_source_item.assert_called_once()
     item: SourceItem = store.append_source_item.call_args[0][0]
-    assert item.session_id == "s1"
+    assert item.session_id == "uuid-test-session"
     assert item.user_id == "u1"
 
 
@@ -441,6 +466,7 @@ def test_recover_populates_queue_as_compressed():
 
 def test_recover_uses_compress_context_turns_as_limit():
     backend, store = _make_backend(compress_context_turns=3)
+    backend._session_id_cache["sess1"] = "sess1"
     store.list_source_items.return_value = []
 
     backend.recover("sess1")

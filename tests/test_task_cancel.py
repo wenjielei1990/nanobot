@@ -19,6 +19,7 @@ from nanobot.agent.reference_search import (
 )
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
+from nanobot.core.contracts import TurnIngestStats
 from nanobot.core.runtime_events import RuntimeEvent
 
 
@@ -29,8 +30,8 @@ class _FakeMemoryBackend:
     def get_context_memory(self, **kwargs):
         return []
 
-    async def ingest_turn(self, **kwargs) -> None:
-        pass
+    async def ingest_turn(self, **kwargs) -> TurnIngestStats:
+        return TurnIngestStats(0, 0, 0, False)
 
 
 def _make_runner():

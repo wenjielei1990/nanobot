@@ -19,6 +19,7 @@ from nanobot.core.contracts import (
     MemoryCapabilities,
     MemoryItem,
     MemoryRetrievalPlan,
+    TurnIngestStats,
 )
 from nanobot.providers.base import LLMProvider
 
@@ -177,9 +178,14 @@ class MemstoreMemoryBackend:
         *,
         session_key: str,
         messages: list[dict[str, Any]],
-    ) -> None:
+    ) -> TurnIngestStats:
         if not messages:
-            return
+            return TurnIngestStats(
+                queue_total=0,
+                compressed_turns=0,
+                uncompressed_turns=0,
+                compression_triggered=False,
+            )
 
         truncated = _truncate_tool_results(messages, self._config.tool_result_max_chars)
         session_id = self._get_or_create_session_id(session_key)
@@ -196,7 +202,15 @@ class MemstoreMemoryBackend:
         queue.append(ChatTurnEntry(messages=truncated, source_item_id=source_item.id))
 
         self._check_emergency(session_key, queue)
-        self._maybe_trigger_compression(session_key, queue)
+        compression_triggered = self._maybe_trigger_compression(session_key, queue)
+
+        compressed = sum(1 for e in queue if e.compressed)
+        return TurnIngestStats(
+            queue_total=len(queue),
+            compressed_turns=compressed,
+            uncompressed_turns=len(queue) - compressed,
+            compression_triggered=compression_triggered,
+        )
 
     # ------------------------------------------------------------------
     # Lifecycle
@@ -278,14 +292,14 @@ class MemstoreMemoryBackend:
 
     def _maybe_trigger_compression(
         self, session_key: str, queue: deque[ChatTurnEntry]
-    ) -> None:
+    ) -> bool:
         if self._stopping:
-            return
+            return False
         uncompressed = sum(1 for e in queue if not e.compressed)
         if uncompressed <= self._config.compress_trigger_turns:
-            return
+            return False
         if session_key in self._compressing:
-            return
+            return False
 
         self._compressing.add(session_key)
 
@@ -304,6 +318,7 @@ class MemstoreMemoryBackend:
 
         task = asyncio.create_task(_run())
         self._compression_tasks.add(task)
+        return True
 
     async def _compress_batch_async(self, session_key: str) -> None:
         queue = self._get_queue(session_key)
