@@ -39,6 +39,9 @@ class RuntimeMessage:
     metadata: dict[str, Any] = field(default_factory=dict)
     tool_calls: list[dict[str, Any]] = field(default_factory=list)
     tool_call_id: str | None = None
+    # Primarily used on role="tool" messages to record which tool produced
+    # this result. Kept as `name` for provider/runtime compatibility today;
+    # semantically this is closer to `tool_name`.
     name: str | None = None
     reasoning_content: str | None = None
     thinking_blocks: list[dict[str, Any]] | None = None

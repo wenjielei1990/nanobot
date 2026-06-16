@@ -178,13 +178,16 @@ class MemstoreConfig(Base):
     # if True, drop memories with no citations at all (empty contributing_items)
     compress_require_any_citation: bool = False
     l2_top_k: int = 8
-    search_mode: str = "hybrid"  # "hybrid" (vector + FTS5) or "vector"
+    search_mode: str = "hybrid"  # "hybrid" (vector + FTS5) or "vector" (vector only)
 
     # Embedding configuration
     embedding_model: str = "bge-m3"
-    embedding_provider: str = "ollama"
+    embedding_provider: str = "ollama"  # "ollama" or "openai_compatible"
     embedding_dim: int = 1024
     ollama_base_url: str = "http://localhost:11434"
+    # Remote (OpenAI-compatible) embedding settings
+    embedding_api_key: str = ""
+    embedding_api_base: str = "https://api.openai.com/v1"
 
     # Misc
     # truncate tool results before storing in SourceItem

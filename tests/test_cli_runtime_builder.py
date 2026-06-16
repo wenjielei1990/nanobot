@@ -142,8 +142,9 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
         config.channels,
         subagents,
         mcp_manager,
-        session_recovery_loader=session_recovery_loader,
         session_store=session_store,
         transcript_store=transcript_store,
+        session_recovery_loader=session_recovery_loader,
         trace_store=trace_store,
+        memstore_backend=None,
     )

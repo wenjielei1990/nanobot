@@ -425,6 +425,27 @@ MCP tools are automatically discovered and registered on startup. The LLM can us
 | `channels.*.allowFrom` | `[]` (allow all) | Whitelist of user IDs. Empty = allow everyone; non-empty = only listed users can interact. |
 
 
+### Embedding (Memstore)
+
+nanobot includes an experimental **memstore** backend that stores conversation history and memories in a local SQLite database with optional semantic (vector) search.
+
+Enable it in `~/.nanobot/config.json`:
+
+```json
+{
+  "memstore": {
+    "enabled": true,
+    "searchMode": "hybrid"
+  }
+}
+```
+
+Two embedding providers are supported — **local via Ollama** (default) and **remote via any OpenAI-compatible API**. See **[configure_embedding.md](./configure_embedding.md)** for full setup instructions.
+
+> Embedding is required when memstore is enabled. If the embedding service is unreachable at startup, nanobot will exit with an error.
+
+---
+
 ## Multiple Instances
 
 Run multiple nanobot instances simultaneously, each with its own workspace and configuration.
