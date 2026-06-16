@@ -14,11 +14,11 @@ from typing import Mapping
 from urllib.parse import parse_qs, unquote, urlparse
 from uuid import uuid4
 
+from memstore.store import MemStore
+
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.config.loader import get_config_path, load_config
 from nanobot.core.json_trace_store import JsonTraceStore
-from nanobot.session.jsonl_session_store import JsonlSessionStore
-from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 DEFAULT_UPLOAD_DIR = Path.home() / ".nanobot" / "debug_uploads"
@@ -214,30 +214,60 @@ def _build_session_summary(
     }
 
 
+def _flatten_source_items(items) -> list[dict[str, object]]:
+    """Flatten SourceItem turns into a single ordered list of message dicts."""
+    entries: list[dict[str, object]] = []
+    for item in items:
+        messages = item.content if isinstance(item.content, list) else []
+        for msg in messages:
+            if isinstance(msg, dict):
+                entry = dict(msg)
+                entry.setdefault("timestamp", item.created_at)
+                entry["source_item_id"] = item.id
+                entries.append(entry)
+    return entries
+
+
+def _resolve_session_id(store: MemStore, session_key: str) -> str | None:
+    """Return the UUID session_id for a human-readable session_key, or None."""
+    sessions = store.list_sessions(user_id="local", limit=10_000)
+    for s in sessions:
+        if s.name == session_key or s.session_id == session_key:
+            return s.session_id
+    return None
+
+
 def load_sessions_payload(
     *,
     config_path: Path | None = None,
     workspace_path: Path | None = None,
     recent_preview_entries: int = 20,
 ) -> dict[str, object]:
-    """Load recoverable session summaries from transcript history."""
-    _, workspace = _resolve_runtime_paths(
+    """Load session summaries from memstore."""
+    resolved_config_path, workspace = _resolve_runtime_paths(
         config_path=config_path,
         workspace_path=workspace_path,
     )
-    transcript_store = JsonlTranscriptStore(workspace)
+    config = load_config(resolved_config_path)
+    store = MemStore(Path(config.memstore.db_path).expanduser())
 
+    ms_sessions = store.list_sessions(user_id="local", limit=10_000)
     sessions: list[dict[str, object]] = []
-    for key in transcript_store.list_session_keys():
-        recent_entries = transcript_store.read_recent_entries(
-            key,
-            target_count=recent_preview_entries,
+    for ms in ms_sessions:
+        recent_items = store.list_source_items(
+            user_id="local",
+            session_id=ms.session_id,
+            limit=recent_preview_entries,
+            order="desc",
         )
-        if not recent_entries:
+        entries = _flatten_source_items(reversed(recent_items))
+        if not entries:
             continue
-        sessions.append(_build_session_summary(key=key, entries=recent_entries))
+        summary = _build_session_summary(key=ms.name or ms.session_id, entries=entries)
+        summary["session_id"] = ms.session_id
+        summary["updated_at"] = ms.last_active_at or ms.created_at
+        sessions.append(summary)
 
-    sessions.sort(key=lambda item: str(item.get("updated_at") or ""), reverse=True)
     return {
         "workspace_path": str(workspace),
         "sessions": sessions,
@@ -250,20 +280,30 @@ def load_session_payload(
     config_path: Path | None = None,
     workspace_path: Path | None = None,
 ) -> dict[str, object]:
-    """Load one session transcript for local chat recovery."""
-    _, workspace = _resolve_runtime_paths(
+    """Load one session's turns from memstore."""
+    resolved_config_path, workspace = _resolve_runtime_paths(
         config_path=config_path,
         workspace_path=workspace_path,
     )
-    transcript_store = JsonlTranscriptStore(workspace)
-    entries = transcript_store.read_entries(session_key)
+    config = load_config(resolved_config_path)
+    store = MemStore(Path(config.memstore.db_path).expanduser())
+
+    session_id = _resolve_session_id(store, session_key)
+    if session_id is None:
+        raise FileNotFoundError(f"No session found for: {session_key}")
+
+    items = store.list_source_items(
+        user_id="local", session_id=session_id, limit=10_000, order="asc"
+    )
+    entries = _flatten_source_items(items)
     if not entries:
-        raise FileNotFoundError(f"No transcript found for session: {session_key}")
+        raise FileNotFoundError(f"No entries found for session: {session_key}")
 
     return {
         "workspace_path": str(workspace),
         "session": {
             **_build_session_summary(key=session_key, entries=entries),
+            "session_id": session_id,
             "entries": entries,
         },
     }
@@ -297,28 +337,30 @@ def delete_session_payload(
     config_path: Path | None = None,
     workspace_path: Path | None = None,
 ) -> dict[str, object]:
-    """Delete transcript, checkpoint, and trace artifacts for one session."""
+    """Delete memstore session data and trace artifacts for one session."""
     if not isinstance(session_key, str) or not session_key:
         raise ValueError("session_key is required")
-    _, workspace = _resolve_runtime_paths(
+    resolved_config_path, workspace = _resolve_runtime_paths(
         config_path=config_path,
         workspace_path=workspace_path,
     )
-    transcript_store = JsonlTranscriptStore(workspace)
-    session_store = JsonlSessionStore(workspace)
+    config = load_config(resolved_config_path)
+    store = MemStore(Path(config.memstore.db_path).expanduser())
     trace_store = JsonTraceStore(workspace)
 
-    deleted_transcript = transcript_store.delete_session(session_key)
-    deleted_session_checkpoint = session_store.delete_session(session_key)
+    session_id = _resolve_session_id(store, session_key)
+    deleted_session = False
+    if session_id is not None:
+        result = store.delete_session(user_id="local", session_id=session_id)
+        deleted_session = result.source_item_count > 0 or result.memory_item_count > 0
+
     deleted_traces = trace_store.delete_session(session_key)
-    deleted_any = deleted_transcript or deleted_session_checkpoint or deleted_traces
 
     return {
         "workspace_path": str(workspace),
         "session_key": session_key,
-        "deleted": deleted_any,
-        "deleted_transcript": deleted_transcript,
-        "deleted_session_checkpoint": deleted_session_checkpoint,
+        "deleted": deleted_session or deleted_traces,
+        "deleted_session": deleted_session,
         "deleted_traces": deleted_traces,
     }
 

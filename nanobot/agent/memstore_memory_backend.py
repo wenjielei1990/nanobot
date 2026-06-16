@@ -10,6 +10,7 @@ from typing import Any
 from loguru import logger
 from memstore.protocol import MemStoreProtocol
 from memstore.types import MemoryItem as StoreMemoryItem
+from memstore.types import Session as MemstoreSession
 from memstore.types import SourceItem, SourceType
 
 from nanobot.agent.memstore_compressor import MemstoreCompressor
@@ -67,6 +68,9 @@ class MemstoreMemoryBackend:
         self._compression_tasks: set[asyncio.Task] = set()
         self._compressing: set[str] = set()
         self._stopping = False
+        # Maps session_key (human-readable name) → UUID session_id in the sessions table.
+        # Populated lazily on first access; persists for the lifetime of this backend.
+        self._session_id_cache: dict[str, str] = {}
         self._compressor = MemstoreCompressor(
             store,
             provider,
@@ -80,6 +84,25 @@ class MemstoreMemoryBackend:
         if session_key not in self._queues:
             self._queues[session_key] = deque()
         return self._queues[session_key]
+
+    def _get_or_create_session_id(self, session_key: str) -> str:
+        """Return the UUID session_id for session_key, creating a sessions row if needed.
+
+        session_key is stored as the human-readable `name`; the UUID is the
+        canonical identifier used for all store operations.
+        """
+        if session_key in self._session_id_cache:
+            return self._session_id_cache[session_key]
+        existing = self._store.list_sessions(user_id=self._user_id, limit=10_000)
+        for s in existing:
+            if s.name == session_key:
+                self._session_id_cache[session_key] = s.session_id
+                return s.session_id
+        ms = self._store.create_session(
+            MemstoreSession(user_id=self._user_id, name=session_key)
+        )
+        self._session_id_cache[session_key] = ms.session_id
+        return ms.session_id
 
     # ------------------------------------------------------------------
     # MemoryBackend contract
@@ -160,11 +183,12 @@ class MemstoreMemoryBackend:
             return
 
         truncated = _truncate_tool_results(messages, self._config.tool_result_max_chars)
+        session_id = self._get_or_create_session_id(session_key)
 
         source_item = SourceItem(
             source_type=SourceType.CHAT_TURN,
             user_id=self._user_id,
-            session_id=session_key,
+            session_id=session_id,
             content=truncated,
         )
         self._store.append_source_item(source_item)
@@ -213,10 +237,11 @@ class MemstoreMemoryBackend:
         if self._queues.get(session_key):
             return
 
+        session_id = self._get_or_create_session_id(session_key)
         try:
             items = self._store.list_source_items(
                 user_id=self._user_id,
-                session_id=session_key,
+                session_id=session_id,
                 limit=self._config.compress_context_turns,
                 order="desc",
             )
@@ -320,10 +345,13 @@ class MemstoreMemoryBackend:
     def _fetch_l2_context(self, session_key: str) -> list[StoreMemoryItem]:
         if not self._config.l2_context_in_compress:
             return []
+        session_id = self._session_id_cache.get(session_key)
+        if session_id is None:
+            return []
         try:
             return self._store.list_memory_items(
                 user_id=self._user_id,
-                session_id=session_key,
+                session_id=session_id,
                 limit=self._config.compress_l2_context_limit,
             )
         except Exception:

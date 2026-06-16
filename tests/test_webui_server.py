@@ -2,10 +2,12 @@ import json
 from pathlib import Path
 
 import pytest
+from memstore.store import MemStore
+from memstore.types import Session as MemstoreSession
+from memstore.types import SourceItem, SourceType
 
 from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.turn_trace import TurnTrace
-from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.webui_server import (
     MAX_UPLOAD_BYTES,
     delete_session_payload,
@@ -17,22 +19,46 @@ from nanobot.webui_server import (
 )
 
 
-def _write_transcript_shard(
-    workspace: Path,
-    session_key: str,
-    day: str,
-    entries: list[dict[str, object]],
-) -> None:
-    safe_key = session_key.replace(":", "_")
-    path = workspace / "transcripts" / safe_key / f"{day}.jsonl"
-    path.parent.mkdir(parents=True, exist_ok=True)
-    lines = [
+def _write_test_config(config_path: Path, workspace: Path, db_path: Path) -> None:
+    config_path.write_text(
         json.dumps(
-            {"_type": "metadata", "key": session_key, "day": day}, ensure_ascii=False
+            {
+                "agents": {"defaults": {"workspace": str(workspace)}},
+                "memstore": {"enabled": True, "dbPath": str(db_path)},
+            }
         ),
-        *[json.dumps(entry, ensure_ascii=False) for entry in entries],
-    ]
-    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        encoding="utf-8",
+    )
+
+
+def _make_store(tmp_path: Path) -> tuple[MemStore, Path, Path]:
+    """Return (store, config_path, workspace) wired together in tmp_path."""
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db_path = tmp_path / "memory.db"
+    config_path = tmp_path / "config.json"
+    _write_test_config(config_path, workspace, db_path)
+    store = MemStore(db_path)
+    return store, config_path, workspace
+
+
+def _add_session(
+    store: MemStore,
+    session_key: str,
+    turns: list[list[dict]],
+) -> str:
+    """Create a session and append source items. Returns UUID session_id."""
+    ms = store.create_session(MemstoreSession(user_id="local", name=session_key))
+    for turn_messages in turns:
+        store.append_source_item(
+            SourceItem(
+                source_type=SourceType.CHAT_TURN,
+                user_id="local",
+                session_id=ms.session_id,
+                content=turn_messages,
+            )
+        )
+    return ms.session_id
 
 
 def _write_trace(
@@ -100,22 +126,17 @@ def test_load_settings_payload_redacts_config_and_loads_bootstrap_files(
     workspace.mkdir()
     (workspace / "SOUL.md").write_text("# soul\n\nprivate guidance", encoding="utf-8")
     config_path.write_text(
-        """
-        {
-          "agents": {
-            "defaults": {
-              "workspace": "%s",
-              "model": "gemini/gemini-2.5-flash"
+        json.dumps(
+            {
+                "agents": {
+                    "defaults": {
+                        "workspace": str(workspace),
+                        "model": "gemini/gemini-2.5-flash",
+                    }
+                },
+                "providers": {"gemini": {"apiKey": "super-secret"}},
             }
-          },
-          "providers": {
-            "gemini": {
-              "apiKey": "super-secret"
-            }
-          }
-        }
-        """
-        % workspace.as_posix(),
+        ),
         encoding="utf-8",
     )
 
@@ -137,75 +158,57 @@ def test_load_settings_payload_redacts_config_and_loads_bootstrap_files(
     assert files[1]["content"] == ""
 
 
-def test_load_sessions_payload_lists_recoverable_transcripts(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    _write_transcript_shard(
-        workspace,
+def test_load_sessions_payload_lists_sessions(tmp_path: Path) -> None:
+    store, config_path, workspace = _make_store(tmp_path)
+    _add_session(
+        store,
         "ws:chat-1",
-        "2026-04-03",
         [
-            {
-                "role": "user",
-                "message_id": "msg-1",
-                "content": "How is the weather today at Santa Clara?",
-                "timestamp": "2026-04-03T18:10:00+00:00",
-            },
-            {
-                "role": "assistant",
-                "content": "Sunny and mild.",
-                "timestamp": "2026-04-03T18:10:02+00:00",
-            },
+            [
+                {"role": "user", "content": "How is the weather today at Santa Clara?"},
+                {"role": "assistant", "content": "Sunny and mild."},
+            ]
         ],
     )
-    _write_transcript_shard(
-        workspace,
+    _add_session(
+        store,
         "ws:chat-2",
-        "2026-04-03",
-        [
-            {
-                "role": "user",
-                "message_id": "msg-2",
-                "content": "Show me the latest trace output",
-                "timestamp": "2026-04-03T19:10:00+00:00",
-            }
-        ],
+        [[{"role": "user", "content": "Show me the latest trace output"}]],
     )
 
-    payload = load_sessions_payload(workspace_path=workspace)
+    payload = load_sessions_payload(config_path=config_path, workspace_path=workspace)
 
     sessions = payload["sessions"]
     assert payload["workspace_path"] == str(workspace.resolve())
-    assert [item["key"] for item in sessions] == ["ws:chat-2", "ws:chat-1"]
-    assert sessions[0]["title"] == "Show me the latest trace output"
-    assert sessions[0]["preview"] == "Show me the latest trace output"
-    assert sessions[1]["preview"] == "Sunny and mild."
+    assert len(sessions) == 2
+    keys = [s["key"] for s in sessions]
+    assert "ws:chat-1" in keys
+    assert "ws:chat-2" in keys
+    chat2 = next(s for s in sessions if s["key"] == "ws:chat-2")
+    assert chat2["title"] == "Show me the latest trace output"
 
 
-def test_load_session_payload_returns_full_transcript_entries(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    _write_transcript_shard(
-        workspace,
+def test_load_session_payload_returns_full_entries(tmp_path: Path) -> None:
+    store, config_path, workspace = _make_store(tmp_path)
+    _add_session(
+        store,
         "ws:chat-1",
-        "2026-04-03",
         [
-            {
-                "role": "user",
-                "message_id": "msg-1",
-                "content": [
-                    {"type": "text", "text": "Look at this image"},
-                    {"type": "image_url", "image_url": {"url": "/tmp/demo.png"}},
-                ],
-                "timestamp": "2026-04-03T18:10:00+00:00",
-            },
-            {
-                "role": "assistant",
-                "content": "I can see the image.",
-                "timestamp": "2026-04-03T18:10:02+00:00",
-            },
+            [
+                {
+                    "role": "user",
+                    "message_id": "msg-1",
+                    "content": [
+                        {"type": "text", "text": "Look at this image"},
+                        {"type": "image_url", "image_url": {"url": "/tmp/demo.png"}},
+                    ],
+                },
+                {"role": "assistant", "content": "I can see the image."},
+            ]
         ],
     )
 
-    payload = load_session_payload("ws:chat-1", workspace_path=workspace)
+    payload = load_session_payload("ws:chat-1", config_path=config_path)
 
     session = payload["session"]
     assert session["key"] == "ws:chat-1"
@@ -216,46 +219,24 @@ def test_load_session_payload_returns_full_transcript_entries(tmp_path: Path) ->
     assert session["entries"][0]["content"][1]["image_url"]["url"] == "/tmp/demo.png"
 
 
-def test_load_session_payload_stitches_daily_shards_in_order(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    _write_transcript_shard(
-        workspace,
+def test_load_session_payload_stitches_multiple_turns(tmp_path: Path) -> None:
+    store, config_path, workspace = _make_store(tmp_path)
+    _add_session(
+        store,
         "ws:chat-1",
-        "2026-04-02",
         [
-            {
-                "role": "user",
-                "message_id": "msg-1",
-                "content": "day one user",
-                "timestamp": "2026-04-02T23:58:00+00:00",
-            },
-            {
-                "role": "assistant",
-                "content": "day one assistant",
-                "timestamp": "2026-04-02T23:58:02+00:00",
-            },
-        ],
-    )
-    _write_transcript_shard(
-        workspace,
-        "ws:chat-1",
-        "2026-04-03",
-        [
-            {
-                "role": "user",
-                "message_id": "msg-2",
-                "content": "day two user",
-                "timestamp": "2026-04-03T00:01:00+00:00",
-            },
-            {
-                "role": "assistant",
-                "content": "day two assistant",
-                "timestamp": "2026-04-03T00:01:02+00:00",
-            },
+            [
+                {"role": "user", "content": "day one user"},
+                {"role": "assistant", "content": "day one assistant"},
+            ],
+            [
+                {"role": "user", "content": "day two user"},
+                {"role": "assistant", "content": "day two assistant"},
+            ],
         ],
     )
 
-    payload = load_session_payload("ws:chat-1", workspace_path=workspace)
+    payload = load_session_payload("ws:chat-1", config_path=config_path)
 
     session = payload["session"]
     assert session["message_count"] == 4
@@ -268,25 +249,13 @@ def test_load_session_payload_stitches_daily_shards_in_order(tmp_path: Path) -> 
     assert session["title"] == "day one user"
 
 
-def test_delete_session_payload_removes_all_session_artifacts(tmp_path: Path) -> None:
-    workspace = tmp_path / "workspace"
-    _write_transcript_shard(
-        workspace,
+def test_delete_session_payload_removes_session_and_traces(tmp_path: Path) -> None:
+    store, config_path, workspace = _make_store(tmp_path)
+    _add_session(
+        store,
         "ws:chat-1",
-        "2026-04-03",
-        [
-            {
-                "role": "user",
-                "message_id": "msg-1",
-                "content": "hello",
-                "timestamp": "2026-04-03T18:10:00+00:00",
-            }
-        ],
+        [[{"role": "user", "content": "hello"}]],
     )
-    session_store = JsonlSessionStore(workspace)
-    session = session_store.get_or_create("ws:chat-1")
-    session_store.append_entries(session, [{"role": "user", "content": "hello"}])
-    session_store.save(session)
     _write_trace(
         workspace,
         session_key="ws:chat-1",
@@ -295,27 +264,23 @@ def test_delete_session_payload_removes_all_session_artifacts(tmp_path: Path) ->
         request_summary="hello",
     )
 
-    payload = delete_session_payload("ws:chat-1", workspace_path=workspace)
+    payload = delete_session_payload("ws:chat-1", config_path=config_path)
 
     assert payload["deleted"] is True
-    assert payload["deleted_transcript"] is True
-    assert payload["deleted_session_checkpoint"] is True
+    assert payload["deleted_session"] is True
     assert payload["deleted_traces"] is True
-    assert not (workspace / "transcripts" / "ws_chat-1").exists()
-    assert not (workspace / "sessions" / "ws_chat-1.jsonl").exists()
     assert not (workspace / "debug" / "traces" / "ws_chat-1").exists()
 
 
 def test_delete_session_payload_is_idempotent_for_missing_session(
     tmp_path: Path,
 ) -> None:
-    workspace = tmp_path / "workspace"
+    _, config_path, workspace = _make_store(tmp_path)
 
-    payload = delete_session_payload("ws:missing", workspace_path=workspace)
+    payload = delete_session_payload("ws:missing", config_path=config_path)
 
     assert payload["deleted"] is False
-    assert payload["deleted_transcript"] is False
-    assert payload["deleted_session_checkpoint"] is False
+    assert payload["deleted_session"] is False
     assert payload["deleted_traces"] is False
 
 
