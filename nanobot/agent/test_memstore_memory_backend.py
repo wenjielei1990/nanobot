@@ -155,11 +155,10 @@ def test_get_turn_history_returns_empty_list_not_none():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.asyncio
-async def test_ingest_turn_appends_to_queue():
+def test_ingest_turn_appends_to_queue():
     backend, store = _make_backend()
     msgs = [_user_msg("hello"), _assistant_msg("hi")]
-    await backend.ingest_turn(session_key="s1", messages=msgs)
+    backend.ingest_turn(session_key="s1", messages=msgs)
 
     queue = backend._get_queue("s1")
     assert len(queue) == 1
@@ -167,11 +166,10 @@ async def test_ingest_turn_appends_to_queue():
     assert not queue[0].compressed
 
 
-@pytest.mark.asyncio
-async def test_ingest_turn_returns_queue_stats():
+def test_ingest_turn_returns_queue_stats():
     backend, store = _make_backend()
     msgs = [_user_msg("hello"), _assistant_msg("hi")]
-    stats = await backend.ingest_turn(session_key="s1", messages=msgs)
+    stats = backend.ingest_turn(session_key="s1", messages=msgs)
 
     assert isinstance(stats, TurnIngestStats)
     assert stats.queue_total == 1
@@ -180,21 +178,19 @@ async def test_ingest_turn_returns_queue_stats():
     assert stats.compression_triggered is False
 
 
-@pytest.mark.asyncio
-async def test_ingest_turn_empty_returns_zero_stats():
+def test_ingest_turn_empty_returns_zero_stats():
     backend, store = _make_backend()
-    stats = await backend.ingest_turn(session_key="s1", messages=[])
+    stats = backend.ingest_turn(session_key="s1", messages=[])
 
     assert isinstance(stats, TurnIngestStats)
     assert stats.queue_total == 0
     assert stats.compression_triggered is False
 
 
-@pytest.mark.asyncio
-async def test_ingest_turn_calls_append_source_item():
+def test_ingest_turn_calls_append_source_item():
     backend, store = _make_backend()
     msgs = [_user_msg("hello")]
-    await backend.ingest_turn(session_key="s1", messages=msgs)
+    backend.ingest_turn(session_key="s1", messages=msgs)
 
     store.append_source_item.assert_called_once()
     item: SourceItem = store.append_source_item.call_args[0][0]
@@ -202,21 +198,19 @@ async def test_ingest_turn_calls_append_source_item():
     assert item.user_id == "u1"
 
 
-@pytest.mark.asyncio
-async def test_ingest_turn_truncates_tool_results():
+def test_ingest_turn_truncates_tool_results():
     backend, store = _make_backend(tool_result_max_chars=5)
     msgs = [_user_msg("q"), _tool_msg("x" * 30)]
-    await backend.ingest_turn(session_key="s1", messages=msgs)
+    backend.ingest_turn(session_key="s1", messages=msgs)
 
     queue = backend._get_queue("s1")
     tool_msg = queue[0].messages[1]
     assert len(tool_msg["content"]) == 6  # 5 chars + "…"
 
 
-@pytest.mark.asyncio
-async def test_ingest_turn_empty_is_noop():
+def test_ingest_turn_empty_is_noop():
     backend, store = _make_backend()
-    await backend.ingest_turn(session_key="s1", messages=[])
+    backend.ingest_turn(session_key="s1", messages=[])
 
     store.append_source_item.assert_not_called()
     assert len(backend._get_queue("s1")) == 0

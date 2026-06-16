@@ -32,7 +32,7 @@ class _FakeMemoryBackend:
     def get_context_memory(self, **kwargs):
         return []
 
-    async def ingest_turn(self, **kwargs) -> TurnIngestStats:
+    def ingest_turn(self, **kwargs) -> TurnIngestStats:
         return TurnIngestStats(0, 0, 0, False)
 
 

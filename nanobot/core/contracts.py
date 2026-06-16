@@ -171,7 +171,7 @@ class MemoryBackend(Protocol):
         """
         return None
 
-    async def ingest_turn(
+    def ingest_turn(
         self,
         *,
         session_key: str,

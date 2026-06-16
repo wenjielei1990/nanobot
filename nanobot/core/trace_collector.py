@@ -11,6 +11,7 @@ from nanobot.core.contracts import (
     QuerySketch,
     ReferenceSearchPlan,
     ReferenceSnippet,
+    TurnIngestStats,
 )
 from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.core.runtime_messages import MessageNormalizer
@@ -264,6 +265,17 @@ class TraceCollector:
             "metadata": dict(event.metadata),
         }
         self._trace.completed = True
+
+    def record_memory_ingest(self, stats: TurnIngestStats) -> None:
+        """Record memory queue stats after ingest_turn() completes."""
+        if not self.enabled:
+            return
+        self._trace.memory_ingest = {
+            "queue_total": stats.queue_total,
+            "compressed_turns": stats.compressed_turns,
+            "uncompressed_turns": stats.uncompressed_turns,
+            "compression_triggered": stats.compression_triggered,
+        }
 
     def record_error(self, error: str) -> None:
         """Record an error string for the current trace."""

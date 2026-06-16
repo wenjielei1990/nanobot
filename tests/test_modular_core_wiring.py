@@ -47,7 +47,7 @@ class FakeMemoryBackend:
         self.context_calls.append(kwargs)
         return list(self.items)
 
-    async def ingest_turn(self, **kwargs) -> TurnIngestStats:
+    def ingest_turn(self, **kwargs) -> TurnIngestStats:
         self.ingest_calls.append(kwargs)
         return TurnIngestStats(0, 0, 0, False)
 

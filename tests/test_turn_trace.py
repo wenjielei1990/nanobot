@@ -44,7 +44,7 @@ class _FakeMemoryBackend:
         del kwargs
         return list(self.items)
 
-    async def ingest_turn(self, **kwargs) -> TurnIngestStats:
+    def ingest_turn(self, **kwargs) -> TurnIngestStats:
         del kwargs
         return TurnIngestStats(0, 0, 0, False)
 

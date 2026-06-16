@@ -173,7 +173,7 @@ class MemstoreMemoryBackend:
             for r in results
         ]
 
-    async def ingest_turn(
+    def ingest_turn(
         self,
         *,
         session_key: str,

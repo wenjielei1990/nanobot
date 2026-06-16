@@ -354,7 +354,7 @@ class AgentLoop:
         if final_content is None and not is_system:
             final_content = "I've completed processing but have no response to give."
 
-        self.turn_persistence_pipeline.persist_completed_turn(
+        ingest_stats = self.turn_persistence_pipeline.persist_completed_turn(
             session_key=session_key_value,
             session=session,
             request=request,
@@ -362,6 +362,8 @@ class AgentLoop:
             all_runtime_messages=all_msgs,
             is_system=is_system,
         )
+        if ingest_stats is not None and trace_collector is not None:
+            trace_collector.record_memory_ingest(ingest_stats)
 
         if is_system:
             return RuntimeEvent(

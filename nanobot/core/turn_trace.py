@@ -28,6 +28,7 @@ class TurnTrace:
     final_event: dict[str, Any] | None = None
     errors: list[str] = field(default_factory=list)
     completed: bool = False
+    memory_ingest: dict[str, Any] = field(default_factory=dict)
 
     def to_dict(self) -> dict[str, Any]:
         """Render the trace as a plain dict."""
