@@ -63,7 +63,9 @@ class WebSearchTool(Tool):
         "required": ["query"],
     }
 
-    def __init__(self, api_key: str | None = None, max_results: int = 5, proxy: str | None = None):
+    def __init__(
+        self, api_key: str | None = None, max_results: int = 5, proxy: str | None = None
+    ):
         self._init_api_key = api_key
         self.max_results = max_results
         self.proxy = proxy
@@ -83,12 +85,17 @@ class WebSearchTool(Tool):
 
         try:
             n = min(max(count or self.max_results, 1), 10)
-            logger.debug("WebSearch: {}", "proxy enabled" if self.proxy else "direct connection")
+            logger.debug(
+                "WebSearch: {}", "proxy enabled" if self.proxy else "direct connection"
+            )
             async with httpx.AsyncClient(proxy=self.proxy) as client:
                 r = await client.get(
                     "https://api.search.brave.com/res/v1/web/search",
                     params={"q": query, "count": n},
-                    headers={"Accept": "application/json", "X-Subscription-Token": self.api_key},
+                    headers={
+                        "Accept": "application/json",
+                        "X-Subscription-Token": self.api_key,
+                    },
                     timeout=10.0,
                 )
                 r.raise_for_status()
@@ -120,7 +127,11 @@ class WebFetchTool(Tool):
         "type": "object",
         "properties": {
             "url": {"type": "string", "description": "URL to fetch"},
-            "extractMode": {"type": "string", "enum": ["markdown", "text"], "default": "markdown"},
+            "extractMode": {
+                "type": "string",
+                "enum": ["markdown", "text"],
+                "default": "markdown",
+            },
             "maxChars": {"type": "integer", "minimum": 100},
         },
         "required": ["url"],
@@ -131,7 +142,11 @@ class WebFetchTool(Tool):
         self.proxy = proxy
 
     async def execute(
-        self, url: str, extractMode: str = "markdown", maxChars: int | None = None, **kwargs: Any
+        self,
+        url: str,
+        extractMode: str = "markdown",
+        maxChars: int | None = None,
+        **kwargs: Any,
     ) -> str:
         from readability import Document
 
@@ -139,11 +154,14 @@ class WebFetchTool(Tool):
         is_valid, error_msg = _validate_url(url)
         if not is_valid:
             return json.dumps(
-                {"error": f"URL validation failed: {error_msg}", "url": url}, ensure_ascii=False
+                {"error": f"URL validation failed: {error_msg}", "url": url},
+                ensure_ascii=False,
             )
 
         try:
-            logger.debug("WebFetch: {}", "proxy enabled" if self.proxy else "direct connection")
+            logger.debug(
+                "WebFetch: {}", "proxy enabled" if self.proxy else "direct connection"
+            )
             async with httpx.AsyncClient(
                 follow_redirects=True,
                 max_redirects=MAX_REDIRECTS,
@@ -156,8 +174,13 @@ class WebFetchTool(Tool):
             ctype = r.headers.get("content-type", "")
 
             if "application/json" in ctype:
-                text, extractor = json.dumps(r.json(), indent=2, ensure_ascii=False), "json"
-            elif "text/html" in ctype or r.text[:256].lower().startswith(("<!doctype", "<html")):
+                text, extractor = (
+                    json.dumps(r.json(), indent=2, ensure_ascii=False),
+                    "json",
+                )
+            elif "text/html" in ctype or r.text[:256].lower().startswith(
+                ("<!doctype", "<html")
+            ):
                 doc = Document(r.text)
                 content = (
                     self._to_markdown(doc.summary())
@@ -187,7 +210,9 @@ class WebFetchTool(Tool):
             )
         except httpx.ProxyError as e:
             logger.error("WebFetch proxy error for {}: {}", url, e)
-            return json.dumps({"error": f"Proxy error: {e}", "url": url}, ensure_ascii=False)
+            return json.dumps(
+                {"error": f"Proxy error: {e}", "url": url}, ensure_ascii=False
+            )
         except Exception as e:
             logger.error("WebFetch error for {}: {}", url, e)
             return json.dumps({"error": str(e), "url": url}, ensure_ascii=False)
@@ -208,7 +233,10 @@ class WebFetchTool(Tool):
             flags=re.I,
         )
         text = re.sub(
-            r"<li[^>]*>([\s\S]*?)</li>", lambda m: f"\n- {_strip_tags(m[1])}", text, flags=re.I
+            r"<li[^>]*>([\s\S]*?)</li>",
+            lambda m: f"\n- {_strip_tags(m[1])}",
+            text,
+            flags=re.I,
         )
         text = re.sub(r"</(p|div|section|article)>", "\n\n", text, flags=re.I)
         text = re.sub(r"<(br|hr)\s*/?>", "\n", text, flags=re.I)

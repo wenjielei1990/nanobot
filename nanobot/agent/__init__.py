@@ -8,7 +8,10 @@ from nanobot.agent.memory_planner import (
     HeuristicMemoryRetrievalPlanner,
 )
 from nanobot.agent.query_preflight import PreparedQueryTurn, QueryPreflightPipeline
-from nanobot.agent.reference_search import DefaultReferenceSearchPlanner, DefaultReferenceSearcher
+from nanobot.agent.reference_search import (
+    DefaultReferenceSearcher,
+    DefaultReferenceSearchPlanner,
+)
 from nanobot.agent.runner import AgentRunner
 from nanobot.agent.skills import SkillsLoader
 from nanobot.agent.turn_persistence import TurnPersistencePipeline

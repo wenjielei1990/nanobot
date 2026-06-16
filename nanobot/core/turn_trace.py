@@ -16,7 +16,9 @@ class TurnTrace:
     chat_id: str
     turn_id: str | None = None
     trace_id: str | None = None
-    created_at: str = field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    created_at: str = field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
     request: dict[str, Any] = field(default_factory=dict)
     request_summary: str = ""
     preflight: dict[str, Any] = field(default_factory=dict)

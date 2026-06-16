@@ -12,11 +12,13 @@ from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
-from nanobot.agent.reference_search import DefaultReferenceSearchPlanner, DefaultReferenceSearcher
-from nanobot.agent.turn_persistence import TurnPersistencePipeline
+from nanobot.agent.reference_search import (
+    DefaultReferenceSearcher,
+    DefaultReferenceSearchPlanner,
+)
 from nanobot.agent.tools.factory import build_default_tools
 from nanobot.agent.tools.message import MessageTool
-from nanobot.agent.tools.registry import ToolRegistry
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.bus.events import InboundMessage, OutboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import LLMOptions
@@ -24,6 +26,7 @@ from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.providers.base import LLMResponse, ToolCallRequest
 from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
+
 
 def _make_loop(tmp_path: Path):
     bus = MessageBus()
@@ -92,7 +95,9 @@ class TestMessageToolSuppressLogic:
                 LLMResponse(content="Done", tool_calls=[]),
             ]
         )
-        loop.provider.chat_with_retry = AsyncMock(side_effect=lambda *a, **kw: next(calls))
+        loop.provider.chat_with_retry = AsyncMock(
+            side_effect=lambda *a, **kw: next(calls)
+        )
         loop.tools.get_definitions = MagicMock(return_value=[])
 
         sent: list[OutboundMessage] = []
@@ -100,7 +105,9 @@ class TestMessageToolSuppressLogic:
         if isinstance(mt, MessageTool):
             mt.set_send_callback(AsyncMock(side_effect=lambda m: sent.append(m)))
 
-        msg = InboundMessage(channel="feishu", sender_id="user1", chat_id="chat123", content="Send")
+        msg = InboundMessage(
+            channel="feishu", sender_id="user1", chat_id="chat123", content="Send"
+        )
         request = RuntimeRequest.from_inbound(msg)
         result = await loop._process_message(
             request,
@@ -111,7 +118,9 @@ class TestMessageToolSuppressLogic:
         assert result is None  # suppressed
 
     @pytest.mark.asyncio
-    async def test_not_suppress_when_sent_to_different_target(self, tmp_path: Path) -> None:
+    async def test_not_suppress_when_sent_to_different_target(
+        self, tmp_path: Path
+    ) -> None:
         loop, session_store = _make_loop(tmp_path)
         # Set ContextVar — message will be sent to a different target
         ctx_channel.set("feishu")
@@ -133,7 +142,9 @@ class TestMessageToolSuppressLogic:
                 LLMResponse(content="I've sent the email.", tool_calls=[]),
             ]
         )
-        loop.provider.chat_with_retry = AsyncMock(side_effect=lambda *a, **kw: next(calls))
+        loop.provider.chat_with_retry = AsyncMock(
+            side_effect=lambda *a, **kw: next(calls)
+        )
         loop.tools.get_definitions = MagicMock(return_value=[])
 
         sent: list[OutboundMessage] = []
@@ -165,7 +176,9 @@ class TestMessageToolSuppressLogic:
         )
         loop.tools.get_definitions = MagicMock(return_value=[])
 
-        msg = InboundMessage(channel="feishu", sender_id="user1", chat_id="chat123", content="Hi")
+        msg = InboundMessage(
+            channel="feishu", sender_id="user1", chat_id="chat123", content="Hi"
+        )
         request = RuntimeRequest.from_inbound(msg)
         result = await loop._process_message(
             request,

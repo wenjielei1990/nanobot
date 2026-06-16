@@ -38,7 +38,9 @@ def _preview_value(value: Any, *, limit: int = 240) -> str:
     return _preview_text(rendered, limit=limit)
 
 
-def _serialize_memory_retrieval_plan(plan: MemoryRetrievalPlan | None) -> dict[str, Any] | None:
+def _serialize_memory_retrieval_plan(
+    plan: MemoryRetrievalPlan | None,
+) -> dict[str, Any] | None:
     if plan is None:
         return None
     return {
@@ -81,7 +83,9 @@ def _serialize_query_sketch(sketch: QuerySketch | None) -> dict[str, Any] | None
     }
 
 
-def _serialize_reference_search_plan(plan: ReferenceSearchPlan | None) -> dict[str, Any] | None:
+def _serialize_reference_search_plan(
+    plan: ReferenceSearchPlan | None,
+) -> dict[str, Any] | None:
     if plan is None:
         return None
     return {
@@ -95,7 +99,9 @@ def _serialize_reference_search_plan(plan: ReferenceSearchPlan | None) -> dict[s
     }
 
 
-def _serialize_reference_snippets(items: list[ReferenceSnippet]) -> list[dict[str, Any]]:
+def _serialize_reference_snippets(
+    items: list[ReferenceSnippet],
+) -> list[dict[str, Any]]:
     return [
         {
             "text": item.text,
@@ -149,8 +155,12 @@ class TraceCollector:
         """Record the prepared query turn and initial model context."""
         if not self.enabled:
             return
-        runtime_messages = MessageNormalizer.to_message_dicts(prepared_turn.runtime_messages)
-        provider_messages = MessageNormalizer.to_provider_messages(prepared_turn.runtime_messages)
+        runtime_messages = MessageNormalizer.to_message_dicts(
+            prepared_turn.runtime_messages
+        )
+        provider_messages = MessageNormalizer.to_provider_messages(
+            prepared_turn.runtime_messages
+        )
         self._trace.preflight = {
             "history_count": len(prepared_turn.history),
             "history_messages": [dict(message) for message in prepared_turn.history],
@@ -159,19 +169,25 @@ class TraceCollector:
                 prepared_turn.memory_retrieval_plan
             ),
             "external_memory_count": len(prepared_turn.external_memory),
-            "external_memory_items": _serialize_memory_items(prepared_turn.external_memory),
+            "external_memory_items": _serialize_memory_items(
+                prepared_turn.external_memory
+            ),
             "reference_search_plan": _serialize_reference_search_plan(
                 prepared_turn.reference_search_plan
             ),
             "reference_snippet_count": len(prepared_turn.reference_snippets),
-            "reference_snippets": _serialize_reference_snippets(prepared_turn.reference_snippets),
+            "reference_snippets": _serialize_reference_snippets(
+                prepared_turn.reference_snippets
+            ),
             "runtime_message_count": len(prepared_turn.runtime_messages),
             "metadata": dict(prepared_turn.metadata),
         }
         self._trace.assembled_context = {
             "runtime_messages": runtime_messages,
             "provider_messages": provider_messages,
-            "system_prompt_preview": _preview_text(str(runtime_messages[0].get("content", "")))
+            "system_prompt_preview": _preview_text(
+                str(runtime_messages[0].get("content", ""))
+            )
             if runtime_messages and runtime_messages[0].get("role") == "system"
             else "",
         }
@@ -205,7 +221,9 @@ class TraceCollector:
                 "finish_reason": response.finish_reason,
                 "usage": dict(response.usage),
                 "tool_call_count": len(response.tool_calls),
-                "tool_call_names": [tool_call.name for tool_call in response.tool_calls],
+                "tool_call_names": [
+                    tool_call.name for tool_call in response.tool_calls
+                ],
                 "content_preview": _preview_text(response.content or ""),
             }
         )

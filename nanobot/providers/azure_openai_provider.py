@@ -55,7 +55,9 @@ class AzureOpenAIProvider(LLMProvider):
         if not base_url.endswith("/"):
             base_url += "/"
 
-        url = urljoin(base_url, f"openai/deployments/{deployment_name}/chat/completions")
+        url = urljoin(
+            base_url, f"openai/deployments/{deployment_name}/chat/completions"
+        )
         return f"{url}?api-version={self.api_version}"
 
     def _build_headers(self) -> dict[str, str]:

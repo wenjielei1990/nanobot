@@ -35,12 +35,16 @@ class RuntimeRequest:
         """Normalize a bus envelope into an internal runtime request."""
         metadata = dict(msg.metadata or {})
         raw_message_id = metadata.pop("message_id", None)
-        message_id = raw_message_id if isinstance(raw_message_id, str) and raw_message_id else ""
+        message_id = (
+            raw_message_id if isinstance(raw_message_id, str) and raw_message_id else ""
+        )
 
         is_system = msg.channel == "system"
         if is_system:
             channel, chat_id = (
-                msg.chat_id.split(":", 1) if ":" in msg.chat_id else ("cli", msg.chat_id)
+                msg.chat_id.split(":", 1)
+                if ":" in msg.chat_id
+                else ("cli", msg.chat_id)
             )
             session_key = f"{channel}:{chat_id}"
         else:

@@ -7,7 +7,9 @@ from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.turn_trace import TurnTrace
 
 
-def _make_trace(*, session_key: str = "ws:chat-1", trace_id: str = "trace-123") -> TurnTrace:
+def _make_trace(
+    *, session_key: str = "ws:chat-1", trace_id: str = "trace-123"
+) -> TurnTrace:
     return TurnTrace(
         session_key=session_key,
         channel="ws",
@@ -42,7 +44,9 @@ def test_save_writes_trace_under_workspace_debug_tree(tmp_path: Path) -> None:
     assert payload["session_key"] == "ws:chat-1"
     assert payload["trace_id"] == "trace-123"
 
-    index_rows = [json.loads(line) for line in index_path.read_text(encoding="utf-8").splitlines()]
+    index_rows = [
+        json.loads(line) for line in index_path.read_text(encoding="utf-8").splitlines()
+    ]
     assert index_rows == [
         {
             "trace_id": "trace-123",
@@ -102,7 +106,9 @@ def test_list_recent_returns_sorted_summaries_for_one_session(tmp_path: Path) ->
     assert traces[0]["error_count"] == 0
 
 
-def test_list_recent_reads_index_without_parsing_trace_detail_files(tmp_path: Path) -> None:
+def test_list_recent_reads_index_without_parsing_trace_detail_files(
+    tmp_path: Path,
+) -> None:
     store = JsonTraceStore(tmp_path)
     trace = _make_trace(session_key="ws:chat-1", trace_id="trace-123")
     trace.created_at = "2026-04-04T19:00:00+00:00"

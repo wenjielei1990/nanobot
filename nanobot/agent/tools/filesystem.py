@@ -19,14 +19,18 @@ def _resolve_path(
         try:
             resolved.relative_to(allowed_dir.resolve())
         except ValueError:
-            raise PermissionError(f"Path {path} is outside allowed directory {allowed_dir}")
+            raise PermissionError(
+                f"Path {path} is outside allowed directory {allowed_dir}"
+            )
     return resolved
 
 
 class ReadFileTool(Tool):
     """Tool to read file contents."""
 
-    _MAX_CHARS = 128_000  # ~128 KB — prevents OOM from reading huge files into LLM context
+    _MAX_CHARS = (
+        128_000  # ~128 KB — prevents OOM from reading huge files into LLM context
+    )
 
     def __init__(self, workspace: Path | None = None, allowed_dir: Path | None = None):
         self._workspace = workspace
@@ -44,7 +48,9 @@ class ReadFileTool(Tool):
     def parameters(self) -> dict[str, Any]:
         return {
             "type": "object",
-            "properties": {"path": {"type": "string", "description": "The file path to read"}},
+            "properties": {
+                "path": {"type": "string", "description": "The file path to read"}
+            },
             "required": ["path"],
         }
 
@@ -135,13 +141,21 @@ class EditFileTool(Tool):
             "type": "object",
             "properties": {
                 "path": {"type": "string", "description": "The file path to edit"},
-                "old_text": {"type": "string", "description": "The exact text to find and replace"},
-                "new_text": {"type": "string", "description": "The text to replace with"},
+                "old_text": {
+                    "type": "string",
+                    "description": "The exact text to find and replace",
+                },
+                "new_text": {
+                    "type": "string",
+                    "description": "The text to replace with",
+                },
             },
             "required": ["path", "old_text", "new_text"],
         }
 
-    async def execute(self, path: str, old_text: str, new_text: str, **kwargs: Any) -> str:
+    async def execute(
+        self, path: str, old_text: str, new_text: str, **kwargs: Any
+    ) -> str:
         try:
             file_path = _resolve_path(path, self._workspace, self._allowed_dir)
             if not file_path.exists():
@@ -175,7 +189,9 @@ class EditFileTool(Tool):
 
         best_ratio, best_start = 0.0, 0
         for i in range(max(1, len(lines) - window + 1)):
-            ratio = difflib.SequenceMatcher(None, old_lines, lines[i : i + window]).ratio()
+            ratio = difflib.SequenceMatcher(
+                None, old_lines, lines[i : i + window]
+            ).ratio()
             if ratio > best_ratio:
                 best_ratio, best_start = ratio, i
 
@@ -190,9 +206,7 @@ class EditFileTool(Tool):
                 )
             )
             return f"Error: old_text not found in {path}.\nBest match ({best_ratio:.0%} similar) at line {best_start + 1}:\n{diff}"
-        return (
-            f"Error: old_text not found in {path}. No similar text found. Verify the file content."
-        )
+        return f"Error: old_text not found in {path}. No similar text found. Verify the file content."
 
 
 class ListDirTool(Tool):
@@ -214,7 +228,9 @@ class ListDirTool(Tool):
     def parameters(self) -> dict[str, Any]:
         return {
             "type": "object",
-            "properties": {"path": {"type": "string", "description": "The directory path to list"}},
+            "properties": {
+                "path": {"type": "string", "description": "The directory path to list"}
+            },
             "required": ["path"],
         }
 

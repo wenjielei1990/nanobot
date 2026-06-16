@@ -6,8 +6,8 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from nanobot.agent.loop import AgentLoop
 from nanobot.agent.context import DefaultContextAssembler
+from nanobot.agent.loop import AgentLoop
 from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import (
@@ -15,14 +15,20 @@ from nanobot.agent.memory_planner import (
     HeuristicMemoryRetrievalPlanner,
 )
 from nanobot.agent.query_preflight import QueryPreflightPipeline
-from nanobot.agent.reference_search import DefaultReferenceSearchPlanner, DefaultReferenceSearcher
-from nanobot.agent.turn_persistence import TurnPersistencePipeline
+from nanobot.agent.reference_search import (
+    DefaultReferenceSearcher,
+    DefaultReferenceSearchPlanner,
+)
 from nanobot.agent.tools.registry import ToolRegistry
-from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import ConsolidationState, MemoryItem, MemoryRetrievalPlan
-from nanobot.core.contracts import LLMOptions
-from nanobot.core.runtime_request import RuntimeRequest
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
+from nanobot.core.contracts import (
+    ConsolidationState,
+    LLMOptions,
+    MemoryItem,
+    MemoryRetrievalPlan,
+)
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
+from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.providers.base import LLMResponse, ToolCallRequest
 from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
@@ -47,7 +53,9 @@ class _RecordingTranscriptStore:
             blocks: list[dict] = []
             if content:
                 blocks.append({"type": "text", "text": content})
-            blocks.extend({"type": "image_url", "image_url": {"url": item}} for item in media)
+            blocks.extend(
+                {"type": "image_url", "image_url": {"url": item}} for item in media
+            )
             entry_content = blocks
         self.append_entries(
             key,
@@ -73,7 +81,10 @@ class _RecordingTranscriptStore:
     ) -> None:
         self.append_entries(
             key,
-            [dict(entry) for entry in MessageNormalizer.to_message_dicts(messages[skip:])],
+            [
+                dict(entry)
+                for entry in MessageNormalizer.to_message_dicts(messages[skip:])
+            ],
         )
 
     def read_entries(self, key: str) -> list[dict]:
@@ -104,7 +115,9 @@ class _FakeConsolidationProvider:
 
 
 class _FailingIngestMemoryBackend(FileMemoryBackend):
-    async def ingest_turns(self, *, session_key: str, turns: list[dict[str, object]]) -> None:
+    async def ingest_turns(
+        self, *, session_key: str, turns: list[dict[str, object]]
+    ) -> None:
         del session_key, turns
         raise RuntimeError("ingest failed")
 
@@ -113,6 +126,7 @@ def _make_workspace(tmp_path: Path) -> Path:
     workspace = tmp_path / "workspace"
     workspace.mkdir(parents=True)
     return workspace
+
 
 def _make_loop(
     *,
@@ -162,7 +176,9 @@ def _make_loop(
     )
 
 
-def test_session_store_contract_supports_append_history_and_reset(tmp_path: Path) -> None:
+def test_session_store_contract_supports_append_history_and_reset(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     store = JsonlSessionStore(workspace)
     key = "cli:direct"
@@ -217,14 +233,18 @@ def test_transcript_store_contract_appends_exact_entries(tmp_path: Path) -> None
         ],
     )
 
-    assert [entry["content"] for entry in transcript_store.read_entries("cli:direct")] == [
+    assert [
+        entry["content"] for entry in transcript_store.read_entries("cli:direct")
+    ] == [
         "hello transcript",
         "hi there",
     ]
     assert transcript_store.read_entries("cli:direct")[0]["message_id"] == "msg-1"
 
 
-def test_transcript_store_contract_shards_by_day_and_reads_recent_entries(tmp_path: Path) -> None:
+def test_transcript_store_contract_shards_by_day_and_reads_recent_entries(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     transcript_store = JsonlTranscriptStore(workspace)
 
@@ -256,18 +276,25 @@ def test_transcript_store_contract_shards_by_day_and_reads_recent_entries(tmp_pa
     assert (session_dir / "2026-03-27.jsonl").exists()
     assert (session_dir / "2026-03-28.jsonl").exists()
 
-    assert [entry["content"] for entry in transcript_store.read_entries("cli:direct")] == [
+    assert [
+        entry["content"] for entry in transcript_store.read_entries("cli:direct")
+    ] == [
         "day one",
         "reply one",
         "day two",
     ]
-    assert [entry["content"] for entry in transcript_store.read_recent_entries("cli:direct", target_count=2)] == [
+    assert [
+        entry["content"]
+        for entry in transcript_store.read_recent_entries("cli:direct", target_count=2)
+    ] == [
         "reply one",
         "day two",
     ]
 
 
-def test_transcript_store_contract_normalizes_timestamps_to_utc_for_sharding(tmp_path: Path) -> None:
+def test_transcript_store_contract_normalizes_timestamps_to_utc_for_sharding(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     transcript_store = JsonlTranscriptStore(workspace)
 
@@ -289,7 +316,9 @@ def test_transcript_store_contract_normalizes_timestamps_to_utc_for_sharding(tmp
     assert entries[0]["timestamp"] == "2026-03-28T06:30:00+00:00"
 
 
-def test_session_recovery_loader_recovers_checkpoint_from_transcript(tmp_path: Path) -> None:
+def test_session_recovery_loader_recovers_checkpoint_from_transcript(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     session_store = JsonlSessionStore(workspace)
     transcript_store = JsonlTranscriptStore(workspace)
@@ -332,7 +361,9 @@ def test_session_recovery_loader_recovers_checkpoint_from_transcript(tmp_path: P
     ]
 
 
-def test_session_recovery_loader_rebuilds_stale_checkpoint_from_transcript(tmp_path: Path) -> None:
+def test_session_recovery_loader_rebuilds_stale_checkpoint_from_transcript(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     session_store = JsonlSessionStore(workspace)
     transcript_store = JsonlTranscriptStore(workspace)
@@ -380,7 +411,9 @@ def test_session_recovery_loader_rebuilds_stale_checkpoint_from_transcript(tmp_p
     ]
 
 
-def test_session_recovery_loader_recovers_recent_user_turn_across_daily_shards(tmp_path: Path) -> None:
+def test_session_recovery_loader_recovers_recent_user_turn_across_daily_shards(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     session_store = JsonlSessionStore(workspace)
     transcript_store = JsonlTranscriptStore(workspace)
@@ -445,7 +478,9 @@ def test_session_recovery_loader_recovers_recent_user_turn_across_daily_shards(t
     assert recovered.last_consolidated == 0
 
 
-def test_session_store_contract_physically_compacts_after_consolidation(tmp_path: Path) -> None:
+def test_session_store_contract_physically_compacts_after_consolidation(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     store = JsonlSessionStore(workspace)
     session = store.get_or_create("cli:direct")
@@ -515,7 +550,9 @@ def test_session_store_contract_saves_bounded_tail_checkpoint(tmp_path: Path) ->
         "msg19",
     ]
     assert reloaded.last_consolidated == 3
-    assert [entry["content"] for entry in store.get_history(reloaded, max_messages=20)] == [
+    assert [
+        entry["content"] for entry in store.get_history(reloaded, max_messages=20)
+    ] == [
         "msg15",
         "msg16",
         "msg17",
@@ -557,7 +594,9 @@ def test_session_store_contract_preserves_history_view_across_physical_compactio
     assert history_before == history_after
 
 
-def test_session_store_contract_archive_all_does_not_mutate_active_state(tmp_path: Path) -> None:
+def test_session_store_contract_archive_all_does_not_mutate_active_state(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     store = JsonlSessionStore(workspace)
     session = store.get_or_create("cli:direct")
@@ -581,7 +620,12 @@ def test_session_store_contract_archive_all_does_not_mutate_active_state(tmp_pat
     )
     store.apply_consolidation_result(snapshot, state, archive_all=True)
 
-    assert [entry["content"] for entry in snapshot.messages] == ["tail0", "tail1", "tail2", "tail3"]
+    assert [entry["content"] for entry in snapshot.messages] == [
+        "tail0",
+        "tail1",
+        "tail2",
+        "tail3",
+    ]
     assert snapshot.last_consolidated == 0
 
 
@@ -603,7 +647,10 @@ def test_session_store_contract_persists_turn_messages_with_runtime_context_stri
                         "text": DefaultContextAssembler._RUNTIME_CONTEXT_TAG
                         + "\nCurrent Time: now (UTC)",
                     },
-                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "data:image/png;base64,abc"},
+                    },
                 ],
             }
         ],
@@ -613,8 +660,10 @@ def test_session_store_contract_persists_turn_messages_with_runtime_context_stri
     )
 
     history = store.get_history(session, max_messages=10)
-    assert history == [{"role": "user", "content": [{"type": "text", "text": "[image]"}]}]
- 
+    assert history == [
+        {"role": "user", "content": [{"type": "text", "text": "[image]"}]}
+    ]
+
 
 @pytest.mark.asyncio
 async def test_agent_loop_records_exact_transcript_separately_from_session_checkpoint(
@@ -625,7 +674,9 @@ async def test_agent_loop_records_exact_transcript_separately_from_session_check
     transcript_store = _RecordingTranscriptStore()
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
-    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    provider.chat_with_retry = AsyncMock(
+        return_value=LLMResponse(content="done", tool_calls=[])
+    )
     loop = _make_loop(
         workspace=workspace,
         provider=provider,
@@ -677,13 +728,17 @@ async def test_agent_loop_records_exact_transcript_separately_from_session_check
 
 
 @pytest.mark.asyncio
-async def test_agent_loop_keeps_main_flow_alive_when_turn_ingest_fails(tmp_path: Path) -> None:
+async def test_agent_loop_keeps_main_flow_alive_when_turn_ingest_fails(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     session_store = JsonlSessionStore(workspace)
     transcript_store = _RecordingTranscriptStore()
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
-    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    provider.chat_with_retry = AsyncMock(
+        return_value=LLMResponse(content="done", tool_calls=[])
+    )
     backend = _FailingIngestMemoryBackend(workspace)
     loop = _make_loop(
         workspace=workspace,
@@ -728,7 +783,9 @@ async def test_agent_loop_keeps_main_flow_alive_when_turn_ingest_fails(tmp_path:
         ("user", "hello"),
         ("assistant", "done"),
     ]
-    history = session_store.get_history(session_store.get_or_create("cli:direct"), max_messages=10)
+    history = session_store.get_history(
+        session_store.get_or_create("cli:direct"), max_messages=10
+    )
     assert [(entry["role"], entry["content"]) for entry in history] == [
         ("user", "hello"),
         ("assistant", "done"),
@@ -769,17 +826,26 @@ async def test_memory_backend_contract_consolidates_from_consolidation_state(
 
     assert result is True
     assert "insurance claim" in backend.read_long_term().lower()
-    assert "Discussed insurance claim status." in backend.history_file.read_text(encoding="utf-8")
+    assert "Discussed insurance claim status." in backend.history_file.read_text(
+        encoding="utf-8"
+    )
 
 
-def test_memory_retrieval_planner_contract_uses_l1_history_before_expanding_scope() -> None:
-    planner = HeuristicMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_only", top_k=4))
+def test_memory_retrieval_planner_contract_uses_l1_history_before_expanding_scope() -> (
+    None
+):
+    planner = HeuristicMemoryRetrievalPlanner(
+        MemoryRetrievalPlan(mode="l2_only", top_k=4)
+    )
 
     matching = planner.plan(
         session_key="cli:direct",
         user_text="Do you remember the insurance claim details?",
         l1_history=[
-            {"role": "user", "content": "Let's discuss the insurance claim details for my dad."},
+            {
+                "role": "user",
+                "content": "Let's discuss the insurance claim details for my dad.",
+            },
             {
                 "role": "assistant",
                 "content": "Sure, the insurance claim needs the policy number and receipts.",
@@ -791,7 +857,10 @@ def test_memory_retrieval_planner_contract_uses_l1_history_before_expanding_scop
         user_text="Can you summarize that plan again?",
         l1_history=[
             {"role": "user", "content": "Let's talk about dinner options for tonight."},
-            {"role": "assistant", "content": "We can try the new ramen place downtown."},
+            {
+                "role": "assistant",
+                "content": "We can try the new ramen place downtown.",
+            },
         ],
     )
 
@@ -816,10 +885,14 @@ def test_default_memory_retrieval_planner_contract_is_plain_passthrough() -> Non
     assert plan.metadata == {"source": "default"}
 
 
-def test_context_assembler_contract_only_uses_external_memory_inputs(tmp_path: Path) -> None:
+def test_context_assembler_contract_only_uses_external_memory_inputs(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     (workspace / "memory").mkdir(parents=True)
-    (workspace / "memory" / "MEMORY.md").write_text("file-memory sentinel", encoding="utf-8")
+    (workspace / "memory" / "MEMORY.md").write_text(
+        "file-memory sentinel", encoding="utf-8"
+    )
 
     assembler = DefaultContextAssembler(workspace)
     messages = assembler.build_runtime_messages(

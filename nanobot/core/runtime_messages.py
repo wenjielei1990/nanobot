@@ -7,7 +7,6 @@ from datetime import datetime, timezone
 from typing import Any
 from uuid import uuid4
 
-
 _RUNTIME_MESSAGE_KNOWN_KEYS = {
     "role",
     "message_id",
@@ -55,13 +54,15 @@ class RuntimeMessage:
         thinking_blocks = data.get("thinking_blocks")
         return cls(
             role=str(data.get("role", "")),
-            message_id=data.get("message_id") if isinstance(data.get("message_id"), str) else None,
+            message_id=data.get("message_id")
+            if isinstance(data.get("message_id"), str)
+            else None,
             content=data.get("content", ""),
-            timestamp=data.get("timestamp") if isinstance(data.get("timestamp"), str) else None,
+            timestamp=data.get("timestamp")
+            if isinstance(data.get("timestamp"), str)
+            else None,
             metadata=dict(metadata) if isinstance(metadata, dict) else {},
-            tool_calls=[
-                dict(item) for item in tool_calls if isinstance(item, dict)
-            ]
+            tool_calls=[dict(item) for item in tool_calls if isinstance(item, dict)]
             if isinstance(tool_calls, list)
             else [],
             tool_call_id=data.get("tool_call_id")
@@ -77,7 +78,9 @@ class RuntimeMessage:
             if isinstance(thinking_blocks, list)
             else None,
             extras={
-                key: value for key, value in data.items() if key not in _RUNTIME_MESSAGE_KNOWN_KEYS
+                key: value
+                for key, value in data.items()
+                if key not in _RUNTIME_MESSAGE_KNOWN_KEYS
             },
         )
 
@@ -106,7 +109,9 @@ class MessageNormalizer:
             if message.metadata:
                 entry["metadata"] = dict(message.metadata)
             if message.tool_calls:
-                entry["tool_calls"] = [dict(tool_call) for tool_call in message.tool_calls]
+                entry["tool_calls"] = [
+                    dict(tool_call) for tool_call in message.tool_calls
+                ]
             if message.tool_call_id:
                 entry["tool_call_id"] = message.tool_call_id
             if message.name:
@@ -114,7 +119,9 @@ class MessageNormalizer:
             if message.reasoning_content is not None:
                 entry["reasoning_content"] = message.reasoning_content
             if message.thinking_blocks:
-                entry["thinking_blocks"] = [dict(block) for block in message.thinking_blocks]
+                entry["thinking_blocks"] = [
+                    dict(block) for block in message.thinking_blocks
+                ]
             entry.update(message.extras)
             message_dicts.append(entry)
         return message_dicts
@@ -129,7 +136,9 @@ class MessageNormalizer:
                 "content": message.content,
             }
             if message.tool_calls:
-                entry["tool_calls"] = [dict(tool_call) for tool_call in message.tool_calls]
+                entry["tool_calls"] = [
+                    dict(tool_call) for tool_call in message.tool_calls
+                ]
             if message.tool_call_id:
                 entry["tool_call_id"] = message.tool_call_id
             if message.name:
@@ -137,7 +146,9 @@ class MessageNormalizer:
             if message.reasoning_content is not None:
                 entry["reasoning_content"] = message.reasoning_content
             if message.thinking_blocks:
-                entry["thinking_blocks"] = [dict(block) for block in message.thinking_blocks]
+                entry["thinking_blocks"] = [
+                    dict(block) for block in message.thinking_blocks
+                ]
             provider_messages.append(entry)
         return provider_messages
 
@@ -152,7 +163,11 @@ class MessageNormalizer:
         """Render runtime messages into session-safe persisted entries."""
         entries: list[dict[str, Any]] = []
         for message in messages:
-            if message.role == "assistant" and not message.content and not message.tool_calls:
+            if (
+                message.role == "assistant"
+                and not message.content
+                and not message.tool_calls
+            ):
                 continue
 
             entry = cls._message_to_session_entry(message)
@@ -164,7 +179,9 @@ class MessageNormalizer:
             if normalized_content is _SKIP_ENTRY:
                 continue
             entry["content"] = normalized_content
-            entry.setdefault("timestamp", message.timestamp or datetime.now(timezone.utc).isoformat())
+            entry.setdefault(
+                "timestamp", message.timestamp or datetime.now(timezone.utc).isoformat()
+            )
             entries.append(entry)
         return entries
 
@@ -186,7 +203,9 @@ class MessageNormalizer:
         if message.reasoning_content is not None:
             entry["reasoning_content"] = message.reasoning_content
         if message.thinking_blocks:
-            entry["thinking_blocks"] = [dict(block) for block in message.thinking_blocks]
+            entry["thinking_blocks"] = [
+                dict(block) for block in message.thinking_blocks
+            ]
         entry.update(message.extras)
         return entry
 
@@ -199,7 +218,11 @@ class MessageNormalizer:
         tool_result_max_chars: int,
     ) -> Any:
         content = message.content
-        if message.role == "tool" and isinstance(content, str) and len(content) > tool_result_max_chars:
+        if (
+            message.role == "tool"
+            and isinstance(content, str)
+            and len(content) > tool_result_max_chars
+        ):
             return content[:tool_result_max_chars] + "\n... (truncated)"
         if message.role != "user":
             return content

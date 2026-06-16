@@ -15,9 +15,12 @@ from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
-from nanobot.agent.reference_search import DefaultReferenceSearchPlanner, DefaultReferenceSearcher
-from nanobot.agent.turn_persistence import TurnPersistencePipeline
+from nanobot.agent.reference_search import (
+    DefaultReferenceSearcher,
+    DefaultReferenceSearchPlanner,
+)
 from nanobot.agent.tools.registry import ToolRegistry
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
@@ -76,7 +79,13 @@ def _make_runner():
             memory_coordinator=memory_coordinator,
         ),
     )
-    runner = AgentRunner(loop, bus, subagents=_NoopSubagents(), session_store=session_store, transcript_store=transcript_store)
+    runner = AgentRunner(
+        loop,
+        bus,
+        subagents=_NoopSubagents(),
+        session_store=session_store,
+        transcript_store=transcript_store,
+    )
     return runner, bus
 
 
@@ -95,7 +104,9 @@ class TestHandleStop:
         from nanobot.bus.events import InboundMessage
 
         runner, bus = _make_runner()
-        msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="/stop")
+        msg = InboundMessage(
+            channel="test", sender_id="u1", chat_id="c1", content="/stop"
+        )
         await runner._dispatch(msg)
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
         assert "No active task" in out.content
@@ -118,7 +129,9 @@ class TestHandleStop:
         await asyncio.sleep(0)
         runner._active_tasks["test:c1"] = [task]
 
-        msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="/stop")
+        msg = InboundMessage(
+            channel="test", sender_id="u1", chat_id="c1", content="/stop"
+        )
         await runner._dispatch(msg)
 
         assert cancelled.is_set()
@@ -143,7 +156,9 @@ class TestHandleStop:
         await asyncio.sleep(0)
         runner._active_tasks["test:c1"] = tasks
 
-        msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="/stop")
+        msg = InboundMessage(
+            channel="test", sender_id="u1", chat_id="c1", content="/stop"
+        )
         await runner._dispatch(msg)
 
         assert all(e.is_set() for e in events)
@@ -167,7 +182,9 @@ class TestDispatch:
         from nanobot.bus.events import InboundMessage
 
         runner, bus = _make_runner()
-        msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="hello")
+        msg = InboundMessage(
+            channel="test", sender_id="u1", chat_id="c1", content="hello"
+        )
         runner._loop._process_message = AsyncMock(
             return_value=RuntimeEvent(
                 event_type="assistant.final",
@@ -186,7 +203,9 @@ class TestDispatch:
         from nanobot.bus.events import InboundMessage
 
         runner, bus = _make_runner()
-        msg = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="hello")
+        msg = InboundMessage(
+            channel="test", sender_id="u1", chat_id="c1", content="hello"
+        )
         runner._loop._process_message = AsyncMock(return_value=None)
 
         await runner._dispatch(msg)

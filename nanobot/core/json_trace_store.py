@@ -101,7 +101,9 @@ class JsonTraceStore:
         except Exception as e:
             logger.warning(
                 "Failed to read trace index for session {} from {}: {}",
-                session_key, index_path, e,
+                session_key,
+                index_path,
+                e,
             )
             return []
 
@@ -122,7 +124,10 @@ class JsonTraceStore:
 
         index_path = self._get_index_path(trace.session_key)
         with open(index_path, "a", encoding="utf-8") as f:
-            f.write(json.dumps(self._build_summary_from_trace(trace), ensure_ascii=False) + "\n")
+            f.write(
+                json.dumps(self._build_summary_from_trace(trace), ensure_ascii=False)
+                + "\n"
+            )
         return path
 
     def get(self, session_key: str, trace_id: str) -> TurnTrace | None:
@@ -140,7 +145,10 @@ class JsonTraceStore:
         except Exception as e:
             logger.warning(
                 "Failed to decode trace {} for session {} from {}: {}",
-                trace_id, session_key, path, e,
+                trace_id,
+                session_key,
+                path,
+                e,
             )
             return None
 

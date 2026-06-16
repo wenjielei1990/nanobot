@@ -4,8 +4,7 @@ from __future__ import annotations
 
 import re
 
-from nanobot.core.contracts import MemoryRetrievalPlan
-from nanobot.core.contracts import QuerySketch
+from nanobot.core.contracts import MemoryRetrievalPlan, QuerySketch
 
 
 class DefaultMemoryRetrievalPlanner:
@@ -152,11 +151,15 @@ class HeuristicMemoryRetrievalPlanner(DefaultMemoryRetrievalPlanner):
     def _extract_terms(cls, text: str) -> set[str]:
         normalized = cls._normalize(text)
         return {
-            term for term in cls._TERM_PATTERN.findall(normalized) if term not in cls._STOP_TERMS
+            term
+            for term in cls._TERM_PATTERN.findall(normalized)
+            if term not in cls._STOP_TERMS
         }
 
     @classmethod
-    def _recent_history_text(cls, l1_history: list[dict[str, object]], *, limit: int = 8) -> str:
+    def _recent_history_text(
+        cls, l1_history: list[dict[str, object]], *, limit: int = 8
+    ) -> str:
         recent = l1_history[-limit:]
         return cls._normalize(
             " ".join(cls._content_to_text(item.get("content")) for item in recent)
@@ -181,7 +184,9 @@ class HeuristicMemoryRetrievalPlanner(DefaultMemoryRetrievalPlanner):
         metadata = dict(base_plan.metadata)
         normalized = self._normalize(user_text)
         history_text = self._recent_history_text(l1_history)
-        overlap_terms = self._extract_terms(user_text) & self._extract_terms(history_text)
+        overlap_terms = self._extract_terms(user_text) & self._extract_terms(
+            history_text
+        )
 
         mode = base_plan.mode
         if mode != "l2_l3" and query_sketch is not None:
@@ -192,7 +197,9 @@ class HeuristicMemoryRetrievalPlanner(DefaultMemoryRetrievalPlanner):
             elif query_sketch.internal_resolution_required:
                 mode = "l2_l3"
                 metadata["planner"] = "heuristic_memory_retrieval_planner"
-                metadata["planner_trigger"] = "query_sketch:internal_resolution_required"
+                metadata["planner_trigger"] = (
+                    "query_sketch:internal_resolution_required"
+                )
 
         if mode != "l2_l3" and self._contains_any(normalized, self._HARD_RECALL_CUES):
             mode = "l2_l3"

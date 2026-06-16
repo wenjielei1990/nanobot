@@ -3,18 +3,13 @@
 from __future__ import annotations
 
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock, call
+from unittest.mock import MagicMock
 
-import pytest
-
-from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
-from nanobot.core.contracts import LLMOptions
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.session.jsonl_session_store import JsonlSessionStore
-from nanobot.session.session import Session
 
 
 def _make_workspace(tmp_path: Path) -> Path:
@@ -231,4 +226,9 @@ def test_checkpoint_data_persists_correctly_after_batched_save(tmp_path: Path) -
     store.invalidate("cli:direct")
     reloaded = store.get_or_create("cli:direct")
     assert len(reloaded.messages) == 4  # 2 turns × 2 messages each
-    assert [m["role"] for m in reloaded.messages] == ["user", "assistant", "user", "assistant"]
+    assert [m["role"] for m in reloaded.messages] == [
+        "user",
+        "assistant",
+        "user",
+        "assistant",
+    ]

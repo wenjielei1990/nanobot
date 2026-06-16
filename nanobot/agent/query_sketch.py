@@ -152,7 +152,10 @@ class DefaultQuerySketcher:
     )
     _SELECTOR_KIND_CUES: tuple[tuple[str, tuple[str, ...]], ...] = (
         ("last_mentioned", ("last time", "last mentioned", "上次", "刚才")),
-        ("previous_discussed", ("previously discussed", "before", "之前讨论", "之前说的")),
+        (
+            "previous_discussed",
+            ("previously discussed", "before", "之前讨论", "之前说的"),
+        ),
         ("explicit_name", ("called", "named", "叫做", "名为")),
     )
 
@@ -175,7 +178,9 @@ class DefaultQuerySketcher:
                 return label
         return None
 
-    def sketch(self, *, user_text: str, l1_history: list[dict[str, object]]) -> QuerySketch:
+    def sketch(
+        self, *, user_text: str, l1_history: list[dict[str, object]]
+    ) -> QuerySketch:
         del l1_history
         normalized = self._normalize(user_text)
 
@@ -193,7 +198,9 @@ class DefaultQuerySketcher:
         else:
             knowledge_scope = "external"
 
-        evidence_mode = "exact" if (has_exact or has_external_exact or has_internal) else "abstract"
+        evidence_mode = (
+            "exact" if (has_exact or has_external_exact or has_internal) else "abstract"
+        )
 
         view_hint = "current"
         temporal_scope = None
@@ -205,18 +212,28 @@ class DefaultQuerySketcher:
             temporal_scope = "recent"
 
         entity_kind = self._match_label(normalized, self._ENTITY_KIND_CUES)
-        external_fact_kind = self._match_label(normalized, self._EXTERNAL_FACT_KIND_CUES)
+        external_fact_kind = self._match_label(
+            normalized, self._EXTERNAL_FACT_KIND_CUES
+        )
         selector_kind = self._match_label(normalized, self._SELECTOR_KIND_CUES)
 
         internal_resolution_required = knowledge_scope == "mixed" or (
             knowledge_scope == "internal" and has_referential
         )
 
-        if knowledge_scope == "mixed" or view_hint == "historical" or has_external_exact:
+        if (
+            knowledge_scope == "mixed"
+            or view_hint == "historical"
+            or has_external_exact
+        ):
             reasoning_hint = "SLOW_REQUIRED"
             routing_confidence = 0.85
             parser_confidence = 0.82
-        elif knowledge_scope == "internal" or view_hint == "recent_episodic" or evidence_mode == "exact":
+        elif (
+            knowledge_scope == "internal"
+            or view_hint == "recent_episodic"
+            or evidence_mode == "exact"
+        ):
             reasoning_hint = "FAST_THEN_ESCALATE"
             routing_confidence = 0.72
             parser_confidence = 0.7

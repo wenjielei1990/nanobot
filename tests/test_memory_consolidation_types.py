@@ -65,7 +65,9 @@ class TestMemoryConsolidationTypeHandling:
         )
         session = _make_session(message_count=60)
 
-        result = await store.consolidate(session, provider, "test-model", memory_window=50)
+        result = await store.consolidate(
+            session, provider, "test-model", memory_window=50
+        )
 
         assert result is True
         assert store.history_file.exists()
@@ -84,7 +86,9 @@ class TestMemoryConsolidationTypeHandling:
         )
         session = _make_session(message_count=60)
 
-        result = await store.consolidate(session, provider, "test-model", memory_window=50)
+        result = await store.consolidate(
+            session, provider, "test-model", memory_window=50
+        )
 
         assert result is True
         assert store.history_file.exists()
@@ -120,7 +124,9 @@ class TestMemoryConsolidationTypeHandling:
         provider = _make_provider(response)
         session = _make_session(message_count=60)
 
-        result = await store.consolidate(session, provider, "test-model", memory_window=50)
+        result = await store.consolidate(
+            session, provider, "test-model", memory_window=50
+        )
 
         assert result is True
         assert "User discussed testing." in store.history_file.read_text()
@@ -134,7 +140,9 @@ class TestMemoryConsolidationTypeHandling:
         )
         session = _make_session(message_count=60)
 
-        result = await store.consolidate(session, provider, "test-model", memory_window=50)
+        result = await store.consolidate(
+            session, provider, "test-model", memory_window=50
+        )
 
         assert result is False
         assert not store.history_file.exists()
@@ -147,7 +155,9 @@ class TestMemoryConsolidationTypeHandling:
         provider.chat_with_retry = AsyncMock()
         session = _make_session(message_count=10)
 
-        result = await store.consolidate(session, provider, "test-model", memory_window=50)
+        result = await store.consolidate(
+            session, provider, "test-model", memory_window=50
+        )
 
         assert result is True
         provider.chat_with_retry.assert_not_called()
@@ -176,14 +186,18 @@ class TestMemoryConsolidationTypeHandling:
         provider = _make_provider(response)
         session = _make_session(message_count=60)
 
-        result = await store.consolidate(session, provider, "test-model", memory_window=50)
+        result = await store.consolidate(
+            session, provider, "test-model", memory_window=50
+        )
 
         assert result is True
         assert "User discussed testing." in store.history_file.read_text()
         assert "User likes testing." in store.memory_file.read_text()
 
     @pytest.mark.asyncio
-    async def test_list_arguments_empty_list_returns_false(self, tmp_path: Path) -> None:
+    async def test_list_arguments_empty_list_returns_false(
+        self, tmp_path: Path
+    ) -> None:
         """Empty list arguments should return False."""
         store = FileMemoryBackend(tmp_path)
 
@@ -200,12 +214,16 @@ class TestMemoryConsolidationTypeHandling:
         provider = _make_provider(response)
         session = _make_session(message_count=60)
 
-        result = await store.consolidate(session, provider, "test-model", memory_window=50)
+        result = await store.consolidate(
+            session, provider, "test-model", memory_window=50
+        )
 
         assert result is False
 
     @pytest.mark.asyncio
-    async def test_list_arguments_non_dict_content_returns_false(self, tmp_path: Path) -> None:
+    async def test_list_arguments_non_dict_content_returns_false(
+        self, tmp_path: Path
+    ) -> None:
         """List with non-dict content should return False."""
         store = FileMemoryBackend(tmp_path)
 
@@ -222,7 +240,9 @@ class TestMemoryConsolidationTypeHandling:
         provider = _make_provider(response)
         session = _make_session(message_count=60)
 
-        result = await store.consolidate(session, provider, "test-model", memory_window=50)
+        result = await store.consolidate(
+            session, provider, "test-model", memory_window=50
+        )
 
         assert result is False
 
@@ -243,7 +263,9 @@ class TestMemoryConsolidationTypeHandling:
         )
         session = _make_session(message_count=60)
 
-        result = await store.consolidate(session, provider, "test-model", memory_window=50)
+        result = await store.consolidate(
+            session, provider, "test-model", memory_window=50
+        )
 
         assert result is False
         assert not store.history_file.exists()
@@ -254,7 +276,9 @@ class TestMemoryConsolidationTypeHandling:
         provider = _make_provider(_make_tool_response(None, "# Memory\nValue"))
         session = _make_session(message_count=60)
 
-        result = await store.consolidate(session, provider, "test-model", memory_window=50)
+        result = await store.consolidate(
+            session, provider, "test-model", memory_window=50
+        )
 
         assert result is False
         assert not store.history_file.exists()
@@ -265,7 +289,9 @@ class TestMemoryConsolidationTypeHandling:
         provider = _make_provider(_make_tool_response("   ", "# Memory\nValue"))
         session = _make_session(message_count=60)
 
-        result = await store.consolidate(session, provider, "test-model", memory_window=50)
+        result = await store.consolidate(
+            session, provider, "test-model", memory_window=50
+        )
 
         assert result is False
         assert not store.history_file.exists()
@@ -276,7 +302,9 @@ class TestMemoryConsolidationTypeHandling:
         provider = _make_provider(_make_tool_response("[2026-01-01] Valid", " \n\t "))
         session = _make_session(message_count=60)
 
-        result = await store.consolidate(session, provider, "test-model", memory_window=50)
+        result = await store.consolidate(
+            session, provider, "test-model", memory_window=50
+        )
 
         assert result is False
         assert not store.history_file.exists()
@@ -299,7 +327,9 @@ class TestMemoryConsolidationTypeHandling:
         )
         session = _make_session(message_count=60)
 
-        result = await store.consolidate(session, provider, "test-model", memory_window=50)
+        result = await store.consolidate(
+            session, provider, "test-model", memory_window=50
+        )
 
         assert result is True
         assert provider.chat_with_retry.await_count == 2

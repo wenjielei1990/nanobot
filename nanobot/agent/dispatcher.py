@@ -15,7 +15,9 @@ class CommandDispatcher:
     def __init__(self, runner: "AgentRunner"):
         self._runner = runner
 
-    async def dispatch(self, msg: InboundMessage) -> Tuple[bool, OutboundMessage | None]:
+    async def dispatch(
+        self, msg: InboundMessage
+    ) -> Tuple[bool, OutboundMessage | None]:
         """
         Check if the message is a system command. If it is, execute it entirely within
         this method.
@@ -33,7 +35,9 @@ class CommandDispatcher:
 
         if cmd == "/stop":
             total = await self._runner.cancel_session(msg.session_key)
-            out_content = f"⏹ Stopped {total} task(s)." if total else "No active task to stop."
+            out_content = (
+                f"⏹ Stopped {total} task(s)." if total else "No active task to stop."
+            )
             return True, RuntimeEventNormalizer.to_outbound_message(
                 RuntimeEvent(
                     event_type="assistant.final",
@@ -48,7 +52,9 @@ class CommandDispatcher:
             if success:
                 out_content = "New session started."
             else:
-                out_content = "Memory archival failed, session not cleared. Please try again."
+                out_content = (
+                    "Memory archival failed, session not cleared. Please try again."
+                )
 
             return True, RuntimeEventNormalizer.to_outbound_message(
                 RuntimeEvent(

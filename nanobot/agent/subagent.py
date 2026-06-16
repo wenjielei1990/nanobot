@@ -8,7 +8,12 @@ from typing import Any
 
 from loguru import logger
 
-from nanobot.agent.tools.filesystem import EditFileTool, ListDirTool, ReadFileTool, WriteFileTool
+from nanobot.agent.tools.filesystem import (
+    EditFileTool,
+    ListDirTool,
+    ReadFileTool,
+    WriteFileTool,
+)
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.tools.shell import ExecTool
 from nanobot.agent.tools.web import WebFetchTool, WebSearchTool
@@ -61,7 +66,9 @@ class SubagentManager:
         display_label = label or task[:30] + ("..." if len(task) > 30 else "")
         origin = {"channel": origin_channel, "chat_id": origin_chat_id}
 
-        bg_task = asyncio.create_task(self._run_subagent(task_id, task, display_label, origin))
+        bg_task = asyncio.create_task(
+            self._run_subagent(task_id, task, display_label, origin)
+        )
         self._running_tasks[task_id] = bg_task
         if session_key:
             self._session_tasks.setdefault(session_key, set()).add(task_id)
@@ -92,10 +99,18 @@ class SubagentManager:
             # Build subagent tools (no message tool, no spawn tool)
             tools = ToolRegistry()
             allowed_dir = self.workspace if self.restrict_to_workspace else None
-            tools.register(ReadFileTool(workspace=self.workspace, allowed_dir=allowed_dir))
-            tools.register(WriteFileTool(workspace=self.workspace, allowed_dir=allowed_dir))
-            tools.register(EditFileTool(workspace=self.workspace, allowed_dir=allowed_dir))
-            tools.register(ListDirTool(workspace=self.workspace, allowed_dir=allowed_dir))
+            tools.register(
+                ReadFileTool(workspace=self.workspace, allowed_dir=allowed_dir)
+            )
+            tools.register(
+                WriteFileTool(workspace=self.workspace, allowed_dir=allowed_dir)
+            )
+            tools.register(
+                EditFileTool(workspace=self.workspace, allowed_dir=allowed_dir)
+            )
+            tools.register(
+                ListDirTool(workspace=self.workspace, allowed_dir=allowed_dir)
+            )
             tools.register(
                 ExecTool(
                     working_dir=str(self.workspace),
@@ -104,7 +119,9 @@ class SubagentManager:
                     path_append=self.exec_config.path_append,
                 )
             )
-            tools.register(WebSearchTool(api_key=self.brave_api_key, proxy=self.web_proxy))
+            tools.register(
+                WebSearchTool(api_key=self.brave_api_key, proxy=self.web_proxy)
+            )
             tools.register(WebFetchTool(proxy=self.web_proxy))
 
             system_prompt = self._build_subagent_prompt()
@@ -138,7 +155,9 @@ class SubagentManager:
                             "type": "function",
                             "function": {
                                 "name": tc.name,
-                                "arguments": json.dumps(tc.arguments, ensure_ascii=False),
+                                "arguments": json.dumps(
+                                    tc.arguments, ensure_ascii=False
+                                ),
                             },
                         }
                         for tc in response.tool_calls
@@ -160,7 +179,9 @@ class SubagentManager:
                             tool_call.name,
                             args_str,
                         )
-                        result = await tools.execute(tool_call.name, tool_call.arguments)
+                        result = await tools.execute(
+                            tool_call.name, tool_call.arguments
+                        )
                         messages.append(
                             {
                                 "role": "tool",
@@ -177,12 +198,16 @@ class SubagentManager:
                 final_result = "Task completed but no final response was generated."
 
             logger.info("Subagent [{}] completed successfully", task_id)
-            await self._announce_result(task_id, label, task, final_result, origin, "ok")
+            await self._announce_result(
+                task_id, label, task, final_result, origin, "ok"
+            )
 
         except Exception as e:
             error_msg = f"Error: {str(e)}"
             logger.error("Subagent [{}] failed: {}", task_id, e)
-            await self._announce_result(task_id, label, task, error_msg, origin, "error")
+            await self._announce_result(
+                task_id, label, task, error_msg, origin, "error"
+            )
 
     async def _announce_result(
         self,
@@ -215,7 +240,10 @@ Summarize this naturally for the user. Keep it brief (1-2 sentences). Do not men
 
         await self.bus.publish_inbound(msg)
         logger.debug(
-            "Subagent [{}] announced result to {}:{}", task_id, origin["channel"], origin["chat_id"]
+            "Subagent [{}] announced result to {}:{}",
+            task_id,
+            origin["channel"],
+            origin["chat_id"],
         )
 
     def _build_subagent_prompt(self) -> str:

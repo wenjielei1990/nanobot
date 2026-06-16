@@ -27,9 +27,9 @@ from nanobot.core.contracts import (
     ContextAssembler,
     LLMOptions,
 )
-from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
+from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.providers.base import LLMProvider
 from nanobot.utils.formatting import format_tool_hint, strip_think
 
@@ -102,26 +102,37 @@ class AgentLoop:
         while iteration < self.max_iterations:
             iteration += 1
 
-            response, provider_latency_ms = await self._call_provider(messages, tool_definitions)
+            response, provider_latency_ms = await self._call_provider(
+                messages, tool_definitions
+            )
             if trace_collector is not None:
                 self._record_provider_trace(
-                    trace_collector, iteration, tool_definitions, response, provider_latency_ms,
+                    trace_collector,
+                    iteration,
+                    tool_definitions,
+                    response,
+                    provider_latency_ms,
                 )
 
             if response.has_tool_calls:
                 if on_progress:
                     await self._emit_thinking_progress(response, on_progress)
 
-                messages = self._append_assistant_tool_calls(
-                    messages, response)
+                messages = self._append_assistant_tool_calls(messages, response)
                 messages = await self._execute_tool_calls(
-                    response.tool_calls, messages, tools_used, iteration, trace_collector,
+                    response.tool_calls,
+                    messages,
+                    tools_used,
+                    iteration,
+                    trace_collector,
                 )
             else:
                 clean = strip_think(response.content)
                 if response.finish_reason == "error":
                     logger.error("LLM returned error: {}", (clean or "")[:200])
-                    final_content = clean or "Sorry, I encountered an error calling the AI model."
+                    final_content = (
+                        clean or "Sorry, I encountered an error calling the AI model."
+                    )
                     break
                 messages = self.context_assembler.add_runtime_assistant_message(
                     messages,
@@ -314,8 +325,9 @@ class AgentLoop:
             )
         else:
             preview = (
-                request.content[:80] +
-                "..." if len(request.content) > 80 else request.content
+                request.content[:80] + "..."
+                if len(request.content) > 80
+                else request.content
             )
             logger.info(
                 "Processing message from {}:{} [{}]: {}",
@@ -372,8 +384,9 @@ class AgentLoop:
             )
             return None
 
-        preview = final_content[:120] + \
-            "..." if len(final_content) > 120 else final_content
+        preview = (
+            final_content[:120] + "..." if len(final_content) > 120 else final_content
+        )
         logger.info(
             "Response to {}:{} [{}]: {}",
             channel,

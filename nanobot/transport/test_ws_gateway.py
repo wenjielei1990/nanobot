@@ -126,7 +126,9 @@ async def test_handle_frame_debug_trace_get_returns_trace_detail() -> None:
     bus = MessageBus()
     trace_source = MagicMock()
     trace_source.get_trace.return_value = MagicMock(
-        to_dict=MagicMock(return_value={"trace_id": "trace-1", "request": {"content": "hello"}})
+        to_dict=MagicMock(
+            return_value={"trace_id": "trace-1", "request": {"content": "hello"}}
+        )
     )
     gateway = WebSocketGateway(bus=bus, trace_source=trace_source)
     ws = _FakeWebSocket()

@@ -11,8 +11,8 @@ from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Mapping
-from uuid import uuid4
 from urllib.parse import parse_qs, unquote, urlparse
+from uuid import uuid4
 
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.config.loader import get_config_path, load_config
@@ -43,7 +43,11 @@ def _detect_suffix(filename: str | None, content_type: str) -> str:
         suffix = Path(filename).suffix.lower()
         if suffix:
             return suffix
-    return ALLOWED_IMAGE_TYPES.get(content_type) or mimetypes.guess_extension(content_type) or ".bin"
+    return (
+        ALLOWED_IMAGE_TYPES.get(content_type)
+        or mimetypes.guess_extension(content_type)
+        or ".bin"
+    )
 
 
 def stage_upload(
@@ -78,8 +82,7 @@ def _redact_sensitive(value: object, *, parent_key: str | None = None) -> object
         return "[redacted]" if value not in ("", None) else value
     if isinstance(value, dict):
         return {
-            key: _redact_sensitive(item, parent_key=key)
-            for key, item in value.items()
+            key: _redact_sensitive(item, parent_key=key) for key, item in value.items()
         }
     if isinstance(value, list):
         return [_redact_sensitive(item, parent_key=parent_key) for item in value]
@@ -347,14 +350,15 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Empty upload"})
             return
         if content_length > MAX_UPLOAD_BYTES:
-            self._send_json(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Upload too large"})
+            self._send_json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE, {"error": "Upload too large"}
+            )
             return
 
         content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip()
         query = parse_qs(parsed.query)
         filename = (
-            self.headers.get("X-Filename")
-            or (query.get("filename") or [None])[0]
+            self.headers.get("X-Filename") or (query.get("filename") or [None])[0]
         )
         body = self.rfile.read(content_length)
 
@@ -407,7 +411,9 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
             session_key = (query.get("session_key") or [None])[0]
             raw_limit = (query.get("limit") or ["50"])[0]
             if not isinstance(session_key, str) or not session_key:
-                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Missing session_key"})
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": "Missing session_key"}
+                )
                 return
             try:
                 limit = int(raw_limit)
@@ -454,7 +460,9 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
 
 
 def main(argv: list[str] | None = None) -> int:
-    parser = argparse.ArgumentParser(description="Local debug web UI server for nanobot.")
+    parser = argparse.ArgumentParser(
+        description="Local debug web UI server for nanobot."
+    )
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument(

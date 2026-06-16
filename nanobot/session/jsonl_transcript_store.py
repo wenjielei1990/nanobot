@@ -75,7 +75,9 @@ class JsonlTranscriptStore:
     def _normalize_entry_for_transcript(cls, entry: dict[str, Any]) -> dict[str, Any]:
         """Copy an entry and rewrite its canonical transcript timestamp into UTC."""
         normalized = dict(entry)
-        normalized["timestamp"] = cls._normalize_timestamp_to_utc(normalized.get("timestamp"))
+        normalized["timestamp"] = cls._normalize_timestamp_to_utc(
+            normalized.get("timestamp")
+        )
         return normalized
 
     @classmethod
@@ -99,7 +101,9 @@ class JsonlTranscriptStore:
                 entries.append(data)
         return entries
 
-    def _append_entries_to_shard(self, key: str, day: str, entries: list[dict[str, Any]]) -> None:
+    def _append_entries_to_shard(
+        self, key: str, day: str, entries: list[dict[str, Any]]
+    ) -> None:
         """Append already-normalized entries into one daily shard, creating it if needed."""
         if not entries:
             return
@@ -134,8 +138,7 @@ class JsonlTranscriptStore:
             if content:
                 content_blocks.append({"type": "text", "text": content})
             content_blocks.extend(
-                {"type": "image_url", "image_url": {"url": item}}
-                for item in media
+                {"type": "image_url", "image_url": {"url": item}} for item in media
             )
             entry_content = content_blocks
 
@@ -143,7 +146,9 @@ class JsonlTranscriptStore:
             "role": "user",
             "message_id": message_id,
             "content": entry_content,
-            "timestamp": timestamp.isoformat() if isinstance(timestamp, datetime) else str(timestamp),
+            "timestamp": timestamp.isoformat()
+            if isinstance(timestamp, datetime)
+            else str(timestamp),
         }
         self.append_entries(key, [entry])
 
@@ -155,7 +160,9 @@ class JsonlTranscriptStore:
         skip: int,
     ) -> None:
         """Append exact transcript entries converted from runtime messages after `skip`."""
-        entries = [dict(entry) for entry in MessageNormalizer.to_message_dicts(messages[skip:])]
+        entries = [
+            dict(entry) for entry in MessageNormalizer.to_message_dicts(messages[skip:])
+        ]
         self.append_entries(key, entries)
 
     def append_entries(self, key: str, entries: list[dict[str, Any]]) -> None:
@@ -179,7 +186,9 @@ class JsonlTranscriptStore:
             entries.extend(self._read_entries_from_path(path))
         return entries
 
-    def read_recent_entries(self, key: str, *, target_count: int) -> list[dict[str, Any]]:
+    def read_recent_entries(
+        self, key: str, *, target_count: int
+    ) -> list[dict[str, Any]]:
         """Read the newest transcript entries by scanning shards from most recent to oldest."""
         if target_count <= 0:
             return []
@@ -200,7 +209,9 @@ class JsonlTranscriptStore:
         for session_dir in sorted(self.transcripts_dir.iterdir()):
             if not session_dir.is_dir():
                 continue
-            shard_paths = sorted(path for path in session_dir.glob("*.jsonl") if path.is_file())
+            shard_paths = sorted(
+                path for path in session_dir.glob("*.jsonl") if path.is_file()
+            )
             if not shard_paths:
                 continue
             metadata = self._read_shard_metadata(shard_paths[0])

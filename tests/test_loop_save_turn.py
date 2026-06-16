@@ -10,7 +10,9 @@ def _make_workspace(tmp_path: Path) -> Path:
     return workspace
 
 
-def test_persist_turn_skips_multimodal_user_when_only_runtime_context(tmp_path: Path) -> None:
+def test_persist_turn_skips_multimodal_user_when_only_runtime_context(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     store = JsonlSessionStore(workspace)
     session = store.get_or_create("test:runtime-only")
@@ -26,7 +28,9 @@ def test_persist_turn_skips_multimodal_user_when_only_runtime_context(tmp_path: 
     assert session.messages == []
 
 
-def test_persist_turn_keeps_image_placeholder_after_runtime_strip(tmp_path: Path) -> None:
+def test_persist_turn_keeps_image_placeholder_after_runtime_strip(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     store = JsonlSessionStore(workspace)
     session = store.get_or_create("test:image")
@@ -39,7 +43,10 @@ def test_persist_turn_keeps_image_placeholder_after_runtime_strip(tmp_path: Path
                 "role": "user",
                 "content": [
                     {"type": "text", "text": runtime},
-                    {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}},
+                    {
+                        "type": "image_url",
+                        "image_url": {"url": "data:image/png;base64,abc"},
+                    },
                 ],
             }
         ],

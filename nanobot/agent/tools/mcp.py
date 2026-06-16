@@ -43,7 +43,9 @@ class MCPToolWrapper(Tool):
                 timeout=self._tool_timeout,
             )
         except asyncio.TimeoutError:
-            logger.warning("MCP tool '{}' timed out after {}s", self._name, self._tool_timeout)
+            logger.warning(
+                "MCP tool '{}' timed out after {}s", self._name, self._tool_timeout
+            )
             return f"(MCP tool call timed out after {self._tool_timeout}s)"
         parts = []
         for block in result.content:
@@ -72,10 +74,14 @@ async def connect_mcp_servers(
                 elif cfg.url:
                     # Convention: URLs ending with /sse use SSE transport; others use streamableHttp
                     transport_type = (
-                        "sse" if cfg.url.rstrip("/").endswith("/sse") else "streamableHttp"
+                        "sse"
+                        if cfg.url.rstrip("/").endswith("/sse")
+                        else "streamableHttp"
                     )
                 else:
-                    logger.warning("MCP server '{}': no command or url configured, skipping", name)
+                    logger.warning(
+                        "MCP server '{}': no command or url configured, skipping", name
+                    )
                     continue
 
             if transport_type == "stdio":
@@ -115,7 +121,9 @@ async def connect_mcp_servers(
                     streamable_http_client(cfg.url, http_client=http_client)
                 )
             else:
-                logger.warning("MCP server '{}': unknown transport type '{}'", name, transport_type)
+                logger.warning(
+                    "MCP server '{}': unknown transport type '{}'", name, transport_type
+                )
                 continue
 
             session = await stack.enter_async_context(ClientSession(read, write))
@@ -123,11 +131,19 @@ async def connect_mcp_servers(
 
             tools = await session.list_tools()
             for tool_def in tools.tools:
-                wrapper = MCPToolWrapper(session, name, tool_def, tool_timeout=cfg.tool_timeout)
+                wrapper = MCPToolWrapper(
+                    session, name, tool_def, tool_timeout=cfg.tool_timeout
+                )
                 registry.register(wrapper)
-                logger.debug("MCP: registered tool '{}' from server '{}'", wrapper.name, name)
+                logger.debug(
+                    "MCP: registered tool '{}' from server '{}'", wrapper.name, name
+                )
 
-            logger.info("MCP server '{}': connected, {} tools registered", name, len(tools.tools))
+            logger.info(
+                "MCP server '{}': connected, {} tools registered",
+                name,
+                len(tools.tools),
+            )
         except Exception as e:
             logger.error("MCP server '{}': failed to connect: {}", name, e)
 
@@ -135,7 +151,9 @@ async def connect_mcp_servers(
 class McpManager:
     """Manages the asynchronous lifecycle of MCP server connections."""
 
-    def __init__(self, mcp_servers_config: dict[str, Any] | None, registry: ToolRegistry):
+    def __init__(
+        self, mcp_servers_config: dict[str, Any] | None, registry: ToolRegistry
+    ):
         self._config = mcp_servers_config or {}
         self._registry = registry
         self._stack: AsyncExitStack | None = None

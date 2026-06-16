@@ -100,7 +100,9 @@ class TransportOutboundEvent(BaseModel):
     protocol_version: str = PROTOCOL_VERSION
     event_id: str = Field(default_factory=lambda: str(uuid4()))
     event_type: OutboundEventType
-    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    timestamp: str = Field(
+        default_factory=lambda: datetime.now(timezone.utc).isoformat()
+    )
     session_id: str | None = None
     turn_id: str | None = None
     trace_id: str | None = None
@@ -130,7 +132,9 @@ class TransportOutboundEvent(BaseModel):
         return cls(
             event_type=event_type,
             session_id=session_id if isinstance(session_id, str) else None,
-            turn_id=metadata.get("turn_id") if isinstance(metadata.get("turn_id"), str) else None,
+            turn_id=metadata.get("turn_id")
+            if isinstance(metadata.get("turn_id"), str)
+            else None,
             trace_id=metadata.get("trace_id")
             if isinstance(metadata.get("trace_id"), str)
             else None,

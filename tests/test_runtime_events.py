@@ -20,7 +20,9 @@ def test_runtime_event_to_outbound_message_only_emits_canonical_event_type() -> 
     assert "_error" not in message.metadata
 
 
-def test_runtime_event_from_outbound_message_requires_canonical_event_type_for_non_final() -> None:
+def test_runtime_event_from_outbound_message_requires_canonical_event_type_for_non_final() -> (
+    None
+):
     event = RuntimeEventNormalizer.from_outbound_message(
         OutboundMessage(
             channel="ws",

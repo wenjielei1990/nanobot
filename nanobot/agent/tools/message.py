@@ -25,7 +25,9 @@ class MessageTool(Tool):
     ):
         self._send_callback = send_callback
 
-    def set_send_callback(self, callback: Callable[[OutboundMessage], Awaitable[None]]) -> None:
+    def set_send_callback(
+        self, callback: Callable[[OutboundMessage], Awaitable[None]]
+    ) -> None:
         """Set the callback for sending messages."""
         self._send_callback = callback
 
@@ -42,12 +44,18 @@ class MessageTool(Tool):
         return {
             "type": "object",
             "properties": {
-                "content": {"type": "string", "description": "The message content to send"},
+                "content": {
+                    "type": "string",
+                    "description": "The message content to send",
+                },
                 "channel": {
                     "type": "string",
                     "description": "Optional: target channel (telegram, discord, etc.)",
                 },
-                "chat_id": {"type": "string", "description": "Optional: target chat/user ID"},
+                "chat_id": {
+                    "type": "string",
+                    "description": "Optional: target chat/user ID",
+                },
                 "media": {
                     "type": "array",
                     "items": {"type": "string"},

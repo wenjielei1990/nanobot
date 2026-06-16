@@ -35,7 +35,9 @@ async def test_chat_with_retry_retries_transient_errors(monkeypatch) -> None:
         ]
     )
 
-    response = await provider.chat_with_retry(messages=[{"role": "user", "content": "hi"}])
+    response = await provider.chat_with_retry(
+        messages=[{"role": "user", "content": "hi"}]
+    )
 
     assert response.content == "success"
     assert provider.calls == 2
@@ -53,7 +55,9 @@ async def test_chat_with_retry_does_not_retry_non_transient_errors(monkeypatch) 
         ]
     )
 
-    response = await provider.chat_with_retry(messages=[{"role": "user", "content": "hi"}])
+    response = await provider.chat_with_retry(
+        messages=[{"role": "user", "content": "hi"}]
+    )
 
     assert response.content == "400 bad request"
     assert provider.calls == 1
@@ -74,7 +78,9 @@ async def test_chat_with_retry_returns_last_error_after_retries(monkeypatch) -> 
         ]
     )
 
-    response = await provider.chat_with_retry(messages=[{"role": "user", "content": "hi"}])
+    response = await provider.chat_with_retry(
+        messages=[{"role": "user", "content": "hi"}]
+    )
 
     assert response.finish_reason == "error"
     assert "503" in (response.content or "")

@@ -2,14 +2,19 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from nanobot.agent.query_sketch import DefaultQuerySketcher
 from nanobot.agent.context import DefaultContextAssembler
+from nanobot.agent.query_sketch import DefaultQuerySketcher
 from nanobot.agent.reference_search import (
     DefaultReferenceSearcher,
     DefaultReferenceSearchPlanner,
     enrich_reference_search_plan_from_memory,
 )
-from nanobot.core.contracts import MemoryItem, MemoryRetrievalPlan, ReferenceSearchPlan, ReferenceSnippet
+from nanobot.core.contracts import (
+    MemoryItem,
+    MemoryRetrievalPlan,
+    ReferenceSearchPlan,
+    ReferenceSnippet,
+)
 from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 
 
@@ -72,7 +77,9 @@ def test_query_sketcher_marks_mixed_recent_queries_as_slow() -> None:
 
 def test_reference_plan_can_be_enriched_from_memory_hints() -> None:
     enriched = enrich_reference_search_plan_from_memory(
-        ReferenceSearchPlan(level="soft", knowledge_scope="internal", source_types=["transcript"]),
+        ReferenceSearchPlan(
+            level="soft", knowledge_scope="internal", source_types=["transcript"]
+        ),
         memory_retrieval_plan=MemoryRetrievalPlan(mode="l2_l3"),
         external_memory=[MemoryItem(text="remember", source="file_memory")],
     )
@@ -84,7 +91,9 @@ def test_reference_plan_can_be_enriched_from_memory_hints() -> None:
     assert enriched.metadata["memory_hint_sources"] == ["file_memory"]
 
 
-def test_default_reference_searcher_reads_recent_transcript_entries(tmp_path: Path) -> None:
+def test_default_reference_searcher_reads_recent_transcript_entries(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     transcript_store = JsonlTranscriptStore(workspace)
     transcript_store.append_entries(
@@ -104,7 +113,9 @@ def test_default_reference_searcher_reads_recent_transcript_entries(tmp_path: Pa
             },
         ],
     )
-    searcher = DefaultReferenceSearcher(transcript_store=transcript_store, workspace=workspace)
+    searcher = DefaultReferenceSearcher(
+        transcript_store=transcript_store, workspace=workspace
+    )
 
     snippets = searcher.search(
         session_key="cli:direct",
@@ -127,7 +138,9 @@ def test_default_reference_searcher_reads_recent_transcript_entries(tmp_path: Pa
 def test_default_reference_searcher_can_search_workspace_files(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     app = workspace / "app.py"
-    app.write_text("API_NAME = 'nanobot'\nDEFAULT_MODEL = 'test-model'\n", encoding="utf-8")
+    app.write_text(
+        "API_NAME = 'nanobot'\nDEFAULT_MODEL = 'test-model'\n", encoding="utf-8"
+    )
     searcher = DefaultReferenceSearcher(workspace=workspace)
 
     snippets = searcher.search(
@@ -149,15 +162,21 @@ def test_default_reference_searcher_can_search_workspace_files(tmp_path: Path) -
     assert "DEFAULT_MODEL" in snippets[0].text
 
 
-def test_context_assembler_separates_abstract_memory_and_reference(tmp_path: Path) -> None:
+def test_context_assembler_separates_abstract_memory_and_reference(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     assembler = DefaultContextAssembler(workspace)
 
     messages = assembler.build_runtime_messages(
         history=[],
         current_message="hello",
-        external_memory=[MemoryItem(text="## Long-term Memory\nprefers concise answers")],
-        reference_search_plan=ReferenceSearchPlan(level="hard", knowledge_scope="internal"),
+        external_memory=[
+            MemoryItem(text="## Long-term Memory\nprefers concise answers")
+        ],
+        reference_search_plan=ReferenceSearchPlan(
+            level="hard", knowledge_scope="internal"
+        ),
         reference_snippets=[
             ReferenceSnippet(
                 text="昨天你和 Alice 一起吃了晚饭。",
@@ -181,7 +200,9 @@ def test_context_assembler_warns_when_hard_reference_is_missing(tmp_path: Path) 
 
     system_prompt = assembler.build_system_prompt(
         external_memory=[],
-        reference_search_plan=ReferenceSearchPlan(level="hard", knowledge_scope="internal"),
+        reference_search_plan=ReferenceSearchPlan(
+            level="hard", knowledge_scope="internal"
+        ),
         reference_snippets=[],
     )
 

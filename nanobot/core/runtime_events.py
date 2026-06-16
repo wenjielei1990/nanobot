@@ -9,7 +9,12 @@ from nanobot.bus.events import OutboundMessage
 
 RuntimeEventType = Literal["assistant.final", "progress", "turn.complete", "error"]
 
-_RUNTIME_EVENT_TYPES: set[str] = {"assistant.final", "progress", "turn.complete", "error"}
+_RUNTIME_EVENT_TYPES: set[str] = {
+    "assistant.final",
+    "progress",
+    "turn.complete",
+    "error",
+}
 
 
 @dataclass

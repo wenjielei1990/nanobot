@@ -103,14 +103,18 @@ class LiteLLMProvider(LLMProvider):
         # Standard mode: auto-prefix for known providers
         spec = find_by_model(model)
         if spec and spec.litellm_prefix:
-            model = self._canonicalize_explicit_prefix(model, spec.name, spec.litellm_prefix)
+            model = self._canonicalize_explicit_prefix(
+                model, spec.name, spec.litellm_prefix
+            )
             if not any(model.startswith(s) for s in spec.skip_prefixes):
                 model = f"{spec.litellm_prefix}/{model}"
 
         return model
 
     @staticmethod
-    def _canonicalize_explicit_prefix(model: str, spec_name: str, canonical_prefix: str) -> str:
+    def _canonicalize_explicit_prefix(
+        model: str, spec_name: str, canonical_prefix: str
+    ) -> str:
         """Normalize explicit provider prefixes like `github-copilot/...`."""
         if "/" not in model:
             return model
@@ -138,11 +142,18 @@ class LiteLLMProvider(LLMProvider):
                 content = msg["content"]
                 if isinstance(content, str):
                     new_content = [
-                        {"type": "text", "text": content, "cache_control": {"type": "ephemeral"}}
+                        {
+                            "type": "text",
+                            "text": content,
+                            "cache_control": {"type": "ephemeral"},
+                        }
                     ]
                 else:
                     new_content = list(content)
-                    new_content[-1] = {**new_content[-1], "cache_control": {"type": "ephemeral"}}
+                    new_content[-1] = {
+                        **new_content[-1],
+                        "cache_control": {"type": "ephemeral"},
+                    }
                 new_messages.append({**msg, "content": new_content})
             else:
                 new_messages.append(msg)
@@ -197,7 +208,9 @@ class LiteLLMProvider(LLMProvider):
         def map_id(value: Any) -> Any:
             if not isinstance(value, str):
                 return value
-            return id_map.setdefault(value, LiteLLMProvider._normalize_tool_call_id(value))
+            return id_map.setdefault(
+                value, LiteLLMProvider._normalize_tool_call_id(value)
+            )
 
         for clean in sanitized:
             # Keep assistant tool_calls[].id and tool tool_call_id in sync after

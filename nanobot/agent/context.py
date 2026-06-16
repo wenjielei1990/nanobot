@@ -5,7 +5,6 @@ from __future__ import annotations
 import base64
 import mimetypes
 import platform
-import time
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -31,11 +30,17 @@ class DefaultContextAssembler:
         """Render external memory items into the current prompt shape."""
         if external_memory is None:
             return ""
-        items = [item.text.strip() for item in external_memory if item.text and item.text.strip()]
+        items = [
+            item.text.strip()
+            for item in external_memory
+            if item.text and item.text.strip()
+        ]
         return "\n\n".join(items)
 
     @staticmethod
-    def _format_reference_snippets(reference_snippets: list[ReferenceSnippet] | None) -> str:
+    def _format_reference_snippets(
+        reference_snippets: list[ReferenceSnippet] | None,
+    ) -> str:
         """Render exact reference snippets into a source-aware prompt section."""
         if reference_snippets is None:
             return ""
@@ -77,7 +82,9 @@ class DefaultContextAssembler:
         reference = self._format_reference_snippets(reference_snippets)
         if reference:
             parts.append(f"# Reference\n\n{reference}")
-        elif reference_search_plan is not None and reference_search_plan.level == "hard":
+        elif (
+            reference_search_plan is not None and reference_search_plan.level == "hard"
+        ):
             parts.append(
                 "# Reference Status\n\n"
                 "Exact grounding appears required for this turn, but no preflight reference was found. "
@@ -136,7 +143,9 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         now = local_now.strftime("%Y-%m-%d %H:%M (%A)")
         tz = local_now.strftime("%Z") or "UTC"
         utc_offset = local_now.strftime("%z")
-        utc_offset_formatted = f"{utc_offset[:3]}:{utc_offset[3:]}" if len(utc_offset) == 5 else utc_offset
+        utc_offset_formatted = (
+            f"{utc_offset[:3]}:{utc_offset[3:]}" if len(utc_offset) == 5 else utc_offset
+        )
         lines = [f"Current Time: {now} ({tz}, UTC{utc_offset_formatted})"]
         if channel and chat_id:
             lines += [f"Channel: {channel}", f"Chat ID: {chat_id}"]
@@ -197,7 +206,9 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
             ),
         ]
 
-    def _build_user_content(self, text: str, media: list[str] | None) -> str | list[dict[str, Any]]:
+    def _build_user_content(
+        self, text: str, media: list[str] | None
+    ) -> str | list[dict[str, Any]]:
         """Build user message content with optional base64-encoded images."""
         if not media:
             return text
@@ -213,7 +224,9 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
             if not mime or not mime.startswith("image/"):
                 continue
             b64 = base64.b64encode(raw).decode()
-            images.append({"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}})
+            images.append(
+                {"type": "image_url", "image_url": {"url": f"data:{mime};base64,{b64}"}}
+            )
 
         if not images:
             return text
@@ -252,7 +265,9 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
                 role="assistant",
                 message_id=create_message_uuid(),
                 content=content,
-                tool_calls=[dict(tool_call) for tool_call in tool_calls] if tool_calls else [],
+                tool_calls=[dict(tool_call) for tool_call in tool_calls]
+                if tool_calls
+                else [],
                 reasoning_content=reasoning_content,
                 thinking_blocks=[dict(block) for block in thinking_blocks]
                 if thinking_blocks

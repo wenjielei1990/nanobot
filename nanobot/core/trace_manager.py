@@ -27,7 +27,9 @@ class TraceManager:
         workspace: Path | None = None,
     ) -> None:
         self._recent_traces: deque[TurnTrace] = deque(maxlen=max_recent)
-        self._trace_store = trace_store or (JsonTraceStore(workspace) if workspace is not None else None)
+        self._trace_store = trace_store or (
+            JsonTraceStore(workspace) if workspace is not None else None
+        )
 
     @staticmethod
     def _trace_debug_enabled(request: RuntimeRequest) -> bool:
@@ -60,7 +62,9 @@ class TraceManager:
         trace_id = request.metadata.get("trace_id", "?")
         logger.debug(
             "TraceManager.start: enabled={}, trace_id={}, debug_mode={}",
-            enabled, trace_id, request.metadata.get("debug_mode"),
+            enabled,
+            trace_id,
+            request.metadata.get("debug_mode"),
         )
         return TraceCollector(request, enabled=enabled)
 
@@ -79,16 +83,19 @@ class TraceManager:
                     path = self._trace_store.save(trace)
                     logger.debug(
                         "TraceManager.finish: persisted trace_id={} to {}",
-                        trace.trace_id, path,
+                        trace.trace_id,
+                        path,
                     )
                 except Exception as exc:
                     logger.warning(
                         "TraceManager.finish: failed to persist trace_id={}: {}",
-                        trace.trace_id, exc,
+                        trace.trace_id,
+                        exc,
                     )
             logger.debug(
                 "TraceManager.finish: stored trace_id={} (total={})",
-                trace.trace_id, len(self._recent_traces),
+                trace.trace_id,
+                len(self._recent_traces),
             )
         else:
             logger.debug("TraceManager.finish: trace not stored (collection disabled)")
@@ -113,6 +120,9 @@ class TraceManager:
         stored_ids = [f"{t.session_key}:{t.trace_id}" for t in self._recent_traces]
         logger.debug(
             "TraceManager.get_trace: {}/{} not found among {} stored traces: {}",
-            session_key, trace_id, len(stored_ids), stored_ids[-5:] if stored_ids else "[]",
+            session_key,
+            trace_id,
+            len(stored_ids),
+            stored_ids[-5:] if stored_ids else "[]",
         )
         return None

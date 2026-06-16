@@ -76,5 +76,8 @@ def _migrate_config(data: dict) -> dict:
         for k in removed:
             channels.pop(k, None)
         if removed:
-            print("Info: Ignored deprecated channels config keys: " + ", ".join(sorted(removed)))
+            print(
+                "Info: Ignored deprecated channels config keys: "
+                + ", ".join(sorted(removed))
+            )
     return data

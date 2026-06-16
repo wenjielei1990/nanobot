@@ -100,7 +100,9 @@ class WebSocketGateway:
         try:
             payload = json.loads(raw)
         except json.JSONDecodeError:
-            await self._send_error(websocket, code="invalid_json", message="Invalid JSON payload")
+            await self._send_error(
+                websocket, code="invalid_json", message="Invalid JSON payload"
+            )
             return
 
         try:
@@ -169,7 +171,9 @@ class WebSocketGateway:
                     session_id=event.session_id,
                     trace_id=trace_id,
                     payload={
-                        "request_id": request_id if isinstance(request_id, str) else None,
+                        "request_id": request_id
+                        if isinstance(request_id, str)
+                        else None,
                         "found": trace is not None,
                         "trace": trace.to_dict() if trace is not None else None,
                     },
@@ -185,7 +189,8 @@ class WebSocketGateway:
 
         logger.debug(
             "WS inbound: event.metadata={}, bus.metadata={}",
-            event.metadata, inbound.metadata,
+            event.metadata,
+            inbound.metadata,
         )
 
         if event.session_id:
@@ -210,7 +215,9 @@ class WebSocketGateway:
         self._clients.discard(websocket)
         for clients in self._session_clients.values():
             clients.discard(websocket)
-        stale_keys = [sid for sid, clients in self._session_clients.items() if not clients]
+        stale_keys = [
+            sid for sid, clients in self._session_clients.items() if not clients
+        ]
         for sid in stale_keys:
             self._session_clients.pop(sid, None)
 
@@ -243,7 +250,12 @@ class WebSocketGateway:
         return set(self._clients)
 
     async def _send_error(
-        self, websocket, *, code: str, message: str, details: dict[str, Any] | None = None
+        self,
+        websocket,
+        *,
+        code: str,
+        message: str,
+        details: dict[str, Any] | None = None,
     ) -> None:
         await self._send_event(
             websocket,

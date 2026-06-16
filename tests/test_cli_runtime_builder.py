@@ -61,7 +61,10 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
             "nanobot.session.jsonl_transcript_store.JsonlTranscriptStore",
             return_value=transcript_store,
         ),
-        patch("nanobot.session.jsonl_session_store.JsonlSessionStore", return_value=session_store),
+        patch(
+            "nanobot.session.jsonl_session_store.JsonlSessionStore",
+            return_value=session_store,
+        ),
         patch("nanobot.core.json_trace_store.JsonTraceStore", return_value=trace_store),
         patch("nanobot.cron.service.CronService", return_value=cron),
         patch(
@@ -93,13 +96,21 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
             "nanobot.session.recovery_loader.SessionRecoveryLoader",
             return_value=session_recovery_loader,
         ),
-        patch("nanobot.agent.subagent.SubagentManager", return_value=subagents) as mock_subagents,
-        patch("nanobot.agent.tools.factory.build_default_tools", return_value=tools) as mock_tools,
-        patch("nanobot.agent.tools.mcp.McpManager", return_value=mcp_manager) as mock_mcp,
+        patch(
+            "nanobot.agent.subagent.SubagentManager", return_value=subagents
+        ) as mock_subagents,
+        patch(
+            "nanobot.agent.tools.factory.build_default_tools", return_value=tools
+        ) as mock_tools,
+        patch(
+            "nanobot.agent.tools.mcp.McpManager", return_value=mcp_manager
+        ) as mock_mcp,
         patch("nanobot.agent.loop.AgentLoop", return_value=agent_loop) as mock_loop,
         patch("nanobot.agent.runner.AgentRunner", return_value=runner) as mock_runner,
     ):
-        bundle = _build_agent_runtime(config, cron_store_path=tmp_path / "cron" / "jobs.json")
+        bundle = _build_agent_runtime(
+            config, cron_store_path=tmp_path / "cron" / "jobs.json"
+        )
 
     assert bundle.bus is bus
     assert bundle.provider is provider

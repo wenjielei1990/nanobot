@@ -50,7 +50,9 @@ class CustomProvider(LLMProvider):
             request_kwargs["tool_choice"] = kwargs.pop("tool_choice", "auto")
         request_kwargs.update(kwargs)
         try:
-            return self._parse(await self._client.chat.completions.create(**request_kwargs))
+            return self._parse(
+                await self._client.chat.completions.create(**request_kwargs)
+            )
         except Exception as e:
             return LLMResponse(content=f"Error: {e}", finish_reason="error")
 

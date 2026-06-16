@@ -4,7 +4,9 @@ from nanobot.agent.context import DefaultContextAssembler
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 
 
-def test_to_provider_messages_keeps_runtime_semantics_but_drops_transport_fields() -> None:
+def test_to_provider_messages_keeps_runtime_semantics_but_drops_transport_fields() -> (
+    None
+):
     messages = [
         RuntimeMessage(
             role="assistant",
@@ -20,7 +22,9 @@ def test_to_provider_messages_keeps_runtime_semantics_but_drops_transport_fields
                 }
             ],
             reasoning_content="reasoning",
-            thinking_blocks=[{"signature": "abc", "thought": "..."},],
+            thinking_blocks=[
+                {"signature": "abc", "thought": "..."},
+            ],
             extras={"unexpected": "value"},
         )
     ]
@@ -53,7 +57,10 @@ def test_to_session_entries_strips_runtime_context_and_normalizes_images() -> No
             message_id="msg-user",
             content=[
                 {"type": "text", "text": runtime},
-                {"type": "image_url", "image_url": {"url": "data:image/png;base64,abc"}},
+                {
+                    "type": "image_url",
+                    "image_url": {"url": "data:image/png;base64,abc"},
+                },
             ],
         )
     ]

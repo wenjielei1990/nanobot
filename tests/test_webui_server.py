@@ -3,6 +3,9 @@ from pathlib import Path
 
 import pytest
 
+from nanobot.core.json_trace_store import JsonTraceStore
+from nanobot.core.turn_trace import TurnTrace
+from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.webui_server import (
     MAX_UPLOAD_BYTES,
     delete_session_payload,
@@ -12,9 +15,6 @@ from nanobot.webui_server import (
     load_traces_payload,
     stage_upload,
 )
-from nanobot.core.json_trace_store import JsonTraceStore
-from nanobot.core.turn_trace import TurnTrace
-from nanobot.session.jsonl_session_store import JsonlSessionStore
 
 
 def _write_transcript_shard(
@@ -27,7 +27,9 @@ def _write_transcript_shard(
     path = workspace / "transcripts" / safe_key / f"{day}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = [
-        json.dumps({"_type": "metadata", "key": session_key, "day": day}, ensure_ascii=False),
+        json.dumps(
+            {"_type": "metadata", "key": session_key, "day": day}, ensure_ascii=False
+        ),
         *[json.dumps(entry, ensure_ascii=False) for entry in entries],
     ]
     path.write_text("\n".join(lines) + "\n", encoding="utf-8")
@@ -90,7 +92,9 @@ def test_stage_upload_rejects_large_payload(tmp_path: Path) -> None:
         )
 
 
-def test_load_settings_payload_redacts_config_and_loads_bootstrap_files(tmp_path: Path) -> None:
+def test_load_settings_payload_redacts_config_and_loads_bootstrap_files(
+    tmp_path: Path,
+) -> None:
     config_path = tmp_path / "config.json"
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -302,7 +306,9 @@ def test_delete_session_payload_removes_all_session_artifacts(tmp_path: Path) ->
     assert not (workspace / "debug" / "traces" / "ws_chat-1").exists()
 
 
-def test_delete_session_payload_is_idempotent_for_missing_session(tmp_path: Path) -> None:
+def test_delete_session_payload_is_idempotent_for_missing_session(
+    tmp_path: Path,
+) -> None:
     workspace = tmp_path / "workspace"
 
     payload = delete_session_payload("ws:missing", workspace_path=workspace)
@@ -313,7 +319,9 @@ def test_delete_session_payload_is_idempotent_for_missing_session(tmp_path: Path
     assert payload["deleted_traces"] is False
 
 
-def test_load_traces_payload_lists_recent_traces_for_one_session(tmp_path: Path) -> None:
+def test_load_traces_payload_lists_recent_traces_for_one_session(
+    tmp_path: Path,
+) -> None:
     workspace = tmp_path / "workspace"
     _write_trace(
         workspace,
@@ -355,7 +363,9 @@ def test_load_traces_payload_filters_by_session_key(tmp_path: Path) -> None:
         request_summary="second",
     )
 
-    payload = load_traces_payload(workspace_path=workspace, session_key="ws:chat-1", limit=10)
+    payload = load_traces_payload(
+        workspace_path=workspace, session_key="ws:chat-1", limit=10
+    )
 
     assert payload["session_key"] == "ws:chat-1"
     assert [item["trace_id"] for item in payload["traces"]] == ["trace-1"]
