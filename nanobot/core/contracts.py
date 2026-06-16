@@ -6,7 +6,6 @@ from dataclasses import dataclass, field
 from typing import Any, Protocol
 
 from nanobot.core.runtime_messages import RuntimeMessage
-from nanobot.providers.base import LLMProvider
 
 
 @dataclass
@@ -131,15 +130,6 @@ class ReferenceSearchPlan:
     metadata: dict[str, Any] = field(default_factory=dict)
 
 
-@dataclass
-class ConsolidationState:
-    """Minimal conversation state required for memory consolidation."""
-
-    key: str
-    messages: list[dict[str, Any]]
-    last_consolidated: int = 0
-
-
 class MemoryBackend(Protocol):
     """Out-of-session memory contract."""
 
@@ -173,16 +163,6 @@ class MemoryBackend(Protocol):
         session_key: str,
         messages: list[dict[str, Any]],
     ) -> None: ...
-
-    async def consolidate(
-        self,
-        consolidation_state: ConsolidationState,
-        provider: LLMProvider,
-        model: str,
-        *,
-        archive_all: bool = False,
-        memory_window: int = 50,
-    ) -> bool: ...
 
 
 class MemoryRetrievalPlanner(Protocol):

@@ -1,7 +1,6 @@
 """Core contracts for modular agent architecture."""
 
 from nanobot.core.contracts import (
-    ConsolidationState,
     ContextAssembler,
     MemoryBackend,
     MemoryCapabilities,
@@ -23,7 +22,6 @@ from nanobot.core.turn_trace import TurnTrace
 
 __all__ = [
     "ContextAssembler",
-    "ConsolidationState",
     "MessageNormalizer",
     "MemoryBackend",
     "MemoryCapabilities",

@@ -16,7 +16,6 @@ from memstore.types import SourceItem, SourceType
 from nanobot.agent.memstore_compressor import MemstoreCompressor
 from nanobot.config.schema import MemstoreConfig
 from nanobot.core.contracts import (
-    ConsolidationState,
     MemoryCapabilities,
     MemoryItem,
     MemoryRetrievalPlan,
@@ -198,18 +197,6 @@ class MemstoreMemoryBackend:
 
         self._check_emergency(session_key, queue)
         self._maybe_trigger_compression(session_key, queue)
-
-    async def consolidate(
-        self,
-        consolidation_state: ConsolidationState,
-        provider: LLMProvider,
-        model: str,
-        *,
-        archive_all: bool = False,
-        memory_window: int = 50,
-    ) -> bool:
-        # Compression is driven internally by ingest_turn; this path is unused.
-        return False
 
     # ------------------------------------------------------------------
     # Lifecycle
