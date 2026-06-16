@@ -15,7 +15,6 @@ from nanobot.core.contracts import (
     ReferenceSearchPlan,
     ReferenceSnippet,
 )
-from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 
 
 def _make_workspace(tmp_path: Path) -> Path:
@@ -89,50 +88,6 @@ def test_reference_plan_can_be_enriched_from_memory_hints() -> None:
     assert enriched.metadata["memory_plan_mode"] == "l2_l3"
     assert enriched.metadata["abstract_memory_present"] is True
     assert enriched.metadata["memory_hint_sources"] == ["file_memory"]
-
-
-def test_default_reference_searcher_reads_recent_transcript_entries(
-    tmp_path: Path,
-) -> None:
-    workspace = _make_workspace(tmp_path)
-    transcript_store = JsonlTranscriptStore(workspace)
-    transcript_store.append_entries(
-        "cli:direct",
-        [
-            {
-                "role": "user",
-                "message_id": "u1",
-                "content": "昨天我和 Alice 一起吃了晚饭。",
-                "timestamp": "2026-04-05T18:30:00+00:00",
-            },
-            {
-                "role": "assistant",
-                "message_id": "a1",
-                "content": "你昨天和 Alice 一起吃饭。",
-                "timestamp": "2026-04-05T18:31:00+00:00",
-            },
-        ],
-    )
-    searcher = DefaultReferenceSearcher(
-        transcript_store=transcript_store, workspace=workspace
-    )
-
-    snippets = searcher.search(
-        session_key="cli:direct",
-        user_text="我昨天和谁吃饭？",
-        l1_history=[],
-        plan=ReferenceSearchPlan(
-            level="hard",
-            knowledge_scope="internal",
-            source_types=["transcript"],
-            query_text="我昨天和谁吃饭？",
-            query_mode="fact",
-        ),
-    )
-
-    assert snippets
-    assert snippets[0].source_type == "transcript"
-    assert "Alice" in snippets[0].text
 
 
 def test_default_reference_searcher_can_search_workspace_files(tmp_path: Path) -> None:

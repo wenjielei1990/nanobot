@@ -22,8 +22,6 @@ from nanobot.agent.reference_search import (
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.core.runtime_events import RuntimeEvent
-from nanobot.session.jsonl_session_store import JsonlSessionStore
-from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 
 
 def _make_runner():
@@ -44,13 +42,10 @@ def _make_runner():
             return 0
 
     llm_options = LLMOptions(model="test-model")
-    session_store = JsonlSessionStore(workspace)
-    transcript_store = JsonlTranscriptStore(workspace)
     context_assembler = DefaultContextAssembler(workspace)
     memory_backend = FileMemoryBackend(workspace)
     memory_retrieval_planner = DefaultMemoryRetrievalPlanner()
     query_preflight_pipeline = QueryPreflightPipeline(
-        session_store=session_store,
         memory_retrieval_planner=memory_retrieval_planner,
         memory_backend=memory_backend,
         reference_search_planner=DefaultReferenceSearchPlanner(),
@@ -59,7 +54,6 @@ def _make_runner():
         memory_window=100,
     )
     memory_coordinator = MemoryCoordinator(
-        session_store=session_store,
         memory_backend=memory_backend,
         provider=provider,
         model=llm_options.model,
@@ -74,8 +68,6 @@ def _make_runner():
         tools=ToolRegistry(),
         memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
-            session_store=session_store,
-            transcript_store=transcript_store,
             memory_coordinator=memory_coordinator,
         ),
     )
@@ -83,8 +75,6 @@ def _make_runner():
         loop,
         bus,
         subagents=_NoopSubagents(),
-        session_store=session_store,
-        transcript_store=transcript_store,
     )
     return runner, bus
 

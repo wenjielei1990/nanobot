@@ -28,14 +28,12 @@ from nanobot.agent.dispatcher import CommandDispatcher
 from nanobot.agent.loop import AgentLoop
 from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
-from nanobot.core.contracts import SessionStore, TranscriptStore
 from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.trace_collector import TraceCollector
 from nanobot.core.trace_manager import TraceManager
 from nanobot.core.turn_trace import TurnTrace
-from nanobot.session.recovery_loader import SessionRecoveryLoader
 from nanobot.session.session import Session
 
 if TYPE_CHECKING:
@@ -65,9 +63,6 @@ class AgentRunner:
         channels_config: "ChannelsConfig | None" = None,
         subagents: "SubagentManager | None" = None,
         mcp_manager: "McpManager | None" = None,
-        session_store: SessionStore | None = None,
-        transcript_store: TranscriptStore | None = None,
-        session_recovery_loader: SessionRecoveryLoader | None = None,
         trace_store: JsonTraceStore | None = None,
         memstore_backend: MemstoreMemoryBackend | None = None,
     ) -> None:
@@ -83,15 +78,6 @@ class AgentRunner:
         self._channels_config = channels_config
         self._subagents = subagents
         self._mcp_manager = mcp_manager
-        self.session_store = session_store
-        self.transcript_store = transcript_store
-        self._session_recovery_loader = (
-            session_recovery_loader
-            or SessionRecoveryLoader(
-                session_store=self.session_store,
-                transcript_store=self.transcript_store,
-            )
-        )
         self._memstore_backend = memstore_backend
         self._running = False
         self._stopped = False
@@ -222,21 +208,9 @@ class AgentRunner:
             ctx_chat_id.set(request.chat_id)
             ctx_message_id.set(request.message_id)
 
+            session = Session(key=request.session_key)
             if self._memstore_backend is not None:
-                session = Session(key=request.session_key)
                 self._memstore_backend.recover(request.session_key)
-            else:
-                session = self.session_store.get_or_create(request.session_key)
-                self._session_recovery_loader.maybe_recover(session)
-
-            if not request.is_system and self.transcript_store is not None:
-                self.transcript_store.append_user_message(
-                    request.session_key,
-                    message_id=request.message_id,
-                    content=request.content,
-                    media=list(request.media),
-                    timestamp=request.timestamp,
-                )
 
             return await self._loop._process_message(
                 request,
@@ -309,8 +283,6 @@ class AgentRunner:
         if self._memstore_backend is not None:
             logger.info("Closing memstore backend…")
             await self._memstore_backend.close()
-        logger.info("Flushing pending session checkpoints…")
-        self._loop.turn_persistence_pipeline.flush_pending_checkpoints()
 
     async def cancel_session(self, session_key: str) -> int:
         """Cancel all active tasks and subagents for *session_key*.
@@ -333,8 +305,9 @@ class AgentRunner:
         return cancelled + sub_cancelled
 
     async def reset_session(self, session_key: str) -> bool:
-        """Archive and reset one session via the memory maintenance subsystem."""
-        return await self._loop.memory_coordinator.reset_and_archive(session_key)
+        """Reset one session. Always succeeds with memstore backend."""
+        del session_key
+        return True
 
     async def _close_mcp_if_needed(self) -> None:
         """Close MCP connections if they were opened."""

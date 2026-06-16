@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -11,7 +12,6 @@ from nanobot.agent.loop import AgentLoop
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
-from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import (
     LLMOptions,
     MemoryItem,
@@ -22,62 +22,21 @@ from nanobot.core.contracts import (
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.providers.base import LLMResponse
-from nanobot.session.jsonl_session import JsonlSession
-from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
-
-
-class _FakeSessionStore:
-    def __init__(self) -> None:
-        self.session = JsonlSession(key="cli:direct")
-
-    def get_or_create(self, key: str):
-        self.session.key = key
-        return self.session
-
-    def get_key(self, session) -> str:
-        return session.key
-
-    def get_history(self, session, *, max_messages: int):
-        return session.get_history(max_messages=max_messages)
-
-    def get_unconsolidated_count(self, session) -> int:
-        return len(session.messages) - session.last_consolidated
-
-    def persist_turn_messages(
-        self,
-        session,
-        messages,
-        *,
-        skip: int,
-        runtime_context_tag: str,
-        tool_result_max_chars: int,
-    ) -> None:
-        del runtime_context_tag, tool_result_max_chars
-        session.messages.extend(dict(entry) for entry in messages[skip:])
-
-    def save(self, session) -> None:
-        self.session = session
-
-    def build_consolidation_state(self, session, *, archive_all: bool = False):
-        del archive_all
-        return None
-
-    def apply_consolidation_result(
-        self, session, consolidation_state, *, archive_all: bool = False
-    ):
-        del session, consolidation_state, archive_all
-
-    def reset(self, session) -> None:
-        session.clear()
+from nanobot.session.session import Session
 
 
 class _FakeMemoryBackend:
-    def __init__(self, items: list[MemoryItem] | None = None) -> None:
+    def __init__(
+        self,
+        items: list[MemoryItem] | None = None,
+        history: list[dict] | None = None,
+    ) -> None:
         self.items = items or []
+        self.history = history
         self.calls: list[dict] = []
 
     def get_turn_history(self, *, session_key: str, max_messages: int):
-        return None  # delegate to session store
+        return self.history
 
     def get_context_memory(self, **kwargs):
         self.calls.append(kwargs)
@@ -137,14 +96,11 @@ def _make_loop(
     *,
     workspace: Path,
     provider,
-    session_store,
     query_preflight_pipeline,
 ) -> AgentLoop:
     context_assembler = DefaultContextAssembler(workspace)
-    transcript_store = JsonlTranscriptStore(workspace)
     memory_backend = _FakeMemoryBackend()
     memory_coordinator = MemoryCoordinator(
-        session_store=session_store,
         memory_backend=memory_backend,
         provider=provider,
         model="test-model",
@@ -159,8 +115,6 @@ def _make_loop(
         tools=ToolRegistry(),
         memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
-            session_store=session_store,
-            transcript_store=transcript_store,
             memory_coordinator=memory_coordinator,
         ),
     )
@@ -168,9 +122,7 @@ def _make_loop(
 
 def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
-    store = _FakeSessionStore()
-    session = store.get_or_create("cli:direct")
-    session.messages = [
+    prior_history = [
         {
             "role": "assistant",
             "content": "previous reply",
@@ -197,10 +149,10 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
         ]
     )
     backend = _FakeMemoryBackend(
-        [MemoryItem(text="## Long-term Memory\nremember this")]
+        items=[MemoryItem(text="## Long-term Memory\nremember this")],
+        history=prior_history,
     )
     pipeline = QueryPreflightPipeline(
-        session_store=store,
         memory_retrieval_planner=planner,
         memory_backend=backend,
         reference_search_planner=reference_planner,
@@ -208,6 +160,7 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
         context_assembler=DefaultContextAssembler(workspace),
         memory_window=20,
     )
+    session = Session(key="cli:direct")
     request = RuntimeRequest(
         session_key="cli:direct",
         channel="cli",
@@ -215,7 +168,7 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
         chat_id="direct",
         message_id="",
         content="hello",
-        timestamp=session.updated_at,
+        timestamp=datetime.now(timezone.utc),
     )
 
     prepared = pipeline.prepare(
@@ -223,7 +176,7 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
         request=request,
     )
 
-    assert prepared.history == store.get_history(session, max_messages=20)
+    assert prepared.history == prior_history
     assert prepared.query_sketch is not None
     assert prepared.query_sketch.reasoning_hint == "FAST_OK"
     assert prepared.memory_retrieval_plan is planner.plan_result
@@ -265,9 +218,7 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(
     provider.chat_with_retry = AsyncMock(
         return_value=LLMResponse(content="done", tool_calls=[])
     )
-    bus = MessageBus()
-    store = _FakeSessionStore()
-    session = store.get_or_create("cli:direct")
+    session = Session(key="cli:direct")
     pipeline = _FakeQueryPreflightPipeline(
         PreparedQueryTurn(
             session=session,
@@ -283,11 +234,9 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(
         )
     )
 
-    del bus
     loop = _make_loop(
         workspace=workspace,
         provider=provider,
-        session_store=store,
         query_preflight_pipeline=pipeline,
     )
 
@@ -298,7 +247,7 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(
         chat_id="direct",
         message_id="",
         content="hello",
-        timestamp=session.updated_at,
+        timestamp=datetime.now(timezone.utc),
     )
     response = await loop._process_message(request, session)
 

@@ -30,52 +30,7 @@ from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.trace_collector import TraceCollector
 from nanobot.core.trace_manager import TraceManager
 from nanobot.providers.base import LLMResponse, ToolCallRequest
-from nanobot.session.jsonl_session import JsonlSession
-
-
-class _FakeSessionStore:
-    def __init__(self) -> None:
-        self.session = JsonlSession(key="cli:direct")
-
-    def get_or_create(self, key: str):
-        self.session.key = key
-        return self.session
-
-    def get_key(self, session) -> str:
-        return session.key
-
-    def get_history(self, session, *, max_messages: int):
-        return session.get_history(max_messages=max_messages)
-
-    def get_unconsolidated_count(self, session) -> int:
-        return len(session.messages) - session.last_consolidated
-
-    def persist_turn_messages(
-        self,
-        session,
-        messages,
-        *,
-        skip: int,
-        runtime_context_tag: str,
-        tool_result_max_chars: int,
-    ) -> None:
-        del runtime_context_tag, tool_result_max_chars
-        session.messages.extend(dict(entry) for entry in messages[skip:])
-
-    def save(self, session) -> None:
-        self.session = session
-
-    def build_consolidation_state(self, session, *, archive_all: bool = False):
-        del session, archive_all
-        return None
-
-    def apply_consolidation_result(
-        self, session, consolidation_state, *, archive_all: bool = False
-    ):
-        del session, consolidation_state, archive_all
-
-    def reset(self, session) -> None:
-        session.clear()
+from nanobot.session.session import Session
 
 
 class _FakeMemoryBackend:
@@ -143,13 +98,10 @@ def _make_runner():
             return 0
 
     llm_options = LLMOptions(model="test-model")
-    session_store = _FakeSessionStore()
     context_assembler = MagicMock()
-    transcript_store = MagicMock()
     query_preflight_pipeline = MagicMock()
     memory_backend = _FakeMemoryBackend()
     memory_coordinator = MemoryCoordinator(
-        session_store=session_store,
         memory_backend=memory_backend,
         provider=provider,
         model=llm_options.model,
@@ -164,8 +116,6 @@ def _make_runner():
         tools=ToolRegistry(),
         memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
-            session_store=session_store,
-            transcript_store=transcript_store,
             memory_coordinator=memory_coordinator,
         ),
     )
@@ -173,22 +123,18 @@ def _make_runner():
         loop,
         bus,
         subagents=_NoopSubagents(),
-        session_store=session_store,
-        transcript_store=transcript_store,
     )
     return runner, bus
 
 
 def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
-    store = _FakeSessionStore()
-    session = store.get_or_create("cli:direct")
+    session = Session(key="cli:direct")
     planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_l3", top_k=3))
     backend = _FakeMemoryBackend(
         [MemoryItem(text="remember this", source="file_memory")]
     )
     pipeline = QueryPreflightPipeline(
-        session_store=store,
         memory_retrieval_planner=planner,
         memory_backend=backend,
         reference_search_planner=DefaultReferenceSearchPlanner(),
@@ -203,7 +149,7 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
         chat_id="direct",
         message_id="",
         content="hello trace",
-        timestamp=session.updated_at,
+        timestamp=datetime.now(timezone.utc),
         metadata={"debug_mode": "metadata", "turn_id": "turn-1", "trace_id": "trace-1"},
     )
     collector = TraceCollector(request, enabled=True)
@@ -427,12 +373,9 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
     )
     tools = ToolRegistry()
     tools.register(_EchoTool())
-    session_store = _FakeSessionStore()
     context_assembler = DefaultContextAssembler(workspace)
     memory_backend = _FakeMemoryBackend()
-    transcript_store = MagicMock()
     memory_coordinator = MemoryCoordinator(
-        session_store=session_store,
         memory_backend=memory_backend,
         provider=provider,
         model="test-model",
@@ -456,7 +399,6 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
         max_iterations=40,
         context_assembler=context_assembler,
         query_preflight_pipeline=QueryPreflightPipeline(
-            session_store=session_store,
             memory_retrieval_planner=planner,
             memory_backend=memory_backend,
             reference_search_planner=DefaultReferenceSearchPlanner(),
@@ -467,8 +409,6 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
         tools=tools,
         memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
-            session_store=session_store,
-            transcript_store=transcript_store,
             memory_coordinator=memory_coordinator,
         ),
     )

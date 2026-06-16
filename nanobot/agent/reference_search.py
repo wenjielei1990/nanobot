@@ -17,8 +17,6 @@ from nanobot.core.contracts import (
 if TYPE_CHECKING:
     from memstore.protocol import MemStoreProtocol
 
-    from nanobot.core.contracts import TranscriptStore
-
 
 class _ReferenceSearchHeuristics:
     _TERM_PATTERN = re.compile(r"[a-z0-9_./:-]{3,}|[\u4e00-\u9fff]{2,}")
@@ -461,7 +459,6 @@ class DefaultReferenceSearcher(_ReferenceSearchHeuristics):
     def __init__(
         self,
         *,
-        transcript_store: "TranscriptStore | None" = None,
         workspace: Path | None = None,
         transcript_target_count: int = 80,
         max_snippets: int = 4,
@@ -470,7 +467,6 @@ class DefaultReferenceSearcher(_ReferenceSearchHeuristics):
         memstore: "MemStoreProtocol | None" = None,
         memstore_user_id: str = "local",
     ) -> None:
-        self.transcript_store = transcript_store
         self.workspace = workspace
         self.transcript_target_count = transcript_target_count
         self.max_snippets = max_snippets
@@ -526,11 +522,6 @@ class DefaultReferenceSearcher(_ReferenceSearchHeuristics):
                 if isinstance(item.content, list):
                     entries.extend(item.content)
             return entries
-        if self.transcript_store is not None:
-            return self.transcript_store.read_recent_entries(
-                session_key,
-                target_count=self.transcript_target_count,
-            )
         return []
 
     def _search_transcript(

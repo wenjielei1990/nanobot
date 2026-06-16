@@ -19,7 +19,6 @@ from nanobot.core.contracts import (
     ReferenceSearchPlan,
     ReferenceSearchPlanner,
     ReferenceSnippet,
-    SessionStore,
 )
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.core.runtime_request import RuntimeRequest
@@ -73,7 +72,6 @@ class QueryPreflightPipeline:
     def __init__(
         self,
         *,
-        session_store: SessionStore | None,
         memory_retrieval_planner: MemoryRetrievalPlanner,
         memory_backend: MemoryBackend,
         reference_search_planner: ReferenceSearchPlanner,
@@ -82,7 +80,6 @@ class QueryPreflightPipeline:
         memory_window: int,
         query_sketcher: DefaultQuerySketcher | None = None,
     ) -> None:
-        self.session_store = session_store
         self.memory_retrieval_planner = memory_retrieval_planner
         self.memory_backend = memory_backend
         self.reference_search_planner = reference_search_planner
@@ -187,15 +184,7 @@ class QueryPreflightPipeline:
             session_key=preflight_input.request.session_key,
             max_messages=preflight_input.memory_window,
         )
-        if turn_history is not None:
-            # Backend owns its own history (e.g. MemstoreMemoryBackend ChatTurnQueue).
-            state.history = turn_history
-        elif self.session_store is not None:
-            # Fallback: FileMemoryBackend returns None, delegate to session store.
-            state.history = self.session_store.get_history(
-                preflight_input.session,
-                max_messages=preflight_input.memory_window,
-            )
+        state.history = turn_history or []
         state.metadata["history_count"] = len(state.history)
 
     def _run_query_sketch_stage(

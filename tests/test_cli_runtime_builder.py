@@ -36,8 +36,6 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     config = _make_config(tmp_path)
     provider = MagicMock(name="provider")
     bus = MagicMock(name="bus")
-    session_store = MagicMock(name="session_store")
-    transcript_store = MagicMock(name="transcript_store")
     cron = MagicMock(name="cron")
     trace_store = MagicMock(name="trace_store")
     context_assembler = MagicMock(name="context_assembler")
@@ -47,7 +45,6 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     reference_searcher = MagicMock(name="reference_searcher")
     query_preflight_pipeline = MagicMock(name="query_preflight_pipeline")
     memory_coordinator = MagicMock(name="memory_coordinator")
-    session_recovery_loader = MagicMock(name="session_recovery_loader")
     subagents = MagicMock(name="subagents")
     tools = MagicMock(name="tools")
     mcp_manager = MagicMock(name="mcp_manager")
@@ -57,14 +54,6 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     with (
         patch("nanobot.cli.commands._make_provider", return_value=provider),
         patch("nanobot.bus.queue.MessageBus", return_value=bus),
-        patch(
-            "nanobot.session.jsonl_transcript_store.JsonlTranscriptStore",
-            return_value=transcript_store,
-        ),
-        patch(
-            "nanobot.session.jsonl_session_store.JsonlSessionStore",
-            return_value=session_store,
-        ),
         patch("nanobot.core.json_trace_store.JsonTraceStore", return_value=trace_store),
         patch("nanobot.cron.service.CronService", return_value=cron),
         patch(
@@ -73,7 +62,7 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
         ),
         patch("nanobot.agent.memory.FileMemoryBackend", return_value=memory_backend),
         patch(
-            "nanobot.agent.memory_planner.DefaultMemoryRetrievalPlanner",
+            "nanobot.agent.memory_planner.HeuristicMemoryRetrievalPlanner",
             return_value=memory_retrieval_planner,
         ),
         patch(
@@ -93,10 +82,6 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
             return_value=memory_coordinator,
         ),
         patch(
-            "nanobot.session.recovery_loader.SessionRecoveryLoader",
-            return_value=session_recovery_loader,
-        ),
-        patch(
             "nanobot.agent.subagent.SubagentManager", return_value=subagents
         ) as mock_subagents,
         patch(
@@ -114,7 +99,6 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
 
     assert bundle.bus is bus
     assert bundle.provider is provider
-    assert bundle.session_store is session_store
     assert bundle.cron is cron
     assert bundle.subagents is subagents
     assert bundle.tools is tools
@@ -135,7 +119,6 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     mock_mcp.assert_called_once_with(config.tools.mcp_servers, tools)
 
     preflight_kwargs = mock_preflight.call_args.kwargs
-
     loop_kwargs = mock_loop.call_args.kwargs
     assert loop_kwargs["provider"] is provider
     assert loop_kwargs["context_assembler"] is context_assembler
@@ -153,9 +136,6 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
         config.channels,
         subagents,
         mcp_manager,
-        session_store=session_store,
-        transcript_store=transcript_store,
-        session_recovery_loader=session_recovery_loader,
         trace_store=trace_store,
         memstore_backend=None,
     )

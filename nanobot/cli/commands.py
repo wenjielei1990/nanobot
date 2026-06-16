@@ -49,7 +49,6 @@ class _AgentRuntimeBundle:
 
     bus: Any
     provider: Any
-    session_store: Any
     cron: Any
     subagents: Any
     tools: Any
@@ -387,8 +386,6 @@ def _build_agent_runtime(
     from nanobot.bus.queue import MessageBus
     from nanobot.core.json_trace_store import JsonTraceStore
     from nanobot.cron.service import CronService
-    from nanobot.session.jsonl_session_store import JsonlSessionStore
-    from nanobot.session.recovery_loader import SessionRecoveryLoader
 
     bus = MessageBus()
     provider = _make_provider(config)
@@ -436,22 +433,10 @@ def _build_agent_runtime(
         memory_backend = FileMemoryBackend(config.workspace_path)
     memory_retrieval_planner = HeuristicMemoryRetrievalPlanner()
     reference_search_planner = DefaultReferenceSearchPlanner()
-    if memstore_backend is None:
-        from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
-
-        transcript_store = JsonlTranscriptStore(config.workspace_path)
-    else:
-        transcript_store = None
     reference_searcher = DefaultReferenceSearcher(
-        transcript_store=transcript_store,
         workspace=config.workspace_path,
         memstore=_store if memstore_backend is not None else None,
         memstore_user_id="local",
-    )
-    session_store = (
-        None
-        if memstore_backend is not None
-        else JsonlSessionStore(config.workspace_path)
     )
     trace_store = JsonTraceStore(config.workspace_path)
     cron = CronService(cron_store_path or config.workspace_path / "cron" / "jobs.json")
@@ -480,7 +465,6 @@ def _build_agent_runtime(
 
     mcp_manager = McpManager(config.tools.mcp_servers, tools)
     query_preflight_pipeline = QueryPreflightPipeline(
-        session_store=session_store,
         memory_retrieval_planner=memory_retrieval_planner,
         memory_backend=memory_backend,
         reference_search_planner=reference_search_planner,
@@ -489,23 +473,13 @@ def _build_agent_runtime(
         memory_window=config.agents.defaults.memory_window,
     )
     memory_coordinator = MemoryCoordinator(
-        session_store=session_store,
         memory_backend=memory_backend,
         provider=provider,
         model=llm_options.model,
         memory_window=config.agents.defaults.memory_window,
     )
     turn_persistence_pipeline = TurnPersistencePipeline(
-        session_store=session_store,
-        transcript_store=transcript_store,
         memory_coordinator=memory_coordinator,
-    )
-    session_recovery_loader = SessionRecoveryLoader(
-        session_store=session_store,
-        transcript_store=transcript_store,
-        runtime_context_tag=turn_persistence_pipeline.runtime_context_tag,
-        tool_result_max_chars=turn_persistence_pipeline.tool_result_max_chars,
-        recovery_max_messages=config.agents.defaults.memory_window,
     )
     agent_loop = AgentLoop(
         provider=provider,
@@ -523,9 +497,6 @@ def _build_agent_runtime(
         config.channels,
         subagents,
         mcp_manager,
-        session_store=session_store,
-        transcript_store=transcript_store,
-        session_recovery_loader=session_recovery_loader,
         trace_store=trace_store,
         memstore_backend=memstore_backend,
     )
@@ -533,7 +504,6 @@ def _build_agent_runtime(
     return _AgentRuntimeBundle(
         bus=bus,
         provider=provider,
-        session_store=session_store,
         cron=cron,
         subagents=subagents,
         tools=tools,

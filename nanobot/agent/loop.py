@@ -315,7 +315,6 @@ class AgentLoop:
         """
         is_system = request.is_system
         channel, chat_id = request.channel, request.chat_id
-        key = request.session_key
 
         if is_system:
             logger.info(
