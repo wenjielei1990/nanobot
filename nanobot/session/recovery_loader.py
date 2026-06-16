@@ -17,7 +17,7 @@ class SessionRecoveryLoader:
         self,
         *,
         session_store: SessionStore,
-        transcript_store: TranscriptStore,
+        transcript_store: TranscriptStore | None,
         runtime_context_tag: str = DefaultContextAssembler._RUNTIME_CONTEXT_TAG,
         tool_result_max_chars: int = 500,
         recovery_max_messages: int = 500,
@@ -41,6 +41,10 @@ class SessionRecoveryLoader:
         if session.key in self._verified:
             return
 
+        if self.transcript_store is None:
+            self._verified.add(session.key)
+            return
+
         transcript_entries = self.transcript_store.read_recent_entries(
             session.key,
             target_count=self.recovery_scan_messages,
@@ -48,7 +52,9 @@ class SessionRecoveryLoader:
 
         if transcript_entries:
             recovered_entries = self._build_recovered_entries(transcript_entries)
-            if recovered_entries and not self._checkpoint_matches_recovered_tail(session, recovered_entries):
+            if recovered_entries and not self._checkpoint_matches_recovered_tail(
+                session, recovered_entries
+            ):
                 self._apply_recovered_entries(session, recovered_entries)
                 self.session_store.save(session)
 
@@ -58,7 +64,9 @@ class SessionRecoveryLoader:
         """Force re-verification on next recover() call for a session."""
         self._verified.discard(key)
 
-    def _build_recovered_entries(self, transcript_entries: list[dict[str, object]]) -> list[dict[str, object]]:
+    def _build_recovered_entries(
+        self, transcript_entries: list[dict[str, object]]
+    ) -> list[dict[str, object]]:
         """Convert transcript entries into session-safe active working-set entries."""
         session_entries = MessageNormalizer.to_session_entries(
             MessageNormalizer.from_message_dicts(transcript_entries),
@@ -70,7 +78,9 @@ class SessionRecoveryLoader:
         return self._align_to_latest_user_turn(session_entries)
 
     @staticmethod
-    def _align_to_latest_user_turn(entries: list[dict[str, object]]) -> list[dict[str, object]]:
+    def _align_to_latest_user_turn(
+        entries: list[dict[str, object]],
+    ) -> list[dict[str, object]]:
         """Trim a bounded tail so recovery starts at a user-turn boundary when possible."""
         for index, entry in enumerate(entries):
             if entry.get("role") == "user":
@@ -92,7 +102,9 @@ class SessionRecoveryLoader:
         return session.messages[-compare_count:] == recovered_entries[-compare_count:]
 
     @staticmethod
-    def _apply_recovered_entries(session: Session, recovered_entries: list[dict[str, object]]) -> None:
+    def _apply_recovered_entries(
+        session: Session, recovered_entries: list[dict[str, object]]
+    ) -> None:
         """Replace the active working set with transcript-derived entries."""
         session.messages = list(recovered_entries)
         session.last_consolidated = 0

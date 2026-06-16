@@ -26,7 +26,7 @@ class TurnPersistencePipeline:
         self,
         *,
         session_store: SessionStore,
-        transcript_store: TranscriptStore,
+        transcript_store: TranscriptStore | None,
         memory_coordinator: MemoryCoordinator,
         runtime_context_tag: str = DefaultContextAssembler._RUNTIME_CONTEXT_TAG,
         tool_result_max_chars: int = 500,
@@ -55,7 +55,7 @@ class TurnPersistencePipeline:
         is_system: bool,
     ) -> None:
         """Persist a completed turn with the required write ordering."""
-        if not self._memstore_active:
+        if self.transcript_store is not None:
             self.transcript_store.append_runtime_messages(
                 session_key,
                 all_runtime_messages,

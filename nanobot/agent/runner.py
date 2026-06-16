@@ -227,7 +227,7 @@ class AgentRunner:
             else:
                 self._session_recovery_loader.maybe_recover(session)
 
-            if not request.is_system:
+            if not request.is_system and self.transcript_store is not None:
                 self.transcript_store.append_user_message(
                     request.session_key,
                     message_id=request.message_id,

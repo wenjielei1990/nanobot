@@ -388,7 +388,6 @@ def _build_agent_runtime(
     from nanobot.core.json_trace_store import JsonTraceStore
     from nanobot.cron.service import CronService
     from nanobot.session.jsonl_session_store import JsonlSessionStore
-    from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
     from nanobot.session.recovery_loader import SessionRecoveryLoader
 
     bus = MessageBus()
@@ -437,9 +436,14 @@ def _build_agent_runtime(
         memory_backend = FileMemoryBackend(config.workspace_path)
     memory_retrieval_planner = HeuristicMemoryRetrievalPlanner()
     reference_search_planner = DefaultReferenceSearchPlanner()
-    transcript_store = JsonlTranscriptStore(config.workspace_path)
+    if memstore_backend is None:
+        from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
+
+        transcript_store = JsonlTranscriptStore(config.workspace_path)
+    else:
+        transcript_store = None
     reference_searcher = DefaultReferenceSearcher(
-        transcript_store=transcript_store if memstore_backend is None else None,
+        transcript_store=transcript_store,
         workspace=config.workspace_path,
         memstore=_store if memstore_backend is not None else None,
         memstore_user_id="local",
