@@ -360,8 +360,10 @@ def _build_agent_runtime(
     reference_search_planner = DefaultReferenceSearchPlanner()
     transcript_store = JsonlTranscriptStore(config.workspace_path)
     reference_searcher = DefaultReferenceSearcher(
-        transcript_store=transcript_store,
+        transcript_store=transcript_store if memstore_backend is None else None,
         workspace=config.workspace_path,
+        memstore=_store if memstore_backend is not None else None,
+        memstore_user_id="local",
     )
     session_store = JsonlSessionStore(config.workspace_path)
     trace_store = JsonTraceStore(config.workspace_path)

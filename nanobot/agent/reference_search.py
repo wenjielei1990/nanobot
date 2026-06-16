@@ -15,6 +15,8 @@ from nanobot.core.contracts import (
 )
 
 if TYPE_CHECKING:
+    from memstore.protocol import MemStoreProtocol
+
     from nanobot.core.contracts import TranscriptStore
 
 
@@ -252,7 +254,9 @@ class _ReferenceSearchHeuristics:
         for term in cls._TERM_PATTERN.findall(normalized):
             candidates = [term]
             if re.fullmatch(r"[\u4e00-\u9fff]{4,}", term):
-                candidates.extend(term[index : index + 2] for index in range(len(term) - 1))
+                candidates.extend(
+                    term[index : index + 2] for index in range(len(term) - 1)
+                )
             for candidate in candidates:
                 if candidate in cls._STOP_TERMS or candidate in seen:
                     continue
@@ -261,7 +265,9 @@ class _ReferenceSearchHeuristics:
         return terms
 
     @classmethod
-    def _recent_history_text(cls, l1_history: list[dict[str, object]], *, limit: int = 8) -> str:
+    def _recent_history_text(
+        cls, l1_history: list[dict[str, object]], *, limit: int = 8
+    ) -> str:
         recent = l1_history[-limit:]
         return cls._normalize(
             " ".join(cls._content_to_text(item.get("content")) for item in recent)
@@ -286,15 +292,17 @@ class DefaultReferenceSearchPlanner(_ReferenceSearchHeuristics):
         del session_key
         normalized = self._normalize(user_text)
         history_text = self._recent_history_text(l1_history)
-        overlap_terms = set(self._extract_terms(user_text)) & set(self._extract_terms(history_text))
+        overlap_terms = set(self._extract_terms(user_text)) & set(
+            self._extract_terms(history_text)
+        )
 
         has_internal = self._contains_any(normalized, self._INTERNAL_CUES)
         has_external_exact = self._contains_any(normalized, self._EXTERNAL_EXACT_CUES)
         has_exact = self._contains_any(normalized, self._EXACT_CUES)
         has_soft_internal = self._contains_any(normalized, self._SOFT_INTERNAL_CUES)
-        has_workspace = self._contains_any(normalized, self._WORKSPACE_CUES) or self._has_explicit_path(
-            user_text
-        )
+        has_workspace = self._contains_any(
+            normalized, self._WORKSPACE_CUES
+        ) or self._has_explicit_path(user_text)
         has_quote = self._contains_any(normalized, self._QUOTE_CUES)
 
         if query_sketch is not None:
@@ -386,7 +394,9 @@ def enrich_reference_search_plan_from_memory(
 ) -> ReferenceSearchPlan:
     """Attach memory-derived hints to a reference plan without hard type coupling."""
     metadata = dict(plan.metadata)
-    metadata["memory_plan_mode"] = memory_retrieval_plan.mode if memory_retrieval_plan else None
+    metadata["memory_plan_mode"] = (
+        memory_retrieval_plan.mode if memory_retrieval_plan else None
+    )
     metadata["abstract_memory_present"] = bool(external_memory)
     if external_memory:
         metadata["memory_hint_sources"] = sorted(
@@ -457,6 +467,8 @@ class DefaultReferenceSearcher(_ReferenceSearchHeuristics):
         max_snippets: int = 4,
         max_workspace_files: int = 400,
         max_file_bytes: int = 256_000,
+        memstore: "MemStoreProtocol | None" = None,
+        memstore_user_id: str = "local",
     ) -> None:
         self.transcript_store = transcript_store
         self.workspace = workspace
@@ -464,6 +476,8 @@ class DefaultReferenceSearcher(_ReferenceSearchHeuristics):
         self.max_snippets = max_snippets
         self.max_workspace_files = max_workspace_files
         self.max_file_bytes = max_file_bytes
+        self._memstore = memstore
+        self._memstore_user_id = memstore_user_id
 
     def search(
         self,
@@ -479,7 +493,11 @@ class DefaultReferenceSearcher(_ReferenceSearchHeuristics):
 
         snippets: list[ReferenceSnippet] = []
         if "transcript" in plan.source_types:
-            snippets.extend(self._search_transcript(session_key=session_key, user_text=user_text, plan=plan))
+            snippets.extend(
+                self._search_transcript(
+                    session_key=session_key, user_text=user_text, plan=plan
+                )
+            )
         if "workspace" in plan.source_types:
             snippets.extend(self._search_workspace(user_text=user_text, plan=plan))
 
@@ -495,6 +513,26 @@ class DefaultReferenceSearcher(_ReferenceSearchHeuristics):
                 break
         return deduped
 
+    def _load_transcript_entries(self, session_key: str) -> list[dict[str, object]]:
+        if self._memstore is not None:
+            items = self._memstore.list_source_items(
+                user_id=self._memstore_user_id,
+                session_id=session_key,
+                limit=self.transcript_target_count,
+                order="asc",
+            )
+            entries: list[dict[str, object]] = []
+            for item in items:
+                if isinstance(item.content, list):
+                    entries.extend(item.content)
+            return entries
+        if self.transcript_store is not None:
+            return self.transcript_store.read_recent_entries(
+                session_key,
+                target_count=self.transcript_target_count,
+            )
+        return []
+
     def _search_transcript(
         self,
         *,
@@ -502,16 +540,12 @@ class DefaultReferenceSearcher(_ReferenceSearchHeuristics):
         user_text: str,
         plan: ReferenceSearchPlan,
     ) -> list[ReferenceSnippet]:
-        if self.transcript_store is None:
-            return []
-
         query_text = plan.query_text or user_text
         query_terms = self._extract_terms(query_text)
         query_norm = self._normalize(query_text)
-        entries = self.transcript_store.read_recent_entries(
-            session_key,
-            target_count=self.transcript_target_count,
-        )
+        entries = self._load_transcript_entries(session_key)
+        if not entries:
+            return []
 
         ranked: list[tuple[float, ReferenceSnippet]] = []
         total = len(entries) or 1
@@ -525,13 +559,18 @@ class DefaultReferenceSearcher(_ReferenceSearchHeuristics):
             if query_norm and query_norm in text_norm:
                 score += 6.0
             score += len(matched_terms) * 2.0
-            if plan.query_mode == "quote" and entry.get("role") in {"user", "assistant"}:
+            if plan.query_mode == "quote" and entry.get("role") in {
+                "user",
+                "assistant",
+            }:
                 score += 0.5
             if score <= 0:
                 continue
 
             score += index / total
-            source_ref = str(entry.get("message_id") or f"{session_key}#entry-{index + 1}")
+            source_ref = str(
+                entry.get("message_id") or f"{session_key}#entry-{index + 1}"
+            )
             ranked.append(
                 (
                     score,
@@ -540,8 +579,13 @@ class DefaultReferenceSearcher(_ReferenceSearchHeuristics):
                         source_type="transcript",
                         source_ref=source_ref,
                         title=str(entry.get("role") or "transcript"),
-                        timestamp=str(entry.get("timestamp")) if entry.get("timestamp") else None,
-                        metadata={"score": round(score, 3), "matched_terms": matched_terms},
+                        timestamp=str(entry.get("timestamp"))
+                        if entry.get("timestamp")
+                        else None,
+                        metadata={
+                            "score": round(score, 3),
+                            "matched_terms": matched_terms,
+                        },
                     ),
                 )
             )
@@ -575,7 +619,11 @@ class DefaultReferenceSearcher(_ReferenceSearchHeuristics):
             text_norm = self._normalize(text)
             rel_path = str(path.relative_to(self.workspace))
             filename_norm = self._normalize(rel_path)
-            matched_terms = [term for term in query_terms if term in text_norm or term in filename_norm]
+            matched_terms = [
+                term
+                for term in query_terms
+                if term in text_norm or term in filename_norm
+            ]
             score = 0.0
             if query_norm and query_norm in text_norm:
                 score += 6.0
@@ -596,7 +644,10 @@ class DefaultReferenceSearcher(_ReferenceSearchHeuristics):
                         source_type="workspace",
                         source_ref=rel_path,
                         title=path.name,
-                        metadata={"score": round(score, 3), "matched_terms": matched_terms},
+                        metadata={
+                            "score": round(score, 3),
+                            "matched_terms": matched_terms,
+                        },
                     ),
                 )
             )
@@ -624,7 +675,9 @@ class DefaultReferenceSearcher(_ReferenceSearchHeuristics):
             return []
 
         if explicit_paths:
-            explicit_files = [self.workspace / rel_path for rel_path in sorted(explicit_paths)]
+            explicit_files = [
+                self.workspace / rel_path for rel_path in sorted(explicit_paths)
+            ]
             return [path for path in explicit_files if path.is_file()]
 
         files: list[Path] = []

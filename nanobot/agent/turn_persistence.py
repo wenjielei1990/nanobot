@@ -55,11 +55,12 @@ class TurnPersistencePipeline:
         is_system: bool,
     ) -> None:
         """Persist a completed turn with the required write ordering."""
-        self.transcript_store.append_runtime_messages(
-            session_key,
-            all_runtime_messages,
-            skip=1 + history_count + (0 if is_system else 1),
-        )
+        if not self._memstore_active:
+            self.transcript_store.append_runtime_messages(
+                session_key,
+                all_runtime_messages,
+                skip=1 + history_count + (0 if is_system else 1),
+            )
 
         all_message_dicts = MessageNormalizer.to_message_dicts(all_runtime_messages)
         turn_skip = 1 + history_count
