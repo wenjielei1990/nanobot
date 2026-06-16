@@ -34,8 +34,8 @@ def test_save_writes_trace_under_workspace_debug_tree(tmp_path: Path) -> None:
 
     path = store.save(trace)
 
-    expected = tmp_path / "debug" / "traces" / "ws_chat-1" / "trace-123.json"
-    index_path = tmp_path / "debug" / "traces" / "ws_chat-1" / "index.jsonl"
+    expected = tmp_path / "debug" / "turn_traces" / "ws_chat-1" / "trace-123.json"
+    index_path = tmp_path / "debug" / "turn_traces" / "ws_chat-1" / "index.jsonl"
     assert path == expected
     assert path.exists()
     assert index_path.exists()
@@ -114,7 +114,7 @@ def test_list_recent_reads_index_without_parsing_trace_detail_files(
     trace.created_at = "2026-04-04T19:00:00+00:00"
     store.save(trace)
 
-    detail_path = tmp_path / "debug" / "traces" / "ws_chat-1" / "trace-123.json"
+    detail_path = tmp_path / "debug" / "turn_traces" / "ws_chat-1" / "trace-123.json"
     detail_path.write_text("{not-valid-json", encoding="utf-8")
 
     traces = store.list_recent(session_key="ws:chat-1")
@@ -158,5 +158,5 @@ def test_delete_session_removes_persisted_trace_directory(tmp_path: Path) -> Non
     deleted = store.delete_session("ws:chat-1")
 
     assert deleted is True
-    assert not (tmp_path / "debug" / "traces" / "ws_chat-1").exists()
+    assert not (tmp_path / "debug" / "turn_traces" / "ws_chat-1").exists()
     assert store.get("ws:chat-1", "trace-1") is None

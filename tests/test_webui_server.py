@@ -269,7 +269,7 @@ def test_delete_session_payload_removes_session_and_traces(tmp_path: Path) -> No
     assert payload["deleted"] is True
     assert payload["deleted_session"] is True
     assert payload["deleted_traces"] is True
-    assert not (workspace / "debug" / "traces" / "ws_chat-1").exists()
+    assert not (workspace / "debug" / "turn_traces" / "ws_chat-1").exists()
 
 
 def test_delete_session_payload_is_idempotent_for_missing_session(

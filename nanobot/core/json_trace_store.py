@@ -18,7 +18,7 @@ class JsonTraceStore:
 
     def __init__(self, workspace: Path):
         self.workspace = workspace
-        self.traces_dir = ensure_dir(self.workspace / "debug" / "traces")
+        self.traces_dir = ensure_dir(self.workspace / "debug" / "turn_traces")
 
     def _get_session_dir(self, session_key: str) -> Path:
         """Return the per-session directory for persisted traces."""

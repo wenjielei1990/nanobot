@@ -448,7 +448,7 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/debug/settings":
             self._send_json(HTTPStatus.OK, load_settings_payload())
             return
-        if parsed.path == "/debug/traces":
+        if parsed.path == "/debug/turn_traces":
             query = parse_qs(parsed.query)
             session_key = (query.get("session_key") or [None])[0]
             raw_limit = (query.get("limit") or ["50"])[0]
