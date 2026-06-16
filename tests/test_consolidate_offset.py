@@ -11,12 +11,16 @@ from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
-from nanobot.agent.reference_search import DefaultReferenceSearchPlanner, DefaultReferenceSearcher
-from nanobot.agent.turn_persistence import TurnPersistencePipeline
+from nanobot.agent.reference_search import (
+    DefaultReferenceSearcher,
+    DefaultReferenceSearchPlanner,
+)
 from nanobot.agent.tools.registry import ToolRegistry
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import LLMOptions
 from nanobot.core.runtime_request import RuntimeRequest
+from nanobot.session.jsonl_session import JsonlSession
 from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
 from nanobot.session.session import Session
@@ -24,6 +28,7 @@ from nanobot.session.session import Session
 # Test constants
 MEMORY_WINDOW = 50
 KEEP_COUNT = MEMORY_WINDOW // 2  # 25
+
 
 def _make_loop(tmp_path: Path, provider, *, memory_window: int = 100):
     from nanobot.agent.loop import AgentLoop
@@ -68,18 +73,11 @@ def _make_loop(tmp_path: Path, provider, *, memory_window: int = 100):
     return loop, session_store
 
 
-def create_session_with_messages(key: str, count: int, role: str = "user") -> Session:
-    """Create a session and add the specified number of messages.
-
-    Args:
-        key: Session identifier
-        count: Number of messages to add
-        role: Message role (default: "user")
-
-    Returns:
-        Session with the specified messages
-    """
-    session = Session(key=key)
+def create_session_with_messages(
+    key: str, count: int, role: str = "user"
+) -> JsonlSession:
+    """Create a session and add the specified number of messages."""
+    session = JsonlSession(key=key)
     for i in range(count):
         session.add_message(role, f"msg{i}")
     return session
@@ -117,7 +115,7 @@ class TestSessionLastConsolidated:
 
     def test_initial_last_consolidated_zero(self) -> None:
         """Test that new session starts with last_consolidated=0."""
-        session = Session(key="test:initial")
+        session = JsonlSession(key="test:initial")
         assert session.last_consolidated == 0
 
     def test_last_consolidated_persistence(self, tmp_path) -> None:
@@ -147,12 +145,12 @@ class TestSessionImmutableHistory:
 
     def test_initial_state(self) -> None:
         """Test that new session has empty messages list."""
-        session = Session(key="test:initial")
+        session = JsonlSession(key="test:initial")
         assert len(session.messages) == 0
 
     def test_add_messages_appends_only(self) -> None:
         """Test that adding messages only appends, never modifies."""
-        session = Session(key="test:preserve")
+        session = JsonlSession(key="test:preserve")
         session.add_message("user", "msg1")
         session.add_message("assistant", "resp1")
         session.add_message("user", "msg2")
@@ -161,7 +159,7 @@ class TestSessionImmutableHistory:
 
     def test_get_history_returns_most_recent(self) -> None:
         """Test get_history returns the most recent messages."""
-        session = Session(key="test:history")
+        session = JsonlSession(key="test:history")
         for i in range(10):
             session.add_message("user", f"msg{i}")
             session.add_message("assistant", f"resp{i}")
@@ -321,7 +319,9 @@ class TestLastConsolidatedEdgeCases:
 
         total_messages = len(session.messages)
         old_messages = get_old_messages(session, session.last_consolidated, KEEP_COUNT)
-        expected_consolidate_count = total_messages - KEEP_COUNT - session.last_consolidated
+        expected_consolidate_count = (
+            total_messages - KEEP_COUNT - session.last_consolidated
+        )
 
         assert len(old_messages) == expected_consolidate_count
         assert_messages_content(old_messages, 15, 24)
@@ -469,7 +469,7 @@ class TestEmptyAndBoundarySessions:
 
     def test_empty_session_consolidation(self):
         """Test consolidation behavior with empty session."""
-        session = Session(key="test:empty")
+        session = JsonlSession(key="test:empty")
 
         assert len(session.messages) == 0
         assert session.last_consolidated == 0
@@ -482,7 +482,7 @@ class TestEmptyAndBoundarySessions:
 
     def test_single_message_session(self):
         """Test consolidation with single message."""
-        session = Session(key="test:single")
+        session = JsonlSession(key="test:single")
         session.add_message("user", "only message")
 
         assert len(session.messages) == 1
@@ -543,7 +543,9 @@ class TestConsolidationDeduplicationGuard:
     """Test that consolidation tasks are deduplicated and serialized."""
 
     @pytest.mark.asyncio
-    async def test_consolidation_guard_prevents_duplicate_tasks(self, tmp_path: Path) -> None:
+    async def test_consolidation_guard_prevents_duplicate_tasks(
+        self, tmp_path: Path
+    ) -> None:
         """Concurrent messages above memory_window spawn only one consolidation task."""
         from nanobot.bus.events import InboundMessage
         from nanobot.providers.base import LLMResponse
@@ -572,11 +574,17 @@ class TestConsolidationDeduplicationGuard:
 
         loop.memory_coordinator._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
 
-        msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
+        msg = InboundMessage(
+            channel="cli", sender_id="user", chat_id="test", content="hello"
+        )
         request = RuntimeRequest.from_inbound(msg)
-        await loop._process_message(request, session_store.get_or_create(request.session_key))
+        await loop._process_message(
+            request, session_store.get_or_create(request.session_key)
+        )
         request = RuntimeRequest.from_inbound(msg)
-        await loop._process_message(request, session_store.get_or_create(request.session_key))
+        await loop._process_message(
+            request, session_store.get_or_create(request.session_key)
+        )
         await asyncio.sleep(0.1)
 
         assert consolidation_calls == 1, (
@@ -622,11 +630,17 @@ class TestConsolidationDeduplicationGuard:
 
         loop.memory_coordinator._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
 
-        msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
+        msg = InboundMessage(
+            channel="cli", sender_id="user", chat_id="test", content="hello"
+        )
         request = RuntimeRequest.from_inbound(msg)
-        await loop._process_message(request, session_store.get_or_create(request.session_key))
+        await loop._process_message(
+            request, session_store.get_or_create(request.session_key)
+        )
 
-        new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
+        new_msg = InboundMessage(
+            channel="cli", sender_id="user", chat_id="test", content="/new"
+        )
         await runner.command_dispatcher.dispatch(new_msg)
         await asyncio.sleep(0.1)
 
@@ -666,9 +680,13 @@ class TestConsolidationDeduplicationGuard:
 
         loop.memory_coordinator._consolidate_memory = _slow_consolidate  # type: ignore[method-assign]
 
-        msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
+        msg = InboundMessage(
+            channel="cli", sender_id="user", chat_id="test", content="hello"
+        )
         request = RuntimeRequest.from_inbound(msg)
-        await loop._process_message(request, session_store.get_or_create(request.session_key))
+        await loop._process_message(
+            request, session_store.get_or_create(request.session_key)
+        )
 
         await started.wait()
         assert len(loop.memory_coordinator._consolidation_tasks) == 1, (
@@ -681,7 +699,9 @@ class TestConsolidationDeduplicationGuard:
         )
 
     @pytest.mark.asyncio
-    async def test_memory_coordinator_close_cancels_inflight_tasks(self, tmp_path: Path) -> None:
+    async def test_memory_coordinator_close_cancels_inflight_tasks(
+        self, tmp_path: Path
+    ) -> None:
         """Coordinator shutdown should cancel and drain in-flight consolidation tasks."""
         from nanobot.bus.events import InboundMessage
         from nanobot.providers.base import LLMResponse
@@ -715,14 +735,20 @@ class TestConsolidationDeduplicationGuard:
 
         loop.memory_coordinator._consolidate_memory = _slow_consolidate  # type: ignore[method-assign]
 
-        msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
+        msg = InboundMessage(
+            channel="cli", sender_id="user", chat_id="test", content="hello"
+        )
         request = RuntimeRequest.from_inbound(msg)
-        await loop._process_message(request, session_store.get_or_create(request.session_key))
+        await loop._process_message(
+            request, session_store.get_or_create(request.session_key)
+        )
 
         await started.wait()
         await loop.memory_coordinator.close()
 
-        assert cancelled.is_set(), "Expected shutdown to cancel in-flight consolidation work"
+        assert cancelled.is_set(), (
+            "Expected shutdown to cancel in-flight consolidation work"
+        )
         assert len(loop.memory_coordinator._consolidation_tasks) == 0, (
             "Coordinator should drain task references during close"
         )
@@ -767,29 +793,43 @@ class TestConsolidationDeduplicationGuard:
 
         loop.memory_coordinator._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
 
-        msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
+        msg = InboundMessage(
+            channel="cli", sender_id="user", chat_id="test", content="hello"
+        )
         request = RuntimeRequest.from_inbound(msg)
-        await loop._process_message(request, session_store.get_or_create(request.session_key))
+        await loop._process_message(
+            request, session_store.get_or_create(request.session_key)
+        )
         await started.wait()
 
-        new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
+        new_msg = InboundMessage(
+            channel="cli", sender_id="user", chat_id="test", content="/new"
+        )
         pending_new = asyncio.create_task(runner.command_dispatcher.dispatch(new_msg))
 
         await asyncio.sleep(0.02)
-        assert not pending_new.done(), "/new should wait while consolidation is in-flight"
+        assert not pending_new.done(), (
+            "/new should wait while consolidation is in-flight"
+        )
 
         release.set()
         handled, response = await pending_new
         assert handled
         assert response is not None
         assert "new session started" in response.content.lower()
-        assert archived_count > 0, "Expected /new archival to process a non-empty snapshot"
+        assert archived_count > 0, (
+            "Expected /new archival to process a non-empty snapshot"
+        )
 
         session_after = session_store.get_or_create("cli:test")
-        assert session_after.messages == [], "Session should be cleared after successful archival"
+        assert session_after.messages == [], (
+            "Session should be cleared after successful archival"
+        )
 
     @pytest.mark.asyncio
-    async def test_new_does_not_clear_session_when_archive_fails(self, tmp_path: Path) -> None:
+    async def test_new_does_not_clear_session_when_archive_fails(
+        self, tmp_path: Path
+    ) -> None:
         """/new must keep session data if archive step reports failure."""
         from nanobot.agent.runner import AgentRunner
         from nanobot.bus.events import InboundMessage
@@ -819,7 +859,9 @@ class TestConsolidationDeduplicationGuard:
 
         loop.memory_coordinator._consolidate_memory = _failing_consolidate  # type: ignore[method-assign]
 
-        new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
+        new_msg = InboundMessage(
+            channel="cli", sender_id="user", chat_id="test", content="/new"
+        )
         handled, response = await runner.command_dispatcher.dispatch(new_msg)
 
         assert response is not None
@@ -871,12 +913,18 @@ class TestConsolidationDeduplicationGuard:
 
         loop.memory_coordinator._consolidate_memory = _fake_consolidate  # type: ignore[method-assign]
 
-        msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="hello")
+        msg = InboundMessage(
+            channel="cli", sender_id="user", chat_id="test", content="hello"
+        )
         request = RuntimeRequest.from_inbound(msg)
-        await loop._process_message(request, session_store.get_or_create(request.session_key))
+        await loop._process_message(
+            request, session_store.get_or_create(request.session_key)
+        )
         await started.wait()
 
-        new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
+        new_msg = InboundMessage(
+            channel="cli", sender_id="user", chat_id="test", content="/new"
+        )
         pending_new = asyncio.create_task(runner.command_dispatcher.dispatch(new_msg))
         await asyncio.sleep(0.02)
         assert not pending_new.done()
@@ -903,7 +951,9 @@ class TestConsolidationDeduplicationGuard:
         provider.get_default_model.return_value = "test-model"
         loop, session_store = _make_loop(tmp_path, provider, memory_window=10)
         runner = AgentRunner(loop, MessageBus())
-        loop.provider.chat = AsyncMock(return_value=LLMResponse(content="ok", tool_calls=[]))
+        loop.provider.chat = AsyncMock(
+            return_value=LLMResponse(content="ok", tool_calls=[])
+        )
         loop.tools.get_definitions = MagicMock(return_value=[])
 
         session = session_store.get_or_create("cli:test")
@@ -917,7 +967,9 @@ class TestConsolidationDeduplicationGuard:
 
         loop.memory_coordinator._consolidate_memory = _ok_consolidate  # type: ignore[method-assign]
 
-        new_msg = InboundMessage(channel="cli", sender_id="user", chat_id="test", content="/new")
+        new_msg = InboundMessage(
+            channel="cli", sender_id="user", chat_id="test", content="/new"
+        )
         handled, response = await runner.command_dispatcher.dispatch(new_msg)
 
         assert response is not None

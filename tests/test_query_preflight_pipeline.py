@@ -9,8 +9,8 @@ from nanobot.agent import PreparedQueryTurn, QueryPreflightPipeline
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
 from nanobot.agent.memory_coordinator import MemoryCoordinator
-from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.agent.tools.registry import ToolRegistry
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import (
     LLMOptions,
@@ -19,16 +19,16 @@ from nanobot.core.contracts import (
     ReferenceSearchPlan,
     ReferenceSnippet,
 )
-from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_messages import RuntimeMessage
+from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.providers.base import LLMResponse
+from nanobot.session.jsonl_session import JsonlSession
 from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
-from nanobot.session.session import Session
 
 
 class _FakeSessionStore:
     def __init__(self) -> None:
-        self.session = Session(key="cli:direct")
+        self.session = JsonlSession(key="cli:direct")
 
     def get_or_create(self, key: str):
         self.session.key = key
@@ -62,7 +62,9 @@ class _FakeSessionStore:
         del archive_all
         return None
 
-    def apply_consolidation_result(self, session, consolidation_state, *, archive_all: bool = False):
+    def apply_consolidation_result(
+        self, session, consolidation_state, *, archive_all: bool = False
+    ):
         del session, consolidation_state, archive_all
 
     def reset(self, session) -> None:
@@ -130,6 +132,7 @@ def _make_workspace(tmp_path: Path) -> Path:
     workspace.mkdir(parents=True)
     return workspace
 
+
 def _make_loop(
     *,
     workspace: Path,
@@ -193,7 +196,9 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
             )
         ]
     )
-    backend = _FakeMemoryBackend([MemoryItem(text="## Long-term Memory\nremember this")])
+    backend = _FakeMemoryBackend(
+        [MemoryItem(text="## Long-term Memory\nremember this")]
+    )
     pipeline = QueryPreflightPipeline(
         session_store=store,
         memory_retrieval_planner=planner,
@@ -251,11 +256,15 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
 
 
 @pytest.mark.asyncio
-async def test_agent_loop_uses_injected_query_preflight_pipeline(tmp_path: Path) -> None:
+async def test_agent_loop_uses_injected_query_preflight_pipeline(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
-    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    provider.chat_with_retry = AsyncMock(
+        return_value=LLMResponse(content="done", tool_calls=[])
+    )
     bus = MessageBus()
     store = _FakeSessionStore()
     session = store.get_or_create("cli:direct")

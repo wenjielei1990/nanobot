@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.core.contracts import SessionStore, TranscriptStore
 from nanobot.core.runtime_messages import MessageNormalizer
-from nanobot.session.session import Session
+from nanobot.session.jsonl_session import JsonlSession
 
 
 class SessionRecoveryLoader:
@@ -16,7 +16,7 @@ class SessionRecoveryLoader:
     def __init__(
         self,
         *,
-        session_store: SessionStore,
+        session_store: SessionStore | None,
         transcript_store: TranscriptStore | None,
         runtime_context_tag: str = DefaultContextAssembler._RUNTIME_CONTEXT_TAG,
         tool_result_max_chars: int = 500,
@@ -33,7 +33,7 @@ class SessionRecoveryLoader:
         )
         self._verified: set[str] = set()
 
-    def maybe_recover(self, session: Session) -> None:
+    def maybe_recover(self, session: JsonlSession) -> None:
         """Verify a session against transcript and rebuild if stale.
 
         Skips transcript I/O for sessions already verified in this process.
@@ -56,7 +56,8 @@ class SessionRecoveryLoader:
                 session, recovered_entries
             ):
                 self._apply_recovered_entries(session, recovered_entries)
-                self.session_store.save(session)
+                if self.session_store is not None:
+                    self.session_store.save(session)
 
         self._verified.add(session.key)
 
@@ -89,7 +90,7 @@ class SessionRecoveryLoader:
 
     @staticmethod
     def _checkpoint_matches_recovered_tail(
-        session: Session,
+        session: JsonlSession,
         recovered_entries: list[dict[str, object]],
     ) -> bool:
         """Return True when the checkpoint tail already matches transcript-derived state."""
@@ -103,7 +104,7 @@ class SessionRecoveryLoader:
 
     @staticmethod
     def _apply_recovered_entries(
-        session: Session, recovered_entries: list[dict[str, object]]
+        session: JsonlSession, recovered_entries: list[dict[str, object]]
     ) -> None:
         """Replace the active working set with transcript-derived entries."""
         session.messages = list(recovered_entries)

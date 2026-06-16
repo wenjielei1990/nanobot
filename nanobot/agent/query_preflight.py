@@ -73,7 +73,7 @@ class QueryPreflightPipeline:
     def __init__(
         self,
         *,
-        session_store: SessionStore,
+        session_store: SessionStore | None,
         memory_retrieval_planner: MemoryRetrievalPlanner,
         memory_backend: MemoryBackend,
         reference_search_planner: ReferenceSearchPlanner,
@@ -190,7 +190,7 @@ class QueryPreflightPipeline:
         if turn_history is not None:
             # Backend owns its own history (e.g. MemstoreMemoryBackend ChatTurnQueue).
             state.history = turn_history
-        else:
+        elif self.session_store is not None:
             # Fallback: FileMemoryBackend returns None, delegate to session store.
             state.history = self.session_store.get_history(
                 preflight_input.session,

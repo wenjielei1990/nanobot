@@ -15,7 +15,7 @@ class MemoryCoordinator:
 
     def __init__(
         self,
-        session_store: SessionStore,
+        session_store: SessionStore | None,
         memory_backend: MemoryBackend,
         provider: LLMProvider,
         model: str,
@@ -60,7 +60,7 @@ class MemoryCoordinator:
 
     def maybe_trigger_consolidation(self, session: Any) -> None:
         """Trigger an asynchronous memory consolidation if the session needs it."""
-        if self._stopping:
+        if self._stopping or self.session_store is None:
             return
 
         unconsolidated = self.session_store.get_unconsolidated_count(session)
@@ -129,6 +129,8 @@ class MemoryCoordinator:
 
     async def reset_and_archive(self, session_key: str) -> bool:
         """Wait for locks, firmly consolidate the remaining context, and clear the session."""
+        if self.session_store is None:
+            return True
         session = self.session_store.get_or_create(session_key)
         lock = self._consolidation_locks.setdefault(session_key, asyncio.Lock())
         self._consolidating.add(session_key)

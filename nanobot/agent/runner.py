@@ -36,6 +36,7 @@ from nanobot.core.trace_collector import TraceCollector
 from nanobot.core.trace_manager import TraceManager
 from nanobot.core.turn_trace import TurnTrace
 from nanobot.session.recovery_loader import SessionRecoveryLoader
+from nanobot.session.session import Session
 
 if TYPE_CHECKING:
     from nanobot.agent.memstore_memory_backend import MemstoreMemoryBackend
@@ -221,10 +222,11 @@ class AgentRunner:
             ctx_chat_id.set(request.chat_id)
             ctx_message_id.set(request.message_id)
 
-            session = self.session_store.get_or_create(request.session_key)
             if self._memstore_backend is not None:
+                session = Session(key=request.session_key)
                 self._memstore_backend.recover(request.session_key)
             else:
+                session = self.session_store.get_or_create(request.session_key)
                 self._session_recovery_loader.maybe_recover(session)
 
             if not request.is_system and self.transcript_store is not None:

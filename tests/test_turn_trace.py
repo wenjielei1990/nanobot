@@ -9,17 +9,19 @@ import pytest
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.query_preflight import QueryPreflightPipeline
-from nanobot.agent.reference_search import DefaultReferenceSearchPlanner, DefaultReferenceSearcher
-from nanobot.agent.turn_persistence import TurnPersistencePipeline
+from nanobot.agent.reference_search import (
+    DefaultReferenceSearcher,
+    DefaultReferenceSearchPlanner,
+)
 from nanobot.agent.tools.base import Tool
 from nanobot.agent.tools.registry import ToolRegistry
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import (
     LLMOptions,
     MemoryItem,
     MemoryRetrievalPlan,
-    ReferenceSearchPlan,
 )
 from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.runtime_events import RuntimeEvent
@@ -28,12 +30,12 @@ from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.trace_collector import TraceCollector
 from nanobot.core.trace_manager import TraceManager
 from nanobot.providers.base import LLMResponse, ToolCallRequest
-from nanobot.session.session import Session
+from nanobot.session.jsonl_session import JsonlSession
 
 
 class _FakeSessionStore:
     def __init__(self) -> None:
-        self.session = Session(key="cli:direct")
+        self.session = JsonlSession(key="cli:direct")
 
     def get_or_create(self, key: str):
         self.session.key = key
@@ -67,7 +69,9 @@ class _FakeSessionStore:
         del session, archive_all
         return None
 
-    def apply_consolidation_result(self, session, consolidation_state, *, archive_all: bool = False):
+    def apply_consolidation_result(
+        self, session, consolidation_state, *, archive_all: bool = False
+    ):
         del session, consolidation_state, archive_all
 
     def reset(self, session) -> None:
@@ -165,7 +169,13 @@ def _make_runner():
             memory_coordinator=memory_coordinator,
         ),
     )
-    runner = AgentRunner(loop, bus, subagents=_NoopSubagents(), session_store=session_store, transcript_store=transcript_store)
+    runner = AgentRunner(
+        loop,
+        bus,
+        subagents=_NoopSubagents(),
+        session_store=session_store,
+        transcript_store=transcript_store,
+    )
     return runner, bus
 
 
@@ -174,7 +184,9 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
     store = _FakeSessionStore()
     session = store.get_or_create("cli:direct")
     planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_l3", top_k=3))
-    backend = _FakeMemoryBackend([MemoryItem(text="remember this", source="file_memory")])
+    backend = _FakeMemoryBackend(
+        [MemoryItem(text="remember this", source="file_memory")]
+    )
     pipeline = QueryPreflightPipeline(
         session_store=store,
         memory_retrieval_planner=planner,
@@ -259,7 +271,9 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
     ]
     assert "timings_ms" in trace.preflight["metadata"]
     assert isinstance(trace.request["message_id"], str)
-    assert isinstance(trace.assembled_context["runtime_messages"][-1]["message_id"], str)
+    assert isinstance(
+        trace.assembled_context["runtime_messages"][-1]["message_id"], str
+    )
     assert trace.assembled_context["provider_messages"][-1]["role"] == "user"
     assert "message_id" not in trace.assembled_context["provider_messages"][-1]
 
@@ -354,7 +368,9 @@ def test_trace_manager_persists_trace_and_loads_from_disk(tmp_path: Path) -> Non
     assert trace.final_event["event_type"] == "assistant.final"
 
 
-def test_trace_manager_does_not_persist_when_trace_collection_disabled(tmp_path: Path) -> None:
+def test_trace_manager_does_not_persist_when_trace_collection_disabled(
+    tmp_path: Path,
+) -> None:
     store = JsonTraceStore(tmp_path)
     manager = TraceManager(trace_store=store)
     request = RuntimeRequest(
@@ -395,7 +411,9 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
             LLMResponse(
                 content=None,
                 tool_calls=[
-                    ToolCallRequest(id="call-1", name="echo", arguments={"text": "hello"})
+                    ToolCallRequest(
+                        id="call-1", name="echo", arguments={"text": "hello"}
+                    )
                 ],
                 finish_reason="tool_calls",
                 usage={"input_tokens": 12, "output_tokens": 4},

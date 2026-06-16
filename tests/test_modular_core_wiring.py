@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
@@ -12,9 +13,12 @@ from nanobot.agent.loop import AgentLoop
 from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
-from nanobot.agent.reference_search import DefaultReferenceSearchPlanner, DefaultReferenceSearcher
-from nanobot.agent.turn_persistence import TurnPersistencePipeline
+from nanobot.agent.reference_search import (
+    DefaultReferenceSearcher,
+    DefaultReferenceSearchPlanner,
+)
 from nanobot.agent.tools.registry import ToolRegistry
+from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.bus.queue import MessageBus
 from nanobot.core.contracts import (
     ConsolidationState,
@@ -23,17 +27,17 @@ from nanobot.core.contracts import (
     MemoryItem,
     MemoryRetrievalPlan,
 )
-from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.runtime_messages import RuntimeMessage
+from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.providers.base import LLMResponse
+from nanobot.session.jsonl_session import JsonlSession
 from nanobot.session.jsonl_session_store import JsonlSessionStore
 from nanobot.session.jsonl_transcript_store import JsonlTranscriptStore
-from nanobot.session.session import Session
 
 
 class FakeSessionStore:
     def __init__(self) -> None:
-        self.session = Session(key="cli:direct")
+        self.session = JsonlSession(key="cli:direct")
 
     def get_or_create(self, key: str):
         self.session.key = key
@@ -49,7 +53,7 @@ class FakeSessionStore:
         return len(session.messages) - session.last_consolidated
 
     def snapshot_unconsolidated(self, session):
-        snapshot = Session(key=session.key)
+        snapshot = JsonlSession(key=session.key)
         snapshot.messages = list(session.messages[session.last_consolidated :])
         return snapshot
 
@@ -147,7 +151,7 @@ def _make_request(
         sender_id="user",
         message_id="",
         content=content,
-        timestamp=Session(key=session_key).updated_at,
+        timestamp=datetime.now(timezone.utc),
     )
 
 
@@ -155,6 +159,7 @@ def _make_workspace(tmp_path: Path) -> Path:
     workspace = tmp_path / "workspace"
     workspace.mkdir(parents=True)
     return workspace
+
 
 def _make_loop(
     *,
@@ -177,14 +182,17 @@ def _make_loop(
     )
     resolved_context_assembler = context_assembler or DefaultContextAssembler(workspace)
     resolved_transcript_store = transcript_store or JsonlTranscriptStore(workspace)
-    resolved_query_preflight_pipeline = query_preflight_pipeline or QueryPreflightPipeline(
-        session_store=resolved_session_store,
-        memory_retrieval_planner=resolved_memory_retrieval_planner,
-        memory_backend=resolved_memory_backend,
-        reference_search_planner=DefaultReferenceSearchPlanner(),
-        reference_searcher=DefaultReferenceSearcher(),
-        context_assembler=resolved_context_assembler,
-        memory_window=memory_window,
+    resolved_query_preflight_pipeline = (
+        query_preflight_pipeline
+        or QueryPreflightPipeline(
+            session_store=resolved_session_store,
+            memory_retrieval_planner=resolved_memory_retrieval_planner,
+            memory_backend=resolved_memory_backend,
+            reference_search_planner=DefaultReferenceSearchPlanner(),
+            reference_searcher=DefaultReferenceSearcher(),
+            context_assembler=resolved_context_assembler,
+            memory_window=memory_window,
+        )
     )
     resolved_tools = tools or ToolRegistry()
     llm_options = LLMOptions(model="test-model")
@@ -228,10 +236,14 @@ def test_context_assembler_accepts_external_memory_override(tmp_path: Path) -> N
     assert "from file" not in system_prompt
 
 
-def test_context_assembler_does_not_read_file_memory_without_external_input(tmp_path: Path) -> None:
+def test_context_assembler_does_not_read_file_memory_without_external_input(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     (workspace / "memory").mkdir(parents=True)
-    (workspace / "memory" / "MEMORY.md").write_text("from file unique sentinel", encoding="utf-8")
+    (workspace / "memory" / "MEMORY.md").write_text(
+        "from file unique sentinel", encoding="utf-8"
+    )
 
     builder = DefaultContextAssembler(workspace)
     system_prompt = builder.build_system_prompt()
@@ -241,15 +253,23 @@ def test_context_assembler_does_not_read_file_memory_without_external_input(tmp_
 
 
 @pytest.mark.asyncio
-async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Path) -> None:
+async def test_agent_loop_uses_injected_memory_backend_for_context(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
-    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    provider.chat_with_retry = AsyncMock(
+        return_value=LLMResponse(content="done", tool_calls=[])
+    )
     bus = MessageBus()
     session_store = FakeSessionStore()
-    memory_backend = FakeMemoryBackend([MemoryItem(text="## Long-term Memory\nfrom backend")])
-    memory_retrieval_plan = MemoryRetrievalPlan(mode="l2_l3", top_k=3, metadata={"source": "test"})
+    memory_backend = FakeMemoryBackend(
+        [MemoryItem(text="## Long-term Memory\nfrom backend")]
+    )
+    memory_retrieval_plan = MemoryRetrievalPlan(
+        mode="l2_l3", top_k=3, metadata={"source": "test"}
+    )
     planner = FakeMemoryRetrievalPlanner(memory_retrieval_plan)
 
     loop = _make_loop(
@@ -280,15 +300,23 @@ async def test_agent_loop_uses_injected_memory_backend_for_context(tmp_path: Pat
 
 
 @pytest.mark.asyncio
-async def test_agent_loop_uses_default_planner_from_injected_default_query(tmp_path: Path) -> None:
+async def test_agent_loop_uses_default_planner_from_injected_default_query(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
-    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    provider.chat_with_retry = AsyncMock(
+        return_value=LLMResponse(content="done", tool_calls=[])
+    )
     bus = MessageBus()
     session_store = FakeSessionStore()
-    memory_backend = FakeMemoryBackend([MemoryItem(text="## Long-term Memory\nfrom backend")])
-    memory_retrieval_plan = MemoryRetrievalPlan(mode="l2_l3", top_k=3, metadata={"source": "compat"})
+    memory_backend = FakeMemoryBackend(
+        [MemoryItem(text="## Long-term Memory\nfrom backend")]
+    )
+    memory_retrieval_plan = MemoryRetrievalPlan(
+        mode="l2_l3", top_k=3, metadata={"source": "compat"}
+    )
 
     loop = _make_loop(
         workspace=workspace,
@@ -313,11 +341,15 @@ async def test_agent_loop_uses_default_planner_from_injected_default_query(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_agent_loop_ingests_completed_turns_into_memory_backend(tmp_path: Path) -> None:
+async def test_agent_loop_ingests_completed_turns_into_memory_backend(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
-    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    provider.chat_with_retry = AsyncMock(
+        return_value=LLMResponse(content="done", tool_calls=[])
+    )
     bus = MessageBus()
     session_store = FakeSessionStore()
     memory_backend = FakeMemoryBackend()
@@ -349,11 +381,15 @@ async def test_agent_loop_ingests_completed_turns_into_memory_backend(tmp_path: 
 
 
 @pytest.mark.asyncio
-async def test_agent_loop_triggers_consolidation_after_turn_persistence(tmp_path: Path) -> None:
+async def test_agent_loop_triggers_consolidation_after_turn_persistence(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
-    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    provider.chat_with_retry = AsyncMock(
+        return_value=LLMResponse(content="done", tool_calls=[])
+    )
     bus = MessageBus()
     session_store = FakeSessionStore()
     memory_backend = FakeMemoryBackend()
@@ -388,11 +424,15 @@ async def test_agent_loop_triggers_consolidation_after_turn_persistence(tmp_path
 
 
 @pytest.mark.asyncio
-async def test_agent_loop_normalizes_runtime_messages_before_provider_call(tmp_path: Path) -> None:
+async def test_agent_loop_normalizes_runtime_messages_before_provider_call(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
-    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    provider.chat_with_retry = AsyncMock(
+        return_value=LLMResponse(content="done", tool_calls=[])
+    )
     bus = MessageBus()
 
     loop = _make_loop(workspace=workspace, provider=provider, bus=bus)
@@ -416,7 +456,9 @@ async def test_agent_loop_normalizes_runtime_messages_before_provider_call(tmp_p
 
 
 @pytest.mark.asyncio
-async def test_agent_loop_consolidate_uses_injected_memory_backend(tmp_path: Path) -> None:
+async def test_agent_loop_consolidate_uses_injected_memory_backend(
+    tmp_path: Path,
+) -> None:
     workspace = _make_workspace(tmp_path)
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
@@ -448,7 +490,9 @@ def test_agent_loop_exposes_modular_core_primary_fields(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
-    provider.chat_with_retry = AsyncMock(return_value=LLMResponse(content="done", tool_calls=[]))
+    provider.chat_with_retry = AsyncMock(
+        return_value=LLMResponse(content="done", tool_calls=[])
+    )
     bus = MessageBus()
 
     loop = _make_loop(workspace=workspace, provider=provider, bus=bus)

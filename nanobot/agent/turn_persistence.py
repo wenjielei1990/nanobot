@@ -20,25 +20,27 @@ class TurnPersistencePipeline:
     every ``checkpoint_save_interval`` turns per session.  Transcript (the durable
     source of truth) is always written immediately.  Call
     :meth:`flush_pending_checkpoints` on shutdown to drain any unsaved sessions.
+
+    Both ``session_store`` and ``transcript_store`` are optional.  When None,
+    the corresponding writes are skipped — used when the memstore backend owns
+    all persistence.
     """
 
     def __init__(
         self,
         *,
-        session_store: SessionStore,
+        session_store: SessionStore | None,
         transcript_store: TranscriptStore | None,
         memory_coordinator: MemoryCoordinator,
         runtime_context_tag: str = DefaultContextAssembler._RUNTIME_CONTEXT_TAG,
         tool_result_max_chars: int = 500,
         checkpoint_save_interval: int = 10,
-        memstore_active: bool = False,
     ) -> None:
         self.session_store = session_store
         self.transcript_store = transcript_store
         self.memory_coordinator = memory_coordinator
         self.runtime_context_tag = runtime_context_tag
         self.tool_result_max_chars = tool_result_max_chars
-        self._memstore_active = memstore_active
 
         self._checkpoint_save_interval = max(1, checkpoint_save_interval)
         self._turns_since_checkpoint: dict[str, int] = {}
@@ -65,7 +67,7 @@ class TurnPersistencePipeline:
         all_message_dicts = MessageNormalizer.to_message_dicts(all_runtime_messages)
         turn_skip = 1 + history_count
 
-        if not self._memstore_active:
+        if self.session_store is not None:
             self.session_store.persist_turn_messages(
                 session,
                 all_message_dicts,
@@ -86,14 +88,13 @@ class TurnPersistencePipeline:
                 turn_skip=turn_skip,
             ),
         )
-        if not self._memstore_active:
-            self.memory_coordinator.maybe_trigger_consolidation(session)
+        self.memory_coordinator.maybe_trigger_consolidation(session)
 
     def _batched_checkpoint_save(self, session_key: str, session: Any) -> None:
         """Save the checkpoint only when the per-session turn counter reaches the interval."""
         count = self._turns_since_checkpoint.get(session_key, 0) + 1
         if count >= self._checkpoint_save_interval:
-            self.session_store.save(session)
+            self.session_store.save(session)  # type: ignore[union-attr]
             self._turns_since_checkpoint.pop(session_key, None)
             self._pending_sessions.pop(session_key, None)
             logger.debug(
@@ -112,12 +113,13 @@ class TurnPersistencePipeline:
             )
 
     def flush_pending_checkpoints(self) -> None:
-        """Save all sessions that have pending (unsaved) checkpoint writes.
-
-        Call this during shutdown to ensure no in-memory changes are lost.
-        """
+        """Save all sessions that have pending (unsaved) checkpoint writes."""
         if not self._pending_sessions:
             logger.info("No pending session checkpoints to flush")
+            return
+        if self.session_store is None:
+            self._pending_sessions.clear()
+            self._turns_since_checkpoint.clear()
             return
         count = len(self._pending_sessions)
         logger.info("Flushing {} pending session checkpoint(s)…", count)

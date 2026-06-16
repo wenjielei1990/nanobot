@@ -3,12 +3,12 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
 from loguru import logger
 
 from nanobot.core.contracts import ConsolidationState
 from nanobot.core.runtime_messages import MessageNormalizer
+from nanobot.session.jsonl_session import JsonlSession
 from nanobot.session.session import Session
 from nanobot.utils.helpers import ensure_dir, safe_filename
 
@@ -26,29 +26,21 @@ class JsonlSessionStore:
         self.workspace = workspace
         self.sessions_dir = ensure_dir(self.workspace / "sessions")
         self.checkpoint_max_messages = max(0, checkpoint_max_messages)
-        self._cache: dict[str, Session] = {}
+        self._cache: dict[str, JsonlSession] = {}
 
     def _get_session_path(self, key: str) -> Path:
         """Get the file path for a session."""
         safe_key = safe_filename(key.replace(":", "_"))
         return self.sessions_dir / f"{safe_key}.jsonl"
 
-    def get_or_create(self, key: str) -> Session:
-        """
-        Get an existing session or create a new one.
-
-        Args:
-            key: Session key (usually channel:chat_id).
-
-        Returns:
-            The session.
-        """
+    def get_or_create(self, key: str) -> JsonlSession:
+        """Get an existing session or create a new one."""
         if key in self._cache:
             return self._cache[key]
 
         session = self._load(key)
         if session is None:
-            session = Session(key=key)
+            session = JsonlSession(key=key)
 
         self._cache[key] = session
         return session
@@ -57,7 +49,9 @@ class JsonlSessionStore:
         """Return the canonical key for a session handle."""
         return session.key
 
-    def get_history(self, session: Session, *, max_messages: int = 500) -> list[dict[str, object]]:
+    def get_history(
+        self, session: Session, *, max_messages: int = 500
+    ) -> list[dict[str, object]]:
         """Return session history through the session-store interface."""
         return session.get_history(max_messages=max_messages)
 
@@ -65,10 +59,10 @@ class JsonlSessionStore:
         """Return the number of messages not yet consolidated into external memory."""
         return len(session.messages) - session.last_consolidated
 
-    def snapshot_unconsolidated(self, session: Session) -> Session:
+    def snapshot_unconsolidated(self, session: Session) -> JsonlSession:
         """Clone the unconsolidated slice of a session for archival/consolidation work."""
-        snapshot = Session(key=session.key)
-        snapshot.messages = list(session.messages[session.last_consolidated :])
+        snapshot = JsonlSession(key=session.key)
+        snapshot.messages = list(session.messages[session.last_consolidated :])  # type: ignore[attr-defined]
         return snapshot
 
     def build_consolidation_state(
@@ -107,7 +101,9 @@ class JsonlSessionStore:
 
     def compact_consolidated(self, session: Session) -> bool:
         """Physically drop already-consolidated prefix messages from active session state."""
-        consolidated_count = max(0, min(session.last_consolidated, len(session.messages)))
+        consolidated_count = max(
+            0, min(session.last_consolidated, len(session.messages))
+        )
         if consolidated_count <= 0:
             return False
 
@@ -116,7 +112,9 @@ class JsonlSessionStore:
         session.updated_at = datetime.now(timezone.utc)
         return True
 
-    def append_entries(self, session: Session, entries: list[dict[str, object]]) -> None:
+    def append_entries(
+        self, session: Session, entries: list[dict[str, object]]
+    ) -> None:
         """Append normalized session entries through the session-store interface."""
         if not entries:
             return
@@ -143,7 +141,7 @@ class JsonlSessionStore:
         if new_entries:
             self.append_entries(session, new_entries)
 
-    def _load(self, key: str) -> Session | None:
+    def _load(self, key: str) -> JsonlSession | None:
         """Load a session from disk."""
         path = self._get_session_path(key)
         if not path.exists():
@@ -180,9 +178,11 @@ class JsonlSessionStore:
                     else:
                         messages.append(data)
 
-            normalized_last_consolidated = max(0, min(int(last_consolidated), len(messages)))
+            normalized_last_consolidated = max(
+                0, min(int(last_consolidated), len(messages))
+            )
             now = datetime.now(timezone.utc)
-            return Session(
+            return JsonlSession(
                 key=key,
                 messages=messages,
                 created_at=created_at or now,
@@ -194,7 +194,9 @@ class JsonlSessionStore:
             logger.warning("Failed to load session {}: {}", key, e)
             return None
 
-    def _build_checkpoint_payload(self, session: Session) -> tuple[list[dict[str, object]], int]:
+    def _build_checkpoint_payload(
+        self, session: Session
+    ) -> tuple[list[dict[str, object]], int]:
         """Build the bounded checkpoint tail and relative consolidation cursor."""
         if self.checkpoint_max_messages <= 0:
             return [], 0
@@ -202,13 +204,17 @@ class JsonlSessionStore:
         start = max(0, len(session.messages) - self.checkpoint_max_messages)
         checkpoint_messages = list(session.messages[start:])
         checkpoint_last_consolidated = max(session.last_consolidated - start, 0)
-        checkpoint_last_consolidated = min(checkpoint_last_consolidated, len(checkpoint_messages))
+        checkpoint_last_consolidated = min(
+            checkpoint_last_consolidated, len(checkpoint_messages)
+        )
         return checkpoint_messages, checkpoint_last_consolidated
 
     def save(self, session: Session) -> None:
         """Save a bounded active-session checkpoint to disk."""
         path = self._get_session_path(session.key)
-        checkpoint_messages, checkpoint_last_consolidated = self._build_checkpoint_payload(session)
+        checkpoint_messages, checkpoint_last_consolidated = (
+            self._build_checkpoint_payload(session)
+        )
 
         with open(path, "w", encoding="utf-8") as f:
             metadata_line = {
