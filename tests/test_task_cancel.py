@@ -12,7 +12,6 @@ import pytest
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_message_id
 from nanobot.agent.memory import FileMemoryBackend
-from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.reference_search import (
@@ -53,12 +52,6 @@ def _make_runner():
         context_assembler=context_assembler,
         memory_window=100,
     )
-    memory_coordinator = MemoryCoordinator(
-        memory_backend=memory_backend,
-        provider=provider,
-        model=llm_options.model,
-        memory_window=100,
-    )
     loop = AgentLoop(
         provider=provider,
         llm_options=llm_options,
@@ -66,9 +59,8 @@ def _make_runner():
         context_assembler=context_assembler,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=ToolRegistry(),
-        memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
-            memory_coordinator=memory_coordinator,
+            memory_backend=memory_backend,
         ),
     )
     runner = AgentRunner(
@@ -80,14 +72,14 @@ def _make_runner():
 
 
 class TestHandleStop:
-    def test_stop_stops_memory_coordinator(self):
+    def test_stop_stops_turn_persistence_pipeline(self):
         runner, bus = _make_runner()
         del bus
-        runner._loop.memory_coordinator.stop = MagicMock()
+        runner._loop.turn_persistence_pipeline.stop = MagicMock()
 
         runner.stop()
 
-        runner._loop.memory_coordinator.stop.assert_called_once_with()
+        runner._loop.turn_persistence_pipeline.stop.assert_called_once_with()
 
     @pytest.mark.asyncio
     async def test_stop_no_active_task(self):
@@ -156,14 +148,14 @@ class TestHandleStop:
         assert "2 task" in out.content
 
     @pytest.mark.asyncio
-    async def test_close_waits_for_memory_coordinator(self):
+    async def test_close_waits_for_turn_persistence_pipeline(self):
         runner, bus = _make_runner()
         del bus
-        runner._loop.memory_coordinator.close = AsyncMock()
+        runner._loop.turn_persistence_pipeline.close = AsyncMock()
 
         await runner.close()
 
-        runner._loop.memory_coordinator.close.assert_awaited_once_with()
+        runner._loop.turn_persistence_pipeline.close.assert_awaited_once_with()
 
 
 class TestDispatch:
@@ -375,7 +367,6 @@ class TestMcpClose:
         del bus
         runner._mcp_manager = MagicMock()
         runner._mcp_manager.close = AsyncMock()
-        runner._loop.memory_coordinator.close = AsyncMock()
 
         await runner.close()
 

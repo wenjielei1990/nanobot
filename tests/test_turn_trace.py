@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from nanobot.agent.context import DefaultContextAssembler
-from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.reference_search import (
     DefaultReferenceSearcher,
@@ -101,12 +100,6 @@ def _make_runner():
     context_assembler = MagicMock()
     query_preflight_pipeline = MagicMock()
     memory_backend = _FakeMemoryBackend()
-    memory_coordinator = MemoryCoordinator(
-        memory_backend=memory_backend,
-        provider=provider,
-        model=llm_options.model,
-        memory_window=100,
-    )
     loop = AgentLoop(
         provider=provider,
         llm_options=llm_options,
@@ -114,9 +107,8 @@ def _make_runner():
         context_assembler=context_assembler,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=ToolRegistry(),
-        memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
-            memory_coordinator=memory_coordinator,
+            memory_backend=memory_backend,
         ),
     )
     runner = AgentRunner(
@@ -375,12 +367,6 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
     tools.register(_EchoTool())
     context_assembler = DefaultContextAssembler(workspace)
     memory_backend = _FakeMemoryBackend()
-    memory_coordinator = MemoryCoordinator(
-        memory_backend=memory_backend,
-        provider=provider,
-        model="test-model",
-        memory_window=100,
-    )
     planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan())
     request = RuntimeRequest(
         session_key="cli:direct",
@@ -407,9 +393,8 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
             memory_window=100,
         ),
         tools=tools,
-        memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
-            memory_coordinator=memory_coordinator,
+            memory_backend=memory_backend,
         ),
     )
 

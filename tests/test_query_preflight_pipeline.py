@@ -9,7 +9,6 @@ import pytest
 from nanobot.agent import PreparedQueryTurn, QueryPreflightPipeline
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
-from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.core.contracts import (
@@ -100,12 +99,6 @@ def _make_loop(
 ) -> AgentLoop:
     context_assembler = DefaultContextAssembler(workspace)
     memory_backend = _FakeMemoryBackend()
-    memory_coordinator = MemoryCoordinator(
-        memory_backend=memory_backend,
-        provider=provider,
-        model="test-model",
-        memory_window=100,
-    )
     return AgentLoop(
         provider=provider,
         llm_options=LLMOptions(model="test-model"),
@@ -113,9 +106,8 @@ def _make_loop(
         context_assembler=context_assembler,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=ToolRegistry(),
-        memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
-            memory_coordinator=memory_coordinator,
+            memory_backend=memory_backend,
         ),
     )
 

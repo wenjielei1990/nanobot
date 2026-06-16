@@ -371,7 +371,6 @@ def _build_agent_runtime(
     from nanobot.agent.context import DefaultContextAssembler
     from nanobot.agent.loop import AgentLoop
     from nanobot.agent.memory import FileMemoryBackend
-    from nanobot.agent.memory_coordinator import MemoryCoordinator
     from nanobot.agent.memory_planner import HeuristicMemoryRetrievalPlanner
     from nanobot.agent.query_preflight import QueryPreflightPipeline
     from nanobot.agent.reference_search import (
@@ -472,14 +471,8 @@ def _build_agent_runtime(
         context_assembler=context_assembler,
         memory_window=config.agents.defaults.memory_window,
     )
-    memory_coordinator = MemoryCoordinator(
-        memory_backend=memory_backend,
-        provider=provider,
-        model=llm_options.model,
-        memory_window=config.agents.defaults.memory_window,
-    )
     turn_persistence_pipeline = TurnPersistencePipeline(
-        memory_coordinator=memory_coordinator,
+        memory_backend=memory_backend,
     )
     agent_loop = AgentLoop(
         provider=provider,
@@ -488,7 +481,6 @@ def _build_agent_runtime(
         context_assembler=context_assembler,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=tools,
-        memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=turn_persistence_pipeline,
     )
     runner = AgentRunner(

@@ -10,7 +10,6 @@ import pytest
 from nanobot.agent import FileMemoryBackend
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
-from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.reference_search import (
@@ -115,12 +114,6 @@ def _make_loop(
     )
     resolved_tools = tools or ToolRegistry()
     llm_options = LLMOptions(model="test-model")
-    memory_coordinator = MemoryCoordinator(
-        memory_backend=resolved_memory_backend,
-        provider=provider,
-        model=llm_options.model,
-        memory_window=memory_window,
-    )
     return AgentLoop(
         provider=provider,
         llm_options=llm_options,
@@ -128,9 +121,8 @@ def _make_loop(
         context_assembler=resolved_context_assembler,
         query_preflight_pipeline=resolved_query_preflight_pipeline,
         tools=resolved_tools,
-        memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
-            memory_coordinator=memory_coordinator,
+            memory_backend=resolved_memory_backend,
         ),
     )
 

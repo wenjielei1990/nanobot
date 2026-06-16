@@ -9,7 +9,6 @@ from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_msg_sent_in_turn
 from nanobot.agent.loop import AgentLoop
 from nanobot.agent.memory import FileMemoryBackend
-from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.reference_search import (
@@ -45,12 +44,6 @@ def _make_loop(tmp_path: Path):
         context_assembler=context_assembler,
         memory_window=10,
     )
-    memory_coordinator = MemoryCoordinator(
-        memory_backend=memory_backend,
-        provider=provider,
-        model=llm_options.model,
-        memory_window=10,
-    )
     loop = AgentLoop(
         provider=provider,
         llm_options=llm_options,
@@ -58,9 +51,8 @@ def _make_loop(tmp_path: Path):
         context_assembler=context_assembler,
         query_preflight_pipeline=query_preflight_pipeline,
         tools=tools,
-        memory_coordinator=memory_coordinator,
         turn_persistence_pipeline=TurnPersistencePipeline(
-            memory_coordinator=memory_coordinator,
+            memory_backend=memory_backend,
         ),
     )
     return loop

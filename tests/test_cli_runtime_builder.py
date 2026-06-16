@@ -44,7 +44,6 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     reference_search_planner = MagicMock(name="reference_search_planner")
     reference_searcher = MagicMock(name="reference_searcher")
     query_preflight_pipeline = MagicMock(name="query_preflight_pipeline")
-    memory_coordinator = MagicMock(name="memory_coordinator")
     subagents = MagicMock(name="subagents")
     tools = MagicMock(name="tools")
     mcp_manager = MagicMock(name="mcp_manager")
@@ -77,10 +76,6 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
             "nanobot.agent.query_preflight.QueryPreflightPipeline",
             return_value=query_preflight_pipeline,
         ) as mock_preflight,
-        patch(
-            "nanobot.agent.memory_coordinator.MemoryCoordinator",
-            return_value=memory_coordinator,
-        ),
         patch(
             "nanobot.agent.subagent.SubagentManager", return_value=subagents
         ) as mock_subagents,
@@ -124,7 +119,6 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     assert loop_kwargs["context_assembler"] is context_assembler
     assert loop_kwargs["query_preflight_pipeline"] is query_preflight_pipeline
     assert loop_kwargs["tools"] is tools
-    assert loop_kwargs["memory_coordinator"] is memory_coordinator
     assert loop_kwargs["max_iterations"] == config.agents.defaults.max_tool_iterations
     assert loop_kwargs["llm_options"].model == config.agents.defaults.model
     assert preflight_kwargs["reference_search_planner"] is reference_search_planner

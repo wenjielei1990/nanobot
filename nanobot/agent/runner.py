@@ -260,7 +260,7 @@ class AgentRunner:
         self._stopped = True
         self._running = False
         logger.info("AgentRunner stopping — cancelling all active tasks")
-        self._loop.memory_coordinator.stop()
+        self._loop.turn_persistence_pipeline.stop()
 
         for session_key, tasks in list(self._active_tasks.items()):
             for task in tasks:
@@ -278,8 +278,8 @@ class AgentRunner:
         self.stop()
         logger.info("Closing runner-owned MCP connections…")
         await self._close_mcp_if_needed()
-        logger.info("Closing memory coordinator…")
-        await self._loop.memory_coordinator.close()
+        logger.info("Draining in-flight memory ingest tasks…")
+        await self._loop.turn_persistence_pipeline.close()
         if self._memstore_backend is not None:
             logger.info("Closing memstore backend…")
             await self._memstore_backend.close()

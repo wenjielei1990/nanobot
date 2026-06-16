@@ -19,7 +19,6 @@ from typing import TYPE_CHECKING, Any, Awaitable, Callable
 from loguru import logger
 
 from nanobot.agent.context_vars import ctx_msg_sent_in_turn
-from nanobot.agent.memory_coordinator import MemoryCoordinator
 from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
@@ -57,7 +56,6 @@ class AgentLoop:
         context_assembler: ContextAssembler,
         query_preflight_pipeline: QueryPreflightPipeline,
         tools: ToolRegistry,
-        memory_coordinator: MemoryCoordinator,
         turn_persistence_pipeline: TurnPersistencePipeline,
         *,
         max_iterations: int = 40,
@@ -79,7 +77,6 @@ class AgentLoop:
 
         self.context_assembler = context_assembler
         self.tools = tools
-        self.memory_coordinator = memory_coordinator
 
     async def _run_agent_loop(
         self,
