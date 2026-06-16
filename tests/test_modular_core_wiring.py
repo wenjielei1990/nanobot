@@ -7,7 +7,6 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from nanobot.agent import FileMemoryBackend
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
 from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
@@ -96,7 +95,7 @@ def _make_loop(
     tools=None,
     memory_window: int = 100,
 ) -> AgentLoop:
-    resolved_memory_backend = memory_backend or FileMemoryBackend(workspace)
+    resolved_memory_backend = memory_backend or FakeMemoryBackend()
     resolved_memory_retrieval_planner = (
         memory_retrieval_planner or DefaultMemoryRetrievalPlanner()
     )

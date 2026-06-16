@@ -370,7 +370,6 @@ def _build_agent_runtime(
     """Assemble the default runtime stack shared by CLI and serve."""
     from nanobot.agent.context import DefaultContextAssembler
     from nanobot.agent.loop import AgentLoop
-    from nanobot.agent.memory import FileMemoryBackend
     from nanobot.agent.memory_planner import HeuristicMemoryRetrievalPlanner
     from nanobot.agent.query_preflight import QueryPreflightPipeline
     from nanobot.agent.reference_search import (
@@ -429,7 +428,10 @@ def _build_agent_runtime(
         )
         memory_backend = memstore_backend
     else:
-        memory_backend = FileMemoryBackend(config.workspace_path)
+        raise RuntimeError(
+            "memstore is required but not enabled. "
+            "Set memstore.enabled = true in your config."
+        )
     memory_retrieval_planner = HeuristicMemoryRetrievalPlanner()
     reference_search_planner = DefaultReferenceSearchPlanner()
     reference_searcher = DefaultReferenceSearcher(

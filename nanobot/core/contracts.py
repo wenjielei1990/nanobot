@@ -163,7 +163,7 @@ class MemoryBackend(Protocol):
         """Return recent turn history from the backend's own store.
 
         Returns None to signal that the caller should fall back to the
-        session store. FileMemoryBackend relies on this default.
+        session store.
         """
         return None
 

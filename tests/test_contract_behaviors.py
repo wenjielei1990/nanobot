@@ -2,81 +2,21 @@ from __future__ import annotations
 
 from pathlib import Path
 from nanobot.agent.context import DefaultContextAssembler
-from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_planner import (
     DefaultMemoryRetrievalPlanner,
     HeuristicMemoryRetrievalPlanner,
 )
 from nanobot.core.contracts import (
-    ConsolidationState,
     MemoryItem,
     MemoryRetrievalPlan,
 )
 from nanobot.core.runtime_messages import RuntimeMessage
 
 
-class _FakeConsolidationProvider:
-    async def chat_with_retry(self, **kwargs) -> object:
-        from nanobot.providers.base import LLMResponse, ToolCallRequest
-
-        del kwargs
-        return LLMResponse(
-            content=None,
-            tool_calls=[
-                ToolCallRequest(
-                    id="call_1",
-                    name="save_memory",
-                    arguments={
-                        "history_entry": "[2026-03-27 10:00] Discussed insurance claim status.",
-                        "memory_update": "- User is tracking an insurance claim.\n",
-                    },
-                )
-            ],
-        )
-
-
 def _make_workspace(tmp_path: Path) -> Path:
     workspace = tmp_path / "workspace"
     workspace.mkdir(parents=True)
     return workspace
-
-
-async def test_memory_backend_contract_consolidates_from_consolidation_state(
-    tmp_path: Path,
-) -> None:
-    workspace = _make_workspace(tmp_path)
-    backend = FileMemoryBackend(workspace)
-    provider = _FakeConsolidationProvider()
-    state = ConsolidationState(
-        key="cli:direct",
-        messages=[
-            {
-                "role": "user",
-                "content": "Please remember that I have an insurance claim in progress.",
-                "timestamp": "2026-03-27T10:00:00",
-            },
-            {
-                "role": "assistant",
-                "content": "Understood, I will track the insurance claim context.",
-                "timestamp": "2026-03-27T10:00:01",
-            },
-        ],
-        last_consolidated=0,
-    )
-
-    result = await backend.consolidate(
-        state,
-        provider,
-        "test-model",
-        archive_all=True,
-        memory_window=50,
-    )
-
-    assert result is True
-    assert "insurance claim" in backend.read_long_term().lower()
-    assert "Discussed insurance claim status." in backend.history_file.read_text(
-        encoding="utf-8"
-    )
 
 
 def test_memory_retrieval_planner_contract_uses_l1_history_before_expanding_scope() -> (

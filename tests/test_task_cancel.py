@@ -11,7 +11,6 @@ import pytest
 
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_message_id
-from nanobot.agent.memory import FileMemoryBackend
 from nanobot.agent.memory_planner import DefaultMemoryRetrievalPlanner
 from nanobot.agent.query_preflight import QueryPreflightPipeline
 from nanobot.agent.reference_search import (
@@ -21,6 +20,17 @@ from nanobot.agent.reference_search import (
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.core.runtime_events import RuntimeEvent
+
+
+class _FakeMemoryBackend:
+    def get_turn_history(self, *, session_key, max_messages):
+        return None
+
+    def get_context_memory(self, **kwargs):
+        return []
+
+    async def ingest_turn(self, **kwargs) -> None:
+        pass
 
 
 def _make_runner():
@@ -42,7 +52,7 @@ def _make_runner():
 
     llm_options = LLMOptions(model="test-model")
     context_assembler = DefaultContextAssembler(workspace)
-    memory_backend = FileMemoryBackend(workspace)
+    memory_backend = _FakeMemoryBackend()
     memory_retrieval_planner = DefaultMemoryRetrievalPlanner()
     query_preflight_pipeline = QueryPreflightPipeline(
         memory_retrieval_planner=memory_retrieval_planner,

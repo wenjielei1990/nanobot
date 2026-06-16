@@ -2,7 +2,6 @@
 
 from nanobot.agent.context import ContextBuilder, DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
-from nanobot.agent.memory import FileMemoryBackend, MemoryStore
 from nanobot.agent.memory_planner import (
     DefaultMemoryRetrievalPlanner,
     HeuristicMemoryRetrievalPlanner,
@@ -24,9 +23,7 @@ __all__ = [
     "DefaultMemoryRetrievalPlanner",
     "DefaultReferenceSearchPlanner",
     "DefaultReferenceSearcher",
-    "FileMemoryBackend",
     "HeuristicMemoryRetrievalPlanner",
-    "MemoryStore",
     "PreparedQueryTurn",
     "QueryPreflightPipeline",
     "SkillsLoader",

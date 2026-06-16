@@ -28,7 +28,13 @@ def _make_config(tmp_path: Path):
         agents=SimpleNamespace(defaults=defaults),
         tools=tools,
         channels=SimpleNamespace(),
-        memstore=SimpleNamespace(enabled=False),
+        memstore=SimpleNamespace(
+            enabled=True,
+            db_path="/tmp/test-nanobot.db",
+            embedding_provider="ollama",
+            ollama_base_url="http://localhost:11434",
+            embedding_model="bge-m3",
+        ),
     )
 
 
@@ -59,7 +65,14 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
             "nanobot.agent.context.DefaultContextAssembler",
             return_value=context_assembler,
         ),
-        patch("nanobot.agent.memory.FileMemoryBackend", return_value=memory_backend),
+        patch(
+            "nanobot.cli.commands._make_ollama_embedding_fn", return_value=MagicMock()
+        ),
+        patch("memstore.store.MemStore"),
+        patch(
+            "nanobot.agent.memstore_memory_backend.MemstoreMemoryBackend",
+            return_value=memory_backend,
+        ),
         patch(
             "nanobot.agent.memory_planner.HeuristicMemoryRetrievalPlanner",
             return_value=memory_retrieval_planner,
@@ -131,5 +144,5 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
         subagents,
         mcp_manager,
         trace_store=trace_store,
-        memstore_backend=None,
+        memstore_backend=memory_backend,
     )
