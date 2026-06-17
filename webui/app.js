@@ -52,6 +52,11 @@ const elements = {
   debugTraceRefreshBtn: document.getElementById("debug-trace-refresh-btn"),
   debugContent: document.getElementById("debug-content"),
   debugCloseBtn: document.getElementById("debug-close-btn"),
+  debugCompressionDivider: document.getElementById("debug-compression-divider"),
+  debugCompressionSection: document.getElementById("debug-compression-section"),
+  debugCompressionRefreshBtn: document.getElementById("debug-compression-refresh-btn"),
+  debugCompressionList: document.getElementById("debug-compression-list"),
+  debugCompressionStatus: document.getElementById("debug-compression-status"),
   composerInput: document.getElementById("composer-input"),
   sendBtn: document.getElementById("send-btn"),
   imageInput: document.getElementById("image-input"),
@@ -62,6 +67,8 @@ const elements = {
 const state = loadState();
 let ws = null;
 const pendingTraceRequests = new Map();
+const compressionTracesBySession = {};
+const compressionTraceDetailById = {};
 const debugSectionViewModes = {
   Request: "raw",
   Preflight: "raw",
@@ -788,7 +795,7 @@ async function loadRecentTraces(sessionId, { force = false } = {}) {
   setTraceListStatus(sessionId, "connecting", "Loading recent traces...");
 
   try {
-    const endpoint = new URL("/debug/traces", window.location.origin);
+    const endpoint = new URL("/debug/turn_traces", window.location.origin);
     endpoint.searchParams.set("session_key", sessionId);
     endpoint.searchParams.set("limit", "50");
     const response = await fetch(endpoint, {
@@ -828,6 +835,113 @@ function refreshActiveTraceList() {
   loadRecentTraces(sessionId, { force: true }).catch(() => {
     // status is already rendered via loadRecentTraces
   });
+}
+
+async function loadCompressionTraces(sessionId, { force = false } = {}) {
+  if (!sessionId) return [];
+  if (!force && Array.isArray(compressionTracesBySession[sessionId])) {
+    return compressionTracesBySession[sessionId];
+  }
+  elements.debugCompressionStatus.textContent = "Loading...";
+  elements.debugCompressionStatus.className = "status connecting";
+  try {
+    const endpoint = new URL("/debug/compression_traces", window.location.origin);
+    endpoint.searchParams.set("session_key", sessionId);
+    endpoint.searchParams.set("limit", "20");
+    const response = await fetch(endpoint, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    const traces = Array.isArray(payload.traces) ? payload.traces : [];
+    compressionTracesBySession[sessionId] = traces;
+    elements.debugCompressionStatus.textContent = traces.length
+      ? `${traces.length} compression run${traces.length === 1 ? "" : "s"}`
+      : "No compression runs for this session.";
+    elements.debugCompressionStatus.className = "status connected";
+    return traces;
+  } catch (err) {
+    elements.debugCompressionStatus.textContent = err.message || "Failed to load.";
+    elements.debugCompressionStatus.className = "status disconnected";
+    return [];
+  }
+}
+
+async function loadCompressionTraceDetail(sessionId, compressionId) {
+  const key = `${sessionId}::${compressionId}`;
+  if (compressionTraceDetailById[key]) return compressionTraceDetailById[key];
+  try {
+    const endpoint = new URL("/debug/compression_traces/detail", window.location.origin);
+    endpoint.searchParams.set("session_key", sessionId);
+    endpoint.searchParams.set("compression_id", compressionId);
+    const response = await fetch(endpoint, {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const payload = await response.json();
+    if (payload.found && payload.trace) {
+      compressionTraceDetailById[key] = payload.trace;
+      return payload.trace;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+async function renderCompressionSection(sessionId, force = false) {
+  if (!sessionId) {
+    elements.debugCompressionDivider.classList.add("hidden");
+    elements.debugCompressionSection.classList.add("hidden");
+    return;
+  }
+  elements.debugCompressionDivider.classList.remove("hidden");
+  elements.debugCompressionSection.classList.remove("hidden");
+
+  const traces = await loadCompressionTraces(sessionId, { force });
+  elements.debugCompressionList.innerHTML = "";
+
+  if (!traces.length) return;
+
+  for (const summary of [...traces].reverse()) {
+    const id = summary.compression_id;
+    const row = document.createElement("div");
+    row.className = "compression-trace-row";
+
+    const date = typeof summary.started_at === "string" ? summary.started_at.slice(0, 16).replace("T", " ") : "?";
+    const ok = summary.success ? "✓" : "✗";
+    const okClass = summary.success ? "ok" : "err";
+    const items = typeof summary.produced_item_count === "number" ? summary.produced_item_count : "?";
+    const turns = typeof summary.target_turn_count === "number" ? summary.target_turn_count : "?";
+    const ms = typeof summary.latency_ms === "number" ? `${Math.round(summary.latency_ms)}ms` : "";
+
+    row.innerHTML = `<span class="compression-trace-status ${okClass}">${ok}</span><span class="compression-trace-label">${date} &nbsp; ${turns}→${items} items &nbsp; ${ms}</span>`;
+
+    row.addEventListener("click", async () => {
+      const already = row.nextElementSibling?.classList.contains("compression-trace-detail");
+      elements.debugCompressionList.querySelectorAll(".compression-trace-detail").forEach((el) => el.remove());
+      elements.debugCompressionList.querySelectorAll(".compression-trace-row").forEach((el) => el.classList.remove("active"));
+      if (already) return;
+      row.classList.add("active");
+      const detail = document.createElement("div");
+      detail.className = "compression-trace-detail";
+      detail.textContent = "Loading…";
+      row.after(detail);
+      const data = await loadCompressionTraceDetail(sessionId, id);
+      detail.textContent = "";
+      if (data) {
+        detail.appendChild(renderDebugObject(data));
+      } else {
+        detail.textContent = "Detail not found.";
+      }
+    });
+
+    elements.debugCompressionList.appendChild(row);
+  }
 }
 
 function renderDebugTraceNav() {
@@ -1303,6 +1417,7 @@ function renderDebugPanel() {
     renderDebugTraceNav();
     setDebugSelectionMeta(state.activeSessionId, null, null);
     showDebugPanelNote("");
+    renderCompressionSection(state.activeSessionId).catch(() => {});
     return;
   }
 
@@ -1329,6 +1444,8 @@ function renderDebugPanel() {
     ["Final Event", trace.final_event || {}],
     ["Errors", trace.errors || []],
   ];
+
+  renderCompressionSection(state.activeSessionId).catch(() => {});
 
   elements.debugContent.innerHTML = "";
   for (const [title, payload] of sections) {
@@ -2272,6 +2389,11 @@ elements.imageInput.addEventListener("change", (event) => {
   }
 });
 elements.debugTraceRefreshBtn.addEventListener("click", refreshActiveTraceList);
+elements.debugCompressionRefreshBtn.addEventListener("click", () => {
+  const sessionId = getDebugPanelSessionId();
+  if (!sessionId) return;
+  renderCompressionSection(sessionId, true).catch(() => {});
+});
 elements.debugTraceSelect.addEventListener("change", (event) => {
   const traceId = event.target.value;
   const sessionId = getDebugPanelSessionId();

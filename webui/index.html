@@ -169,6 +169,23 @@
                 <p id="debug-trace-meta" class="debug-trace-meta-line">trace: -</p>
               </section>
               <div id="debug-content" class="debug-content"></div>
+              <div id="debug-compression-divider" class="debug-trace-divider hidden" aria-hidden="true"></div>
+              <section id="debug-compression-section" class="debug-trace-nav hidden">
+                <div class="debug-trace-nav-header">
+                  <h4>Compression Traces</h4>
+                  <button
+                    id="debug-compression-refresh-btn"
+                    class="button button-subtle icon-button debug-icon-btn"
+                    type="button"
+                    aria-label="Refresh compression traces"
+                    title="Refresh"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="23 4 23 10 17 10"></polyline><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path></svg>
+                  </button>
+                </div>
+                <div id="debug-compression-list" class="debug-compression-list"></div>
+                <p id="debug-compression-status" class="status disconnected">Not loaded</p>
+              </section>
             </aside>
           </section>
 

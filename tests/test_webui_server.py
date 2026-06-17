@@ -7,10 +7,14 @@ from memstore.types import Session as MemstoreSession
 from memstore.types import SourceItem, SourceType
 
 from nanobot.core.json_trace_store import JsonTraceStore
+from nanobot.core.turn_compression_trace import TurnCompressionTrace
+from nanobot.core.turn_compression_trace_store import TurnCompressionTraceStore
 from nanobot.core.turn_trace import TurnTrace
 from nanobot.webui_server import (
     MAX_UPLOAD_BYTES,
     delete_session_payload,
+    load_compression_trace_detail_payload,
+    load_compression_traces_payload,
     load_session_payload,
     load_sessions_payload,
     load_settings_payload,
@@ -341,3 +345,97 @@ def test_load_traces_payload_requires_session_key(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match="session_key is required"):
         load_traces_payload(workspace_path=workspace, session_key="")  # type: ignore[arg-type]
+
+
+# ---------------------------------------------------------------------------
+# load_compression_traces_payload / load_compression_trace_detail_payload
+# ---------------------------------------------------------------------------
+
+
+def _write_compression_trace(
+    workspace: Path,
+    session_key: str,
+    compression_id: str,
+    success: bool = True,
+    produced_count: int = 2,
+) -> TurnCompressionTrace:
+    trace = TurnCompressionTrace(
+        session_key=session_key,
+        compression_id=compression_id,
+        model="test-model",
+        target_turns=[{"source_item_id": "s1", "messages": []}],
+        produced_items=[{"text": f"item-{i}"} for i in range(produced_count)],
+        success=success,
+        latency_ms=42.0,
+    )
+    store = TurnCompressionTraceStore(workspace)
+    store.save(trace)
+    return trace
+
+
+def test_load_compression_traces_payload_lists_recent(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    _write_compression_trace(workspace, "chat-1", "c-1", success=True)
+    _write_compression_trace(workspace, "chat-1", "c-2", success=False)
+
+    payload = load_compression_traces_payload(
+        workspace_path=workspace, session_key="chat-1"
+    )
+
+    assert payload["session_key"] == "chat-1"
+    assert payload["workspace_path"] == str(workspace)
+    ids = [t["compression_id"] for t in payload["traces"]]
+    assert "c-1" in ids
+    assert "c-2" in ids
+
+
+def test_load_compression_traces_payload_filters_by_session(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    _write_compression_trace(workspace, "chat-1", "c-1")
+    _write_compression_trace(workspace, "chat-2", "c-2")
+
+    payload = load_compression_traces_payload(
+        workspace_path=workspace, session_key="chat-1"
+    )
+
+    ids = [t["compression_id"] for t in payload["traces"]]
+    assert ids == ["c-1"]
+
+
+def test_load_compression_traces_payload_requires_session_key(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    with pytest.raises(ValueError, match="session_key is required"):
+        load_compression_traces_payload(workspace_path=workspace, session_key="")  # type: ignore[arg-type]
+
+
+def test_load_compression_traces_payload_empty_when_no_traces(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    payload = load_compression_traces_payload(
+        workspace_path=workspace, session_key="chat-1"
+    )
+    assert payload["traces"] == []
+
+
+def test_load_compression_trace_detail_returns_trace(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    _write_compression_trace(workspace, "chat-1", "c-abc", produced_count=3)
+
+    payload = load_compression_trace_detail_payload(
+        workspace_path=workspace, session_key="chat-1", compression_id="c-abc"
+    )
+
+    assert payload["found"] is True
+    assert payload["trace"]["compression_id"] == "c-abc"
+    assert payload["trace"]["session_key"] == "chat-1"
+    assert len(payload["trace"]["produced_items"]) == 3
+
+
+def test_load_compression_trace_detail_missing_returns_not_found(
+    tmp_path: Path,
+) -> None:
+    workspace = tmp_path / "workspace"
+    payload = load_compression_trace_detail_payload(
+        workspace_path=workspace, session_key="chat-1", compression_id="nonexistent"
+    )
+    assert payload["found"] is False
+    assert payload["trace"] is None

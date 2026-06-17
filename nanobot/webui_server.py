@@ -19,6 +19,7 @@ from memstore.store import MemStore
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.config.loader import get_config_path, load_config
 from nanobot.core.json_trace_store import JsonTraceStore
+from nanobot.core.turn_compression_trace_store import TurnCompressionTraceStore
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 DEFAULT_UPLOAD_DIR = Path.home() / ".nanobot" / "debug_uploads"
@@ -331,6 +332,51 @@ def load_traces_payload(
     }
 
 
+def load_compression_traces_payload(
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+    session_key: str,
+    limit: int = 20,
+) -> dict[str, object]:
+    """Load recent compression trace summaries for the debug UI."""
+    if not isinstance(session_key, str) or not session_key:
+        raise ValueError("session_key is required")
+    _, workspace = _resolve_runtime_paths(
+        config_path=config_path,
+        workspace_path=workspace_path,
+    )
+    store = TurnCompressionTraceStore(workspace)
+    return {
+        "workspace_path": str(workspace),
+        "session_key": session_key,
+        "traces": store.list_recent(session_key=session_key, limit=limit),
+    }
+
+
+def load_compression_trace_detail_payload(
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+    session_key: str,
+    compression_id: str,
+) -> dict[str, object]:
+    """Load the full detail of one compression trace."""
+    if not isinstance(session_key, str) or not session_key:
+        raise ValueError("session_key is required")
+    if not isinstance(compression_id, str) or not compression_id:
+        raise ValueError("compression_id is required")
+    _, workspace = _resolve_runtime_paths(
+        config_path=config_path,
+        workspace_path=workspace_path,
+    )
+    store = TurnCompressionTraceStore(workspace)
+    trace = store.get(session_key, compression_id)
+    if trace is None:
+        return {"found": False, "trace": None}
+    return {"found": True, "trace": trace.to_dict()}
+
+
 def delete_session_payload(
     session_key: str,
     *,
@@ -465,6 +511,46 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
             self._send_json(
                 HTTPStatus.OK,
                 load_traces_payload(session_key=session_key, limit=limit),
+            )
+            return
+        if parsed.path == "/debug/compression_traces":
+            query = parse_qs(parsed.query)
+            session_key = (query.get("session_key") or [None])[0]
+            raw_limit = (query.get("limit") or ["20"])[0]
+            if not isinstance(session_key, str) or not session_key:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": "Missing session_key"}
+                )
+                return
+            try:
+                limit = int(raw_limit)
+            except ValueError:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid limit"})
+                return
+            self._send_json(
+                HTTPStatus.OK,
+                load_compression_traces_payload(session_key=session_key, limit=limit),
+            )
+            return
+        if parsed.path == "/debug/compression_traces/detail":
+            query = parse_qs(parsed.query)
+            session_key = (query.get("session_key") or [None])[0]
+            compression_id = (query.get("compression_id") or [None])[0]
+            if not isinstance(session_key, str) or not session_key:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": "Missing session_key"}
+                )
+                return
+            if not isinstance(compression_id, str) or not compression_id:
+                self._send_json(
+                    HTTPStatus.BAD_REQUEST, {"error": "Missing compression_id"}
+                )
+                return
+            self._send_json(
+                HTTPStatus.OK,
+                load_compression_trace_detail_payload(
+                    session_key=session_key, compression_id=compression_id
+                ),
             )
             return
         if parsed.path == "/debug/sessions":
