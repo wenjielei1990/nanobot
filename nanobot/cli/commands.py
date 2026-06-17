@@ -397,6 +397,7 @@ def _build_agent_runtime(
         from memstore.store import MemStore
 
         from nanobot.agent.memstore_memory_backend import MemstoreMemoryBackend
+        from nanobot.core.turn_compression_trace_store import TurnCompressionTraceStore
 
         if config.memstore.embedding_provider == "openai_compatible":
             embedding_fn = _make_openai_compatible_embedding_fn(
@@ -425,6 +426,7 @@ def _build_agent_runtime(
             memstore_config,
             provider,
             llm_options.model or provider.get_default_model(),
+            trace_store=TurnCompressionTraceStore(config.workspace_path),
         )
         memory_backend = memstore_backend
     else:
