@@ -19,6 +19,8 @@ from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.trace_collector import TraceCollector
 from nanobot.core.trace_manager import TraceManager
+from nanobot.core.turn_compression_trace import TurnCompressionTrace
+from nanobot.core.turn_compression_trace_store import TurnCompressionTraceStore
 from nanobot.core.turn_trace import TurnTrace
 
 __all__ = [
@@ -35,6 +37,8 @@ __all__ = [
     "ReferenceSearchPlanner",
     "ReferenceSnippet",
     "TurnIngestStats",
+    "TurnCompressionTrace",
+    "TurnCompressionTraceStore",
     "RuntimeEvent",
     "RuntimeEventNormalizer",
     "RuntimeRequest",
