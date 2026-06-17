@@ -234,6 +234,8 @@ class MemstoreMemoryBackend:
         self.stop()
         if self._compression_tasks:
             await asyncio.gather(*self._compression_tasks, return_exceptions=True)
+        for session_key in list(self._queues):
+            await self._drain_session(session_key)
 
     def recover(self, session_key: str) -> None:
         """Rebuild ChatTurnQueue from persisted SourceItems after a restart.
@@ -328,7 +330,42 @@ class MemstoreMemoryBackend:
         self._compression_tasks.add(task)
         return True
 
-    async def _compress_batch_async(self, session_key: str) -> None:
+    async def _drain_session(self, session_key: str) -> None:
+        """Compress all remaining uncompressed turns without lookahead.
+
+        Called at process shutdown so that turns held back by the lookahead
+        buffer are not silently dropped.  Stops on the first LLM failure to
+        avoid retrying indefinitely.
+        """
+        queue = self._queues.get(session_key)
+        if not queue:
+            return
+        max_iters = 20
+        for _ in range(max_iters):
+            if not any(not e.compressed for e in queue):
+                break
+            result_success = await self._compress_batch_async(
+                session_key, force_drain=True
+            )
+            if not result_success:
+                logger.warning(
+                    "Drain compression failed for {}; remaining turns not compressed",
+                    session_key,
+                )
+                break
+        else:
+            remaining = sum(1 for e in queue if not e.compressed)
+            if remaining:
+                logger.warning(
+                    "drain_session gave up after {} iterations for {}; {} turns remain",
+                    max_iters,
+                    session_key,
+                    remaining,
+                )
+
+    async def _compress_batch_async(
+        self, session_key: str, *, force_drain: bool = False
+    ) -> bool:
         queue = self._get_queue(session_key)
 
         prev_entries = [e for e in queue if e.compressed][
@@ -336,7 +373,7 @@ class MemstoreMemoryBackend:
         ]
         uncompressed = [e for e in queue if not e.compressed]
 
-        lookahead_n = self._config.lookahead_turns
+        lookahead_n = 0 if force_drain else self._config.lookahead_turns
         if lookahead_n > 0:
             eligible = max(0, len(uncompressed) - lookahead_n)
             target_entries = uncompressed[
@@ -350,7 +387,7 @@ class MemstoreMemoryBackend:
             lookahead_entries = []
 
         if not target_entries:
-            return
+            return True
 
         recent_l2 = self._fetch_l2_context(session_key)
 
@@ -397,11 +434,12 @@ class MemstoreMemoryBackend:
                 )
 
         if not result.success:
-            return
+            return False
 
         for entry in target_entries:
             entry.compressed = True
         self._trim_compressed(queue)
+        return True
 
     def _fetch_l2_context(self, session_key: str) -> list[StoreMemoryItem]:
         if self._config.compress_l2_context_limit <= 0:
