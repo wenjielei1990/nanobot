@@ -334,9 +334,20 @@ class MemstoreMemoryBackend:
         prev_entries = [e for e in queue if e.compressed][
             -self._config.compress_context_turns :
         ]
-        target_entries = [e for e in queue if not e.compressed][
-            : self._config.compress_batch_size
-        ]
+        uncompressed = [e for e in queue if not e.compressed]
+
+        lookahead_n = self._config.lookahead_turns
+        if lookahead_n > 0:
+            eligible = max(0, len(uncompressed) - lookahead_n)
+            target_entries = uncompressed[
+                : min(self._config.compress_batch_size, eligible)
+            ]
+            lookahead_entries = uncompressed[
+                len(target_entries) : len(target_entries) + lookahead_n
+            ]
+        else:
+            target_entries = uncompressed[: self._config.compress_batch_size]
+            lookahead_entries = []
 
         if not target_entries:
             return
@@ -355,6 +366,10 @@ class MemstoreMemoryBackend:
                 {"source_item_id": e.source_item_id, "messages": e.messages}
                 for e in target_entries
             ],
+            lookahead_turns=[
+                {"source_item_id": e.source_item_id, "messages": e.messages}
+                for e in lookahead_entries
+            ],
             l2_context=[
                 {"id": item.id, "text": item.text, "memory_kind": item.memory_kind}
                 for item in recent_l2
@@ -362,7 +377,7 @@ class MemstoreMemoryBackend:
         )
 
         result = await self._compressor.compress(
-            session_key, prev_entries, target_entries, recent_l2
+            session_key, prev_entries, target_entries, recent_l2, lookahead_entries
         )
 
         trace.finished_at = datetime.now(timezone.utc).isoformat()
@@ -389,7 +404,7 @@ class MemstoreMemoryBackend:
         self._trim_compressed(queue)
 
     def _fetch_l2_context(self, session_key: str) -> list[StoreMemoryItem]:
-        if not self._config.l2_context_in_compress:
+        if self._config.compress_l2_context_limit <= 0:
             return []
         session_id = self._session_id_cache.get(session_key)
         if session_id is None:

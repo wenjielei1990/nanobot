@@ -165,13 +165,14 @@ class MemstoreConfig(Base):
     compress_batch_size: int = 2
     # previous compressed turns fed to LLM as context; also retained after trim
     compress_context_turns: int = 4
+    # uncompressed turns after the target batch fed as correction context [F] labels;
+    # 0 disables lookahead entirely
+    lookahead_turns: int = 0
     # force-evict oldest turn and log ERROR when queue exceeds this
     queue_hard_limit: int = 64
 
     # L2 retrieval parameters
-    # inject recent L2 memory items as extra context during compression
-    l2_context_in_compress: bool = True
-    # how many L2 items to pull as compression context
+    # how many L2 items to pull as compression context; 0 disables L2 injection
     compress_l2_context_limit: int = 8
     # if True, drop memories that cite no [C_] label (not from target turns)
     compress_require_current_citation: bool = False

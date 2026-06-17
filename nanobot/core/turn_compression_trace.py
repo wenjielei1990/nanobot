@@ -31,6 +31,8 @@ class TurnCompressionTrace:
     prev_turns: list[dict[str, Any]] = field(default_factory=list)
     # The raw conversation turns being compressed in this batch.
     target_turns: list[dict[str, Any]] = field(default_factory=list)
+    # Subsequent uncompressed turns fed as [F] correction context.
+    lookahead_turns: list[dict[str, Any]] = field(default_factory=list)
     # Existing L2 memory items injected so the LLM avoids writing duplicates.
     l2_context: list[dict[str, Any]] = field(default_factory=list)
     # Exact messages array sent to the LLM ([system, user]).

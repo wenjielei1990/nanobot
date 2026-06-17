@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import time
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 import json_repair
@@ -31,10 +31,14 @@ Within each section, items are in chronological order (earliest first).
 - Each fact must be a standalone sentence or two — no pronouns without referents.
 - Focus on decisions, preferences, facts, and important context.
 - Skip small talk and transient details.
+- If [Subsequent turns] are present, check them before finalising each fact: \
+if a subsequent turn negates or revises a fact from [Target conversation], \
+discard the wrong version and extract only the corrected fact (or nothing if \
+the whole point was retracted).
 - For each memory, list which labelled items directly informed it. \
 Omit citations if none apply.
 - Return a JSON array of objects, e.g.:
-  [{"text": "fact 1", "citations": ["C1", "T2"]}, {"text": "fact 2", "citations": [“C1”, "T1", "T2", "M1"]}]
+  [{"text": "fact 1", "citations": ["C1", "T2"]}, {"text": "fact 2", "citations": ["C1", "T1", "T2", "M1"]}]
 - Return [] if nothing is worth remembering.\
 """
 
@@ -103,6 +107,7 @@ def _build_compress_prompt(
     prev_entries: list[ChatTurnEntry],
     target_entries: list[ChatTurnEntry],
     recent_l2: list[StoreMemoryItem],
+    lookahead_entries: list[ChatTurnEntry] | None = None,
 ) -> tuple[str, dict[str, LineageRef]]:
     """Build the compression prompt and a citation label → LineageRef map.
 
@@ -110,7 +115,9 @@ def _build_compress_prompt(
       [T1]..[Tn] — prev_entries (SOURCE_ITEM), oldest first
       [M1]..[Mn] — recent L2 memory items (MEMORY_ITEM)
       [C1]..[Cn] — current target turns (SOURCE_ITEM, extractable)
+      [F1]..[Fn] — lookahead_entries (correction context only, do not extract)
     """
+    lookahead_entries = lookahead_entries or []
     parts: list[str] = []
     citation_map: dict[str, LineageRef] = {}
 
@@ -120,6 +127,10 @@ def _build_compress_prompt(
         legend.append("[T1]..[Tn] = previous turns (context only, do not extract)")
     if recent_l2:
         legend.append("[M1]..[Mn] = recent memories (context only, do not extract)")
+    if lookahead_entries:
+        legend.append(
+            "[F1]..[Fn] = subsequent turns (correction context only, do not extract)"
+        )
     parts.append("## Labels")
     parts.extend(legend)
     parts.append("")
@@ -162,6 +173,18 @@ def _build_compress_prompt(
         parts.append(f"[{label}]")
         parts.extend(turn_lines)
 
+    if lookahead_entries:
+        parts.append("")
+        parts.append("## Subsequent turns (correction context only, do not extract)")
+        for i, entry in enumerate(lookahead_entries, start=1):
+            label = f"F{i}"
+            turn_lines = []
+            for msg in entry.messages:
+                role = msg.get("role", "?").upper()
+                turn_lines.append(f"  {role}: {_extract_text(msg.get('content'), 300)}")
+            parts.append(f"[{label}]")
+            parts.extend(turn_lines)
+
     return "\n".join(parts), citation_map
 
 
@@ -202,14 +225,17 @@ class MemstoreCompressor:
         prev_entries: list[ChatTurnEntry],
         target_entries: list[ChatTurnEntry],
         recent_l2: list[StoreMemoryItem],
+        lookahead_entries: list[ChatTurnEntry] | None = None,
     ) -> CompressResult:
         """Compress target_entries into L2 MemoryItems and write them to the store.
 
         Returns a CompressResult with success=True even if the LLM extracted no
         memories. success=False means the caller should not mark entries as compressed.
+        lookahead_entries are subsequent uncompressed turns fed as [F] correction
+        context — the LLM uses them to filter out facts that were immediately revised.
         """
         prompt, citation_map = _build_compress_prompt(
-            prev_entries, target_entries, recent_l2
+            prev_entries, target_entries, recent_l2, lookahead_entries
         )
         prompt_messages: list[dict[str, Any]] = [
             {"role": "system", "content": _COMPRESS_SYSTEM_PROMPT},
@@ -251,7 +277,9 @@ class MemstoreCompressor:
                 (text, citations) for text, citations in memory_items if citations
             ]
 
-        produced = [{"text": text, "citations": citations} for text, citations in memory_items]
+        produced = [
+            {"text": text, "citations": citations} for text, citations in memory_items
+        ]
 
         if memory_items:
             store_items = [
