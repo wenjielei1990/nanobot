@@ -27,6 +27,7 @@ class MemoryItem:
     id: str | None = None
     score: float | None = None
     source: str | None = None
+    created_at: str | None = None
     metadata: dict[str, Any] = field(default_factory=dict)
 
 

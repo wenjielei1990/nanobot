@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import time
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import json_repair
@@ -163,6 +165,18 @@ def _build_compress_prompt(
     return "\n".join(parts), citation_map
 
 
+@dataclass
+class CompressResult:
+    """Structured return value from MemstoreCompressor.compress()."""
+
+    success: bool
+    prompt_messages: list[dict[str, Any]]
+    raw_llm_output: str
+    produced_items: list[dict[str, Any]]  # [{"text": ..., "citations": [...]}]
+    latency_ms: float
+    error: str | None = None
+
+
 class MemstoreCompressor:
     """Compresses a batch of ChatTurnEntries into L2 MemoryItems via LLM."""
 
@@ -188,30 +202,42 @@ class MemstoreCompressor:
         prev_entries: list[ChatTurnEntry],
         target_entries: list[ChatTurnEntry],
         recent_l2: list[StoreMemoryItem],
-    ) -> bool:
+    ) -> CompressResult:
         """Compress target_entries into L2 MemoryItems and write them to the store.
 
-        Returns True on success (even if the LLM extracted no memories),
-        False on failure — the caller should not mark entries as compressed.
+        Returns a CompressResult with success=True even if the LLM extracted no
+        memories. success=False means the caller should not mark entries as compressed.
         """
         prompt, citation_map = _build_compress_prompt(
             prev_entries, target_entries, recent_l2
         )
+        prompt_messages: list[dict[str, Any]] = [
+            {"role": "system", "content": _COMPRESS_SYSTEM_PROMPT},
+            {"role": "user", "content": prompt},
+        ]
 
+        t0 = time.monotonic()
         try:
             response = await self._provider.chat_with_retry(
-                messages=[
-                    {"role": "system", "content": _COMPRESS_SYSTEM_PROMPT},
-                    {"role": "user", "content": prompt},
-                ],
+                messages=prompt_messages,
                 model=self._model,
                 temperature=0.1,
                 max_tokens=1024,
             )
-            memory_items = _parse_memory_items(response.content or "")
-        except Exception:
+            latency_ms = (time.monotonic() - t0) * 1000
+            raw_output = response.content or ""
+            memory_items = _parse_memory_items(raw_output)
+        except Exception as exc:
+            latency_ms = (time.monotonic() - t0) * 1000
             logger.exception("Compression LLM call failed for {}", session_key)
-            return False
+            return CompressResult(
+                success=False,
+                prompt_messages=prompt_messages,
+                raw_llm_output="",
+                produced_items=[],
+                latency_ms=latency_ms,
+                error=str(exc),
+            )
 
         if self._require_current_citation:
             memory_items = [
@@ -224,6 +250,8 @@ class MemstoreCompressor:
             memory_items = [
                 (text, citations) for text, citations in memory_items if citations
             ]
+
+        produced = [{"text": text, "citations": citations} for text, citations in memory_items]
 
         if memory_items:
             store_items = [
@@ -246,9 +274,16 @@ class MemstoreCompressor:
             ]
             try:
                 self._store.add_memory_items(items=store_items)
-            except Exception:
+            except Exception as exc:
                 logger.exception("Failed to write L2 items for {}", session_key)
-                return False
+                return CompressResult(
+                    success=False,
+                    prompt_messages=prompt_messages,
+                    raw_llm_output=raw_output,
+                    produced_items=produced,
+                    latency_ms=latency_ms,
+                    error=str(exc),
+                )
 
         logger.debug(
             "Compressed {} turns → {} L2 items for {}",
@@ -256,4 +291,10 @@ class MemstoreCompressor:
             len(memory_items),
             session_key,
         )
-        return True
+        return CompressResult(
+            success=True,
+            prompt_messages=prompt_messages,
+            raw_llm_output=raw_output,
+            produced_items=produced,
+            latency_ms=latency_ms,
+        )

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import asyncio
+import uuid
 from collections import deque
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Any
 
 from loguru import logger
@@ -21,6 +23,8 @@ from nanobot.core.contracts import (
     MemoryRetrievalPlan,
     TurnIngestStats,
 )
+from nanobot.core.turn_compression_trace import TurnCompressionTrace
+from nanobot.core.turn_compression_trace_store import TurnCompressionTraceStore
 from nanobot.providers.base import LLMProvider
 
 
@@ -60,10 +64,13 @@ class MemstoreMemoryBackend:
         provider: LLMProvider,
         model: str,
         user_id: str = "local",
+        trace_store: TurnCompressionTraceStore | None = None,
     ) -> None:
         self._store = store
         self._config = config
+        self._model = model
         self._user_id = user_id
+        self._trace_store = trace_store
         self._queues: dict[str, deque[ChatTurnEntry]] = {}
         self._compression_tasks: set[asyncio.Task] = set()
         self._compressing: set[str] = set()
@@ -169,6 +176,7 @@ class MemstoreMemoryBackend:
                 id=r.item.id,
                 score=r.score,
                 source=r.item.memory_kind,
+                created_at=r.item.created_at,
             )
             for r in results
         ]
@@ -334,10 +342,46 @@ class MemstoreMemoryBackend:
             return
 
         recent_l2 = self._fetch_l2_context(session_key)
-        success = await self._compressor.compress(
+
+        trace = TurnCompressionTrace(
+            session_key=session_key,
+            compression_id=str(uuid.uuid4()),
+            model=self._model,
+            prev_turns=[
+                {"source_item_id": e.source_item_id, "messages": e.messages}
+                for e in prev_entries
+            ],
+            target_turns=[
+                {"source_item_id": e.source_item_id, "messages": e.messages}
+                for e in target_entries
+            ],
+            l2_context=[
+                {"id": item.id, "text": item.text, "memory_kind": item.memory_kind}
+                for item in recent_l2
+            ],
+        )
+
+        result = await self._compressor.compress(
             session_key, prev_entries, target_entries, recent_l2
         )
-        if not success:
+
+        trace.finished_at = datetime.now(timezone.utc).isoformat()
+        trace.prompt_messages = result.prompt_messages
+        trace.raw_llm_output = result.raw_llm_output
+        trace.produced_items = result.produced_items
+        trace.latency_ms = result.latency_ms
+        trace.success = result.success
+        trace.error = result.error
+
+        if self._trace_store is not None:
+            try:
+                self._trace_store.save(trace)
+            except Exception:
+                logger.warning(
+                    "Failed to save TurnCompressionTrace for {}", session_key
+                )
+
+        if not result.success:
             return
 
         for entry in target_entries:

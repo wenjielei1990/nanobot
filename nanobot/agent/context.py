@@ -30,12 +30,17 @@ class DefaultContextAssembler:
         """Render external memory items into the current prompt shape."""
         if external_memory is None:
             return ""
-        items = [
-            item.text.strip()
-            for item in external_memory
-            if item.text and item.text.strip()
-        ]
-        return "\n\n".join(items)
+        rendered = []
+        for item in external_memory:
+            text = item.text.strip() if item.text else ""
+            if not text:
+                continue
+            if item.created_at:
+                date = item.created_at[:10]
+                rendered.append(f"[{date}] {text}")
+            else:
+                rendered.append(text)
+        return "\n\n".join(rendered)
 
     @staticmethod
     def _format_reference_snippets(

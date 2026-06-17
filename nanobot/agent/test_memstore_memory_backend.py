@@ -12,6 +12,7 @@ from memstore.types import (
 )
 from memstore.types import MemoryItem as StoreMemoryItem
 
+from nanobot.agent.memstore_compressor import CompressResult
 from nanobot.agent.memstore_memory_backend import (
     ChatTurnEntry,
     MemstoreMemoryBackend,
@@ -356,7 +357,7 @@ def test_capabilities_includes_expected_features():
 @pytest.mark.asyncio
 async def test_compress_batch_marks_entries_compressed():
     backend, _ = _make_backend(compress_batch_size=2, compress_context_turns=4)
-    backend._compressor.compress = AsyncMock(return_value=True)
+    backend._compressor.compress = AsyncMock(return_value=CompressResult(success=True, prompt_messages=[], raw_llm_output="", produced_items=[], latency_ms=0.0))
 
     queue = backend._get_queue("s1")
     for i in range(4):
@@ -373,7 +374,7 @@ async def test_compress_batch_marks_entries_compressed():
 @pytest.mark.asyncio
 async def test_compress_batch_trims_old_compressed_entries():
     backend, _ = _make_backend(compress_batch_size=2, compress_context_turns=2)
-    backend._compressor.compress = AsyncMock(return_value=True)
+    backend._compressor.compress = AsyncMock(return_value=CompressResult(success=True, prompt_messages=[], raw_llm_output="", produced_items=[], latency_ms=0.0))
 
     queue = backend._get_queue("s1")
     for i in range(3):
@@ -393,7 +394,7 @@ async def test_compress_batch_trims_old_compressed_entries():
 @pytest.mark.asyncio
 async def test_compress_batch_skips_marking_on_compressor_failure():
     backend, _ = _make_backend(compress_batch_size=2)
-    backend._compressor.compress = AsyncMock(return_value=False)
+    backend._compressor.compress = AsyncMock(return_value=CompressResult(success=False, prompt_messages=[], raw_llm_output="", produced_items=[], latency_ms=0.0, error="fail"))
 
     queue = backend._get_queue("s1")
     queue.append(_make_entry([_user_msg("m0")]))
@@ -407,7 +408,7 @@ async def test_compress_batch_skips_marking_on_compressor_failure():
 @pytest.mark.asyncio
 async def test_compress_batch_passes_prev_and_target_to_compressor():
     backend, _ = _make_backend(compress_batch_size=2, compress_context_turns=1)
-    backend._compressor.compress = AsyncMock(return_value=True)
+    backend._compressor.compress = AsyncMock(return_value=CompressResult(success=True, prompt_messages=[], raw_llm_output="", produced_items=[], latency_ms=0.0))
 
     queue = backend._get_queue("s1")
     prev_entry = _make_entry([_user_msg("prev")], compressed=True)
@@ -539,7 +540,7 @@ async def test_maybe_trigger_compression_launches_task():
     import asyncio
 
     backend, _ = _make_backend(compress_trigger_turns=2, compress_batch_size=2)
-    backend._compressor.compress = AsyncMock(return_value=True)
+    backend._compressor.compress = AsyncMock(return_value=CompressResult(success=True, prompt_messages=[], raw_llm_output="", produced_items=[], latency_ms=0.0))
 
     queue = backend._get_queue("s1")
     for i in range(3):
@@ -557,7 +558,7 @@ async def test_maybe_trigger_compression_launches_task():
 @pytest.mark.asyncio
 async def test_maybe_trigger_compression_no_duplicate_task():
     backend, _ = _make_backend(compress_trigger_turns=2)
-    backend._compressor.compress = AsyncMock(return_value=True)
+    backend._compressor.compress = AsyncMock(return_value=CompressResult(success=True, prompt_messages=[], raw_llm_output="", produced_items=[], latency_ms=0.0))
 
     queue = backend._get_queue("s1")
     for i in range(3):

@@ -204,7 +204,7 @@ async def test_compress_calls_llm_and_writes_l2_items():
 
     result = await compressor.compress("s1", [], target, [])
 
-    assert result is True
+    assert result.success is True
     store.add_memory_items.assert_called_once()
     items = store.add_memory_items.call_args.kwargs["items"]
     assert len(items) == 2
@@ -248,7 +248,7 @@ async def test_compress_empty_llm_response_returns_true_without_writing():
 
     result = await compressor.compress("s1", [], target, [])
 
-    assert result is True
+    assert result.success is True
     store.add_memory_items.assert_not_called()
 
 
@@ -262,7 +262,7 @@ async def test_compress_llm_failure_returns_false():
 
     result = await compressor.compress("s1", [], target, [])
 
-    assert result is False
+    assert result.success is False
     store.add_memory_items.assert_not_called()
 
 
@@ -352,4 +352,4 @@ async def test_compress_store_failure_returns_false():
 
     result = await compressor.compress("s1", [], target, [])
 
-    assert result is False
+    assert result.success is False
