@@ -34,6 +34,7 @@ def _make_config(tmp_path: Path):
             embedding_provider="ollama",
             ollama_base_url="http://localhost:11434",
             embedding_model="bge-m3",
+            compression_model="",
         ),
     )
 
@@ -66,7 +67,7 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
             return_value=context_assembler,
         ),
         patch(
-            "nanobot.cli.commands._make_ollama_embedding_fn", return_value=MagicMock()
+            "nanobot.agent.embedding.build_embedding_fn", return_value=MagicMock()
         ),
         patch("memstore.store.MemStore"),
         patch(

@@ -305,63 +305,6 @@ def _make_llm_options(config: Config):
     )
 
 
-def _make_openai_compatible_embedding_fn(api_base: str, api_key: str, model: str):
-    """Return an OpenAI-compatible EmbeddingFn, or None if the endpoint is unreachable.
-
-    Works with OpenAI, SiliconFlow, and any other service that implements
-    POST /embeddings with the standard request/response shape.
-    """
-    import httpx
-    from loguru import logger
-
-    def _embed(text: str) -> list[float]:
-        resp = httpx.post(
-            f"{api_base.rstrip('/')}/embeddings",
-            headers={"Authorization": f"Bearer {api_key}"},
-            json={"model": model, "input": text},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        return resp.json()["data"][0]["embedding"]
-
-    try:
-        _embed("probe")
-        logger.info("Remote embedding ready (model={}, base={})", model, api_base)
-        return _embed
-    except Exception as exc:
-        logger.error(
-            "Remote embedding unavailable (model={}, base={}): {}", model, api_base, exc
-        )
-        return None
-
-
-def _make_ollama_embedding_fn(base_url: str, model: str):
-    """Return an Ollama-backed EmbeddingFn, or None if Ollama is unreachable.
-
-    Probes Ollama once at startup. If the probe fails (Ollama not running or
-    model not pulled), logs an error and returns None — the caller will raise.
-    """
-    import httpx
-    from loguru import logger
-
-    def _embed(text: str) -> list[float]:
-        resp = httpx.post(
-            f"{base_url}/api/embeddings",
-            json={"model": model, "prompt": text},
-            timeout=30,
-        )
-        resp.raise_for_status()
-        return resp.json()["embedding"]
-
-    try:
-        _embed("probe")
-        logger.info("Ollama embedding ready (model={})", model)
-        return _embed
-    except Exception as exc:
-        logger.error("Ollama embedding unavailable (model={}): {}", model, exc)
-        return None
-
-
 def _build_agent_runtime(
     config: Config,
     *,
@@ -396,20 +339,11 @@ def _build_agent_runtime(
     if config.memstore.enabled:
         from memstore.store import MemStore
 
+        from nanobot.agent.embedding import build_embedding_fn
         from nanobot.agent.memstore_memory_backend import MemstoreMemoryBackend
         from nanobot.core.turn_compression_trace_store import TurnCompressionTraceStore
 
-        if config.memstore.embedding_provider == "openai_compatible":
-            embedding_fn = _make_openai_compatible_embedding_fn(
-                config.memstore.embedding_api_base,
-                config.memstore.embedding_api_key,
-                config.memstore.embedding_model,
-            )
-        else:
-            embedding_fn = _make_ollama_embedding_fn(
-                config.memstore.ollama_base_url,
-                config.memstore.embedding_model,
-            )
+        embedding_fn = build_embedding_fn(config.memstore)
         if embedding_fn is None:
             raise RuntimeError(
                 "memstore is enabled but the embedding service is unavailable. "
@@ -421,11 +355,13 @@ def _build_agent_runtime(
             embedding_model=config.memstore.embedding_model,
         )
         memstore_config = config.memstore
+        agent_model = llm_options.model or provider.get_default_model()
+        compression_model = memstore_config.compression_model or agent_model
         memstore_backend = MemstoreMemoryBackend(
             _store,
             memstore_config,
             provider,
-            llm_options.model or provider.get_default_model(),
+            compression_model,
             trace_store=TurnCompressionTraceStore(config.workspace_path),
         )
         memory_backend = memstore_backend
@@ -464,6 +400,8 @@ def _build_agent_runtime(
         brave_api_key=config.tools.web.search.api_key or None,
         web_proxy=config.tools.web.proxy or None,
         cron_service=cron,
+        memory_store=_store,
+        memory_user_id="local",
     )
 
     mcp_manager = McpManager(config.tools.mcp_servers, tools)

@@ -3,7 +3,7 @@
 from pathlib import Path
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 from pydantic.alias_generators import to_camel
 from pydantic_settings import BaseSettings
 
@@ -158,7 +158,9 @@ class MemstoreConfig(Base):
     enabled: bool = False
     db_path: str = "~/.nanobot/workspace/memory.db"
 
-    # ChatTurnQueue compression parameters
+    # --- Compression ---
+    # LLM used for turn compression; empty string falls back to the agent model
+    compression_model: str = ""
     # trigger async compression when uncompressed turns exceed this
     compress_trigger_turns: int = 8
     # turns to compress per batch; 1 means compress every turn
@@ -167,19 +169,24 @@ class MemstoreConfig(Base):
     compress_context_turns: int = 4
     # uncompressed turns after the target batch fed as correction context [F] labels;
     # 0 disables lookahead entirely
-    lookahead_turns: int = 0
+    lookahead_turns: int = 1
     # force-evict oldest turn and log ERROR when queue exceeds this
     queue_hard_limit: int = 64
-
-    # L2 retrieval parameters
-    # how many L2 items to pull as compression context; 0 disables L2 injection
+    # existing L2 memories from this session fed to the compression LLM as context
+    # so it avoids writing duplicate facts; 0 disables L2 injection during compression
     compress_l2_context_limit: int = 8
     # if True, drop memories that cite no [C_] label (not from target turns)
     compress_require_current_citation: bool = False
     # if True, drop memories with no citations at all (empty contributing_items)
     compress_require_any_citation: bool = False
+
+    # --- Search ---
+    # number of L2 memories retrieved from the vector store to inject into agent context
+    # when answering a user query (get_context_memory)
     l2_top_k: int = 8
-    search_mode: str = "hybrid"  # "hybrid" (vector + FTS5) or "vector" (vector only)
+    # retrieval strategy: "hybrid" combines vector similarity with FTS5 keyword search;
+    # "vector" uses vector similarity only
+    search_mode: str = "hybrid"
 
     # Embedding configuration
     embedding_model: str = "bge-m3"
@@ -193,6 +200,25 @@ class MemstoreConfig(Base):
     # Misc
     # truncate tool results before storing in SourceItem
     tool_result_max_chars: int = 500
+
+    @model_validator(mode="after")
+    def _validate_queue_params(self) -> "MemstoreConfig":
+        min_trigger = self.compress_batch_size + self.lookahead_turns
+        if self.compress_trigger_turns < min_trigger:
+            raise ValueError(
+                f"compress_trigger_turns ({self.compress_trigger_turns}) must be >= "
+                f"compress_batch_size + lookahead_turns ({min_trigger})"
+            )
+        min_hard_limit = self.compress_trigger_turns + self.compress_context_turns + 1
+        if (
+            self.queue_hard_limit
+            <= self.compress_trigger_turns + self.compress_context_turns
+        ):
+            raise ValueError(
+                f"queue_hard_limit ({self.queue_hard_limit}) must be > "
+                f"compress_trigger_turns + compress_context_turns ({min_hard_limit - 1})"
+            )
+        return self
 
 
 class Config(BaseSettings):
