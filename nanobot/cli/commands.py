@@ -339,7 +339,7 @@ def _build_agent_runtime(
     if config.memstore.enabled:
         from memstore.store import MemStore
 
-        from nanobot.agent.embedding import build_embedding_fn
+        from nanobot.agent.embedding import build_embedding_fn, build_fts5_tokenizer_fn
         from nanobot.agent.memstore_memory_backend import MemstoreMemoryBackend
         from nanobot.core.turn_compression_trace_store import TurnCompressionTraceStore
 
@@ -353,6 +353,7 @@ def _build_agent_runtime(
             Path(config.memstore.db_path).expanduser(),
             embedding_fn=embedding_fn,
             embedding_model=config.memstore.embedding_model,
+            tokenizer_fn=build_fts5_tokenizer_fn(config.memstore),
         )
         memstore_config = config.memstore
         agent_model = llm_options.model or provider.get_default_model()

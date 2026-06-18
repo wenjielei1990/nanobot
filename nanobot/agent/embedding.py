@@ -1,8 +1,9 @@
-"""Embedding function builders for the memstore memory backend."""
+"""Embedding and tokenizer builders for the memstore memory backend."""
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Callable
+from collections.abc import Callable, Iterable
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from nanobot.config.schema import MemstoreConfig
@@ -10,6 +11,26 @@ if TYPE_CHECKING:
 from loguru import logger
 
 EmbeddingFn = Callable[[str], list[float]]
+TokenizerFn = Callable[[str], Iterable[str]]
+
+
+def build_fts5_tokenizer_fn(config: "MemstoreConfig") -> TokenizerFn | None:
+    """Return a tokenizer function for FTS5 indexing, or None to use FTS5 defaults.
+
+    "jieba" uses jieba.cut_for_search, which significantly improves CJK search
+    quality by segmenting Chinese text into meaningful tokens before indexing.
+    "none" falls back to FTS5's built-in unicode61 tokenizer.
+    """
+    if config.tokenizer == "none":
+        return None
+    try:
+        import jieba
+
+        logger.info("Using jieba tokenizer for FTS5 indexing")
+        return jieba.cut_for_search
+    except ImportError:
+        logger.warning("jieba not installed; falling back to FTS5 unicode61 tokenizer")
+        return None
 
 
 def build_embedding_fn(config: "MemstoreConfig") -> EmbeddingFn | None:

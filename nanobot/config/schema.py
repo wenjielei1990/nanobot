@@ -188,6 +188,10 @@ class MemstoreConfig(Base):
     # "vector" uses vector similarity only
     search_mode: str = "hybrid"
 
+    # Tokenizer for FTS5 indexing — improves CJK search quality
+    # "jieba" uses jieba.cut_for_search; "none" falls back to FTS5 unicode61
+    tokenizer: str = "jieba"
+
     # Embedding configuration
     embedding_model: str = "bge-m3"
     embedding_provider: str = "ollama"  # "ollama" or "openai_compatible"

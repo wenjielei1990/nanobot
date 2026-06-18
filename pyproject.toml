@@ -35,6 +35,7 @@ dependencies = [
     "chardet>=3.0.2,<6.0.0",
     "openai>=2.8.0",
     "memstore",
+    "jieba>=0.42.1",
 ]
 
 [project.optional-dependencies]

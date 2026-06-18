@@ -35,6 +35,7 @@ def _make_config(tmp_path: Path):
             ollama_base_url="http://localhost:11434",
             embedding_model="bge-m3",
             compression_model="",
+            tokenizer="jieba",
         ),
     )
 
