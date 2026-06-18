@@ -331,11 +331,10 @@ class MemstoreMemoryBackend:
         return True
 
     async def _drain_session(self, session_key: str) -> None:
-        """Compress all remaining uncompressed turns without lookahead.
+        """Compress all remaining uncompressed turns at session close.
 
-        Called at process shutdown so that turns held back by the lookahead
-        buffer are not silently dropped.  Stops on the first LLM failure to
-        avoid retrying indefinitely.
+        Lookahead context is used where available; the last batch naturally has
+        no lookahead when no turns follow it.  Stops on the first LLM failure.
         """
         queue = self._queues.get(session_key)
         if not queue:
@@ -344,9 +343,7 @@ class MemstoreMemoryBackend:
         for _ in range(max_iters):
             if not any(not e.compressed for e in queue):
                 break
-            result_success = await self._compress_batch_async(
-                session_key, force_drain=True
-            )
+            result_success = await self._compress_batch_async(session_key)
             if not result_success:
                 logger.warning(
                     "Drain compression failed for {}; remaining turns not compressed",
@@ -363,9 +360,7 @@ class MemstoreMemoryBackend:
                     remaining,
                 )
 
-    async def _compress_batch_async(
-        self, session_key: str, *, force_drain: bool = False
-    ) -> bool:
+    async def _compress_batch_async(self, session_key: str) -> bool:
         queue = self._get_queue(session_key)
 
         prev_entries = [e for e in queue if e.compressed][
@@ -373,18 +368,9 @@ class MemstoreMemoryBackend:
         ]
         uncompressed = [e for e in queue if not e.compressed]
 
-        lookahead_n = 0 if force_drain else self._config.lookahead_turns
-        if lookahead_n > 0:
-            eligible = max(0, len(uncompressed) - lookahead_n)
-            target_entries = uncompressed[
-                : min(self._config.compress_batch_size, eligible)
-            ]
-            lookahead_entries = uncompressed[
-                len(target_entries) : len(target_entries) + lookahead_n
-            ]
-        else:
-            target_entries = uncompressed[: self._config.compress_batch_size]
-            lookahead_entries = []
+        batch = self._config.compress_batch_size
+        target_entries = uncompressed[:batch]
+        lookahead_entries = uncompressed[batch : batch + self._config.lookahead_turns]
 
         if not target_entries:
             return True

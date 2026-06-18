@@ -31,6 +31,7 @@ def _make_backend(
     compress_trigger_turns: int = 8,
     compress_batch_size: int = 2,
     compress_context_turns: int = 4,
+    lookahead_turns: int = 0,
     queue_hard_limit: int = 64,
     l2_top_k: int = 5,
     tool_result_max_chars: int = 20,
@@ -49,6 +50,7 @@ def _make_backend(
         compress_trigger_turns=compress_trigger_turns,
         compress_batch_size=compress_batch_size,
         compress_context_turns=compress_context_turns,
+        lookahead_turns=lookahead_turns,
         queue_hard_limit=queue_hard_limit,
         l2_top_k=l2_top_k,
         tool_result_max_chars=tool_result_max_chars,
@@ -223,7 +225,10 @@ def test_ingest_turn_empty_is_noop():
 
 
 def test_check_emergency_no_action_under_limit():
-    backend, _ = _make_backend(queue_hard_limit=4)
+    # queue_hard_limit=4 → compress_trigger_turns+compress_context_turns must be < 4
+    backend, _ = _make_backend(
+        queue_hard_limit=4, compress_trigger_turns=2, compress_context_turns=1
+    )
     queue = backend._get_queue("s1")
     for _ in range(4):
         queue.append(_make_entry([_user_msg("x")]))
@@ -233,7 +238,10 @@ def test_check_emergency_no_action_under_limit():
 
 
 def test_check_emergency_evicts_oldest_when_over_limit():
-    backend, _ = _make_backend(queue_hard_limit=3)
+    # queue_hard_limit=3 → compress_trigger_turns+compress_context_turns must be < 3
+    backend, _ = _make_backend(
+        queue_hard_limit=3, compress_trigger_turns=2, compress_context_turns=0
+    )
     queue = backend._get_queue("s1")
     for i in range(4):
         queue.append(_make_entry([_user_msg(f"msg{i}")]))
@@ -245,7 +253,13 @@ def test_check_emergency_evicts_oldest_when_over_limit():
 
 
 def test_check_emergency_evicts_compressed_from_front():
-    backend, _ = _make_backend(queue_hard_limit=2)
+    # queue_hard_limit=2 → use minimal compress params
+    backend, _ = _make_backend(
+        queue_hard_limit=2,
+        compress_trigger_turns=1,
+        compress_batch_size=1,
+        compress_context_turns=0,
+    )
     queue = backend._get_queue("s1")
     queue.append(_make_entry([_user_msg("oldest")], compressed=True))
     queue.append(_make_entry([_user_msg("mid")], compressed=False))
@@ -258,7 +272,12 @@ def test_check_emergency_evicts_compressed_from_front():
 
 
 def test_check_emergency_logs_error():
-    backend, _ = _make_backend(queue_hard_limit=2)
+    backend, _ = _make_backend(
+        queue_hard_limit=2,
+        compress_trigger_turns=1,
+        compress_batch_size=1,
+        compress_context_turns=0,
+    )
     queue = backend._get_queue("s1")
     for i in range(3):
         queue.append(_make_entry([_user_msg(f"m{i}")]))
@@ -617,3 +636,175 @@ async def test_maybe_trigger_compression_no_duplicate_task():
     task_count = len(backend._compression_tasks)
     backend._maybe_trigger_compression("s1", queue)  # already compressing
     assert len(backend._compression_tasks) == task_count
+
+
+# ---------------------------------------------------------------------------
+# _drain_session
+# ---------------------------------------------------------------------------
+
+
+def _ok_compress_result() -> CompressResult:
+    return CompressResult(
+        success=True,
+        prompt_messages=[],
+        raw_llm_output="",
+        produced_items=[],
+        latency_ms=0.0,
+    )
+
+
+def _fail_compress_result() -> CompressResult:
+    return CompressResult(
+        success=False,
+        prompt_messages=[],
+        raw_llm_output="",
+        produced_items=[],
+        latency_ms=0.0,
+        error="fail",
+    )
+
+
+@pytest.mark.asyncio
+async def test_drain_session_no_queue_is_noop():
+    backend, _ = _make_backend()
+    # session "unknown" has no queue — must not raise
+    await backend._drain_session("unknown")
+
+
+@pytest.mark.asyncio
+async def test_drain_session_already_compressed_skips_compressor():
+    backend, _ = _make_backend(compress_batch_size=2)
+    backend._compressor.compress = AsyncMock(return_value=_ok_compress_result())
+    queue = backend._get_queue("s1")
+    for i in range(3):
+        queue.append(_make_entry([_user_msg(f"m{i}")], compressed=True))
+
+    await backend._drain_session("s1")
+
+    backend._compressor.compress.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_drain_session_compresses_all_turns():
+    backend, _ = _make_backend(compress_batch_size=2, lookahead_turns=0)
+    backend._compressor.compress = AsyncMock(return_value=_ok_compress_result())
+    queue = backend._get_queue("s1")
+    for i in range(6):
+        queue.append(_make_entry([_user_msg(f"m{i}")]))
+
+    await backend._drain_session("s1")
+
+    assert all(e.compressed for e in queue)
+
+
+@pytest.mark.asyncio
+async def test_drain_session_last_batch_has_no_lookahead():
+    """Simulates a realistic drain: 8 turns, batch=2, lookahead=1, prev_context=3, l2_context=2.
+
+    Expected batches:
+      call 1: prev=[],         target=[m0,m1], lookahead=[m2], l2=[fact0,fact1]
+      call 2: prev=[m0,m1],    target=[m2,m3], lookahead=[m4], l2=[fact0,fact1]
+      call 3: prev=[m1,m2,m3], target=[m4,m5], lookahead=[m6], l2=[fact0,fact1]
+      call 4: prev=[m3,m4,m5], target=[m6,m7], lookahead=[],   l2=[fact0,fact1]  ← last batch
+    """
+    backend, store = _make_backend(
+        compress_batch_size=2,
+        lookahead_turns=1,
+        compress_context_turns=3,
+        compress_l2_context_limit=2,
+    )
+
+    # _fetch_l2_context looks up session_id from this cache; normally populated by ingest_turn
+    backend._session_id_cache["s1"] = "uuid-test-session"
+
+    l2_item_0 = StoreMemoryItem(
+        user_id="u1", source_item_id="x", memory_kind="fact", text="fact0"
+    )
+    l2_item_1 = StoreMemoryItem(
+        user_id="u1", source_item_id="x", memory_kind="fact", text="fact1"
+    )
+    store.list_memory_items.return_value = [l2_item_0, l2_item_1]
+
+    def _text(entries: list) -> list[str]:
+        return [e.messages[0]["content"] for e in entries]
+
+    def _l2_text(items: list) -> list[str]:
+        return [item.text for item in items]
+
+    captured: list[dict] = []
+
+    async def _capture(session_key, prev, target, l2, lookahead):
+        captured.append(
+            {
+                "prev": _text(prev),
+                "target": _text(target),
+                "lookahead": _text(lookahead),
+                "l2": _l2_text(l2),
+            }
+        )
+        return _ok_compress_result()
+
+    backend._compressor.compress = _capture
+    queue = backend._get_queue("s1")
+    for i in range(8):
+        queue.append(_make_entry([_user_msg(f"m{i}")]))
+
+    await backend._drain_session("s1")
+
+    assert all(e.compressed for e in queue)
+    assert len(captured) == 4
+    l2_expected = ["fact0", "fact1"]
+    assert captured[0] == {
+        "prev": [],
+        "target": ["m0", "m1"],
+        "lookahead": ["m2"],
+        "l2": l2_expected,
+    }
+    assert captured[1] == {
+        "prev": ["m0", "m1"],
+        "target": ["m2", "m3"],
+        "lookahead": ["m4"],
+        "l2": l2_expected,
+    }
+    assert captured[2] == {
+        "prev": ["m1", "m2", "m3"],
+        "target": ["m4", "m5"],
+        "lookahead": ["m6"],
+        "l2": l2_expected,
+    }
+    assert captured[3] == {
+        "prev": ["m3", "m4", "m5"],
+        "target": ["m6", "m7"],
+        "lookahead": [],
+        "l2": l2_expected,
+    }
+
+
+@pytest.mark.asyncio
+async def test_drain_session_stops_on_compression_failure():
+    backend, _ = _make_backend(compress_batch_size=2)
+    backend._compressor.compress = AsyncMock(return_value=_fail_compress_result())
+    queue = backend._get_queue("s1")
+    for i in range(4):
+        queue.append(_make_entry([_user_msg(f"m{i}")]))
+
+    await backend._drain_session("s1")
+
+    assert not any(e.compressed for e in queue)
+
+
+@pytest.mark.asyncio
+async def test_drain_session_max_iters_logs_warning():
+    backend, _ = _make_backend(compress_batch_size=2)
+    queue = backend._get_queue("s1")
+    for i in range(4):
+        queue.append(_make_entry([_user_msg(f"m{i}")]))
+
+    # Return True but never mark entries compressed → loop runs to max_iters
+    with patch.object(
+        backend, "_compress_batch_async", new=AsyncMock(return_value=True)
+    ):
+        with patch("nanobot.agent.memstore_memory_backend.logger") as mock_logger:
+            await backend._drain_session("s1")
+            warning_calls = [c[0][0] for c in mock_logger.warning.call_args_list]
+            assert any("gave up" in msg for msg in warning_calls)
