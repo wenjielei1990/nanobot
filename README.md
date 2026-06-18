@@ -444,6 +444,19 @@ Two embedding providers are supported — **local via Ollama** (default) and **r
 
 > Embedding is required when memstore is enabled. If the embedding service is unreachable at startup, nanobot will exit with an error.
 
+When using the default Ollama embedding, make sure Ollama is running before starting nanobot:
+
+```bash
+# Check if Ollama is already running
+curl -s http://localhost:11434
+
+# Start Ollama (if not running)
+ollama serve
+
+# Pull the default embedding model (first-time setup)
+ollama pull bge-m3
+```
+
 ---
 
 ## Multiple Instances

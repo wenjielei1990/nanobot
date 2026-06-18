@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 from nanobot.agent.tools.registry import ToolRegistry
 
 if TYPE_CHECKING:
+    from memstore.protocol import MemStoreProtocol
+
     from nanobot.agent.subagent import SubagentManager
     from nanobot.bus.queue import MessageBus
     from nanobot.config.schema import ExecToolConfig
@@ -22,6 +24,8 @@ def build_default_tools(
     brave_api_key: str | None = None,
     web_proxy: str | None = None,
     cron_service: "CronService | None" = None,
+    memory_store: "MemStoreProtocol | None" = None,
+    memory_user_id: str = "local",
 ) -> ToolRegistry:
     """Build and configure the default set of tools for the agent."""
     from nanobot.agent.tools.cron import CronTool
@@ -70,5 +74,10 @@ def build_default_tools(
 
     if cron_service is not None:
         registry.register(CronTool(cron_service))
+
+    if memory_store is not None:
+        from nanobot.agent.tools.memory import SearchMemoryTool
+
+        registry.register(SearchMemoryTool(memory_store, memory_user_id))
 
     return registry
