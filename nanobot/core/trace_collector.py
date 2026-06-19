@@ -246,7 +246,7 @@ class TraceCollector:
                 "iteration": iteration,
                 "tool_call_id": tool_call.id,
                 "tool_name": tool_call.name,
-                "arguments_preview": _preview_value(tool_call.arguments),
+                "arguments": tool_call.arguments,
                 "duration_ms": round(duration_ms, 2),
                 "ok": error is None,
                 "result_preview": _preview_value(result) if error is None else "",

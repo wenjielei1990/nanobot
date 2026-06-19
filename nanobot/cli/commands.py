@@ -9,6 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+# Expose repo root so skills can reference bundled scripts via $NANOBOT_ROOT
+os.environ.setdefault("NANOBOT_ROOT", str(Path(__file__).parent.parent.parent))
+
 # Force UTF-8 encoding for Windows console
 if sys.platform == "win32":
     if sys.stdout.encoding != "utf-8":

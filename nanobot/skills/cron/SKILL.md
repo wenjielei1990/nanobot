@@ -5,7 +5,19 @@ description: Schedule reminders and recurring tasks.
 
 # Cron
 
-Use the `cron` tool to schedule reminders or recurring tasks.
+Use the `cron` tool to schedule **agent-executed automated tasks** — things the agent should run repeatedly or once in the background.
+
+## When to use cron vs. Apple Calendar
+
+| Situation | Use |
+|---|---|
+| User wants an appointment, event, or activity on their calendar | **cal.py** (Apple Calendar) |
+| User wants a reminder tied to a calendar event | **cal.py `--alarm N`** |
+| User wants a standalone reminder with no associated event | **cal.py** (create a simple event) |
+| Agent should perform a task automatically (check something, send a report, run a script) | **cron** |
+| Recurring automated job (daily digest, periodic check) | **cron** |
+
+**Never use cron just to notify the user of a time-based reminder** — that belongs in Apple Calendar.
 
 ## Three Modes
 
