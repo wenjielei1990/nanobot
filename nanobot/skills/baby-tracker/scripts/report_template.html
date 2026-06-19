@@ -1,0 +1,341 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>宝宝活动记录</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+* { box-sizing: border-box; margin: 0; padding: 0; }
+body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f1f5f9; color: #1e293b; padding: 24px; }
+h1 { font-size: 1.4rem; font-weight: 700; }
+.subtitle { color: #94a3b8; font-size: 0.8rem; margin-top: 2px; margin-bottom: 20px; }
+.range-selector { display: flex; gap: 8px; margin-bottom: 24px; flex-wrap: wrap; }
+.range-btn {
+  padding: 7px 20px; border-radius: 999px; border: 1.5px solid #e2e8f0;
+  background: white; color: #475569; cursor: pointer; font-size: 0.85rem;
+  transition: all 0.15s; font-weight: 500;
+}
+.range-btn.active { background: #1e293b; color: white; border-color: #1e293b; }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 12px; margin-bottom: 24px; }
+.card { background: white; border-radius: 14px; padding: 16px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+.card-label { font-size: 0.72rem; color: #64748b; margin-bottom: 6px; font-weight: 500; text-transform: uppercase; letter-spacing: 0.03em; }
+.card-value { font-size: 1.6rem; font-weight: 700; line-height: 1; }
+.card-unit { font-size: 0.75rem; color: #94a3b8; margin-left: 2px; }
+.card.alert { border-left: 3px solid #ef4444; }
+.card.alert .card-value { color: #ef4444; }
+.charts { display: grid; grid-template-columns: 1fr; gap: 16px; }
+.chart-card { background: white; border-radius: 14px; padding: 20px; box-shadow: 0 1px 3px rgba(0,0,0,0.06); }
+.chart-title { font-size: 0.85rem; font-weight: 600; color: #475569; margin-bottom: 14px; }
+.chart-wrap { position: relative; height: 200px; }
+.no-data { text-align: center; color: #94a3b8; font-size: 0.85rem; padding: 40px 0; }
+@media (min-width: 640px) {
+  .charts { grid-template-columns: 1fr 1fr; }
+}
+</style>
+</head>
+<body>
+
+<h1>宝宝活动记录</h1>
+<p class="subtitle">生成时间：__GENERATED_AT__</p>
+
+<div class="range-selector">
+  <button class="range-btn" data-range="24h">过去 24 小时</button>
+  <button class="range-btn" data-range="7d">过去 7 天</button>
+  <button class="range-btn" data-range="30d">过去 30 天</button>
+</div>
+
+<div class="cards" id="cards"></div>
+
+<div class="charts">
+  <div class="chart-card">
+    <div class="chart-title">喂奶次数</div>
+    <div class="chart-wrap"><canvas id="feedingChart"></canvas></div>
+  </div>
+  <div class="chart-card">
+    <div class="chart-title">换尿布次数</div>
+    <div class="chart-wrap"><canvas id="diaperChart"></canvas></div>
+  </div>
+  <div class="chart-card">
+    <div class="chart-title">喂奶量 / 时长</div>
+    <div class="chart-wrap"><canvas id="volumeChart"></canvas></div>
+  </div>
+</div>
+
+<script>
+const ALL_DATA = __DATA_JSON__;
+const INITIAL_RANGE = '__INITIAL_RANGE__';
+
+const COLORS = {
+  direct:   '#6366f1',
+  bottle_bm:'#a5b4fc',
+  formula:  '#f97316',
+  pee:      '#fbbf24',
+  poop:     '#92400e',
+  both:     '#d97706',
+  dry:      '#e2e8f0',
+};
+
+let charts = {};
+
+// ── time helpers ──────────────────────────────────────────────────────────────
+
+function getCutoff(range) {
+  const now = Date.now();
+  if (range === '24h') return new Date(now - 24 * 3600 * 1000);
+  if (range === '7d')  return new Date(now - 7  * 24 * 3600 * 1000);
+  return new Date(now - 30 * 24 * 3600 * 1000);
+}
+
+function filterData(range) {
+  const cutoff = getCutoff(range);
+  return ALL_DATA.filter(r => new Date(r.timestamp) >= cutoff);
+}
+
+function getBuckets(range) {
+  const now = new Date();
+  if (range === '24h') {
+    const start = getCutoff('24h');
+    return Array.from({ length: 24 }, (_, i) => {
+      const t = new Date(start.getTime() + i * 3600 * 1000);
+      const next = new Date(t.getTime() + 3600 * 1000);
+      return {
+        label: `${String(t.getHours()).padStart(2,'0')}:00`,
+        from: t,
+        to: next,
+      };
+    });
+  }
+  const days = range === '7d' ? 7 : 30;
+  return Array.from({ length: days }, (_, i) => {
+    const d = new Date(now);
+    d.setDate(d.getDate() - (days - 1 - i));
+    d.setHours(0, 0, 0, 0);
+    const next = new Date(d);
+    next.setDate(next.getDate() + 1);
+    return {
+      label: `${d.getMonth()+1}/${d.getDate()}`,
+      from: d,
+      to: next,
+    };
+  });
+}
+
+function bucket(records, buckets) {
+  return buckets.map(b => records.filter(r => {
+    const t = new Date(r.timestamp);
+    return t >= b.from && t < b.to;
+  }));
+}
+
+// ── summary cards ─────────────────────────────────────────────────────────────
+
+function renderCards(data) {
+  const feedings = data.filter(r => r.type === 'feeding');
+  const diapers  = data.filter(r => r.type === 'diaper');
+
+  const totalFeeds = feedings.length;
+  const formulaML = feedings
+    .filter(r => r.feeding_type === 'formula' || (r.feeding_type === 'mixed' && r.amount_ml))
+    .reduce((s, r) => s + (r.amount_ml || 0), 0);
+  const bottleBMML = feedings
+    .filter(r => r.feeding_method === 'bottle' && r.feeding_type === 'breastmilk')
+    .reduce((s, r) => s + (r.amount_ml || 0), 0);
+  const directMin = feedings
+    .filter(r => r.feeding_method === 'direct')
+    .reduce((s, r) => s + (r.duration_left_min || 0) + (r.duration_right_min || 0), 0);
+
+  let avgInterval = '—';
+  if (feedings.length >= 2) {
+    const sorted = [...feedings].sort((a, b) => a.timestamp.localeCompare(b.timestamp));
+    const intervals = [];
+    for (let i = 1; i < sorted.length; i++) {
+      intervals.push(new Date(sorted[i].timestamp) - new Date(sorted[i-1].timestamp));
+    }
+    const avgMs = intervals.reduce((a, b) => a + b, 0) / intervals.length;
+    const h = Math.floor(avgMs / 3600000);
+    const m = Math.round((avgMs % 3600000) / 60000);
+    avgInterval = h > 0 ? `${h}h${m}m` : `${m}m`;
+  }
+
+  const poopCount = diapers.filter(r => r.content === 'poop' || r.content === 'both').length;
+  const anomalies = diapers.filter(r => ['black', 'red'].includes(r.color));
+
+  const cards = [
+    { label: '喂奶次数', value: totalFeeds, unit: '次' },
+    { label: '平均间隔', value: avgInterval, unit: '' },
+    { label: '配方奶', value: formulaML, unit: 'ml' },
+    { label: '瓶喂母乳', value: bottleBMML, unit: 'ml' },
+    { label: '亲喂时长', value: directMin, unit: 'min' },
+    { label: '换尿布', value: diapers.length, unit: '次' },
+    { label: '大便次数', value: poopCount, unit: '次' },
+  ];
+
+  let html = cards.map(c =>
+    `<div class="card">
+      <div class="card-label">${c.label}</div>
+      <div class="card-value">${c.value}<span class="card-unit">${c.unit}</span></div>
+    </div>`
+  ).join('');
+
+  if (anomalies.length > 0) {
+    html += `<div class="card alert">
+      <div class="card-label">⚠️ 异常大便</div>
+      <div class="card-value">${anomalies.length}<span class="card-unit">次</span></div>
+    </div>`;
+  }
+
+  document.getElementById('cards').innerHTML = html;
+}
+
+// ── charts ────────────────────────────────────────────────────────────────────
+
+function destroyAll() {
+  Object.values(charts).forEach(c => c.destroy());
+  charts = {};
+}
+
+function renderFeedingChart(data, buckets) {
+  const bucketed = bucket(data.filter(r => r.type === 'feeding'), buckets);
+  const labels = buckets.map(b => b.label);
+
+  charts.feeding = new Chart(document.getElementById('feedingChart'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: '亲喂',
+          data: bucketed.map(b => b.filter(r => r.feeding_method === 'direct').length),
+          backgroundColor: COLORS.direct,
+        },
+        {
+          label: '瓶喂母乳',
+          data: bucketed.map(b => b.filter(r => r.feeding_method === 'bottle' && r.feeding_type === 'breastmilk').length),
+          backgroundColor: COLORS.bottle_bm,
+        },
+        {
+          label: '配方奶',
+          data: bucketed.map(b => b.filter(r => r.feeding_type === 'formula').length),
+          backgroundColor: COLORS.formula,
+        },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } },
+      scales: {
+        x: { stacked: true, ticks: { font: { size: 10 }, maxRotation: 45 } },
+        y: { stacked: true, beginAtZero: true, ticks: { stepSize: 1 } },
+      },
+    },
+  });
+}
+
+function renderDiaperChart(data, buckets) {
+  const bucketed = bucket(data.filter(r => r.type === 'diaper'), buckets);
+  const labels = buckets.map(b => b.label);
+
+  charts.diaper = new Chart(document.getElementById('diaperChart'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: '尿',
+          data: bucketed.map(b => b.filter(r => r.content === 'pee').length),
+          backgroundColor: COLORS.pee,
+        },
+        {
+          label: '便',
+          data: bucketed.map(b => b.filter(r => r.content === 'poop').length),
+          backgroundColor: COLORS.poop,
+        },
+        {
+          label: '尿+便',
+          data: bucketed.map(b => b.filter(r => r.content === 'both').length),
+          backgroundColor: COLORS.both,
+        },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } },
+      scales: {
+        x: { stacked: true, ticks: { font: { size: 10 }, maxRotation: 45 } },
+        y: { stacked: true, beginAtZero: true, ticks: { stepSize: 1 } },
+      },
+    },
+  });
+}
+
+function renderVolumeChart(data, buckets) {
+  const feedings = data.filter(r => r.type === 'feeding');
+  const bucketed = bucket(feedings, buckets);
+  const labels = buckets.map(b => b.label);
+
+  charts.volume = new Chart(document.getElementById('volumeChart'), {
+    type: 'bar',
+    data: {
+      labels,
+      datasets: [
+        {
+          label: '配方奶 (ml)',
+          data: bucketed.map(b => b.filter(r => r.feeding_type === 'formula').reduce((s, r) => s + (r.amount_ml || 0), 0)),
+          backgroundColor: COLORS.formula,
+          yAxisID: 'yML',
+        },
+        {
+          label: '瓶喂母乳 (ml)',
+          data: bucketed.map(b => b.filter(r => r.feeding_method === 'bottle' && r.feeding_type === 'breastmilk').reduce((s, r) => s + (r.amount_ml || 0), 0)),
+          backgroundColor: COLORS.bottle_bm,
+          yAxisID: 'yML',
+        },
+        {
+          label: '亲喂 (min)',
+          data: bucketed.map(b => b.filter(r => r.feeding_method === 'direct').reduce((s, r) => s + (r.duration_left_min || 0) + (r.duration_right_min || 0), 0)),
+          backgroundColor: COLORS.direct,
+          yAxisID: 'yMin',
+        },
+      ],
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false,
+      plugins: { legend: { position: 'bottom', labels: { boxWidth: 12, font: { size: 11 } } } },
+      scales: {
+        x: { ticks: { font: { size: 10 }, maxRotation: 45 } },
+        yML:  { beginAtZero: true, position: 'left',  title: { display: true, text: 'ml',  font: { size: 10 } } },
+        yMin: { beginAtZero: true, position: 'right', title: { display: true, text: 'min', font: { size: 10 } }, grid: { drawOnChartArea: false } },
+      },
+    },
+  });
+}
+
+// ── main render ───────────────────────────────────────────────────────────────
+
+function render(range) {
+  destroyAll();
+  const data = filterData(range);
+  const buckets = getBuckets(range);
+  renderCards(data);
+  renderFeedingChart(data, buckets);
+  renderDiaperChart(data, buckets);
+  renderVolumeChart(data, buckets);
+}
+
+// ── init ──────────────────────────────────────────────────────────────────────
+
+document.querySelectorAll('.range-btn').forEach(btn => {
+  btn.addEventListener('click', () => {
+    document.querySelectorAll('.range-btn').forEach(b => b.classList.remove('active'));
+    btn.classList.add('active');
+    render(btn.dataset.range);
+  });
+});
+
+const initialBtn = document.querySelector(`[data-range="${INITIAL_RANGE}"]`);
+if (initialBtn) initialBtn.classList.add('active');
+render(INITIAL_RANGE);
+</script>
+</body>
+</html>
