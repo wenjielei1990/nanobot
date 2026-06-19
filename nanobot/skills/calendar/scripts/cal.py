@@ -61,7 +61,11 @@ tell application "Calendar"
   repeat with c in every calendar
     set evts to (every event of c whose start date >= startDate and start date <= endDate)
     repeat with e in evts
-      set resultStr to resultStr & name of c & " | " & summary of e & " | " & (start date of e as string) & " | " & (end date of e as string) & "\\n"
+      set noteStr to ""
+      try
+        set noteStr to description of e
+      end try
+      set resultStr to resultStr & name of c & " | " & summary of e & " | " & (start date of e as string) & " | " & (end date of e as string) & " | notes:" & noteStr & "\\n"
     end repeat
   end repeat
   return resultStr
