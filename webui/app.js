@@ -59,6 +59,7 @@ const elements = {
   debugCompressionStatus: document.getElementById("debug-compression-status"),
   composerInput: document.getElementById("composer-input"),
   sendBtn: document.getElementById("send-btn"),
+  voiceBtn: document.getElementById("voice-btn"),
   imageInput: document.getElementById("image-input"),
   attachmentPreview: document.getElementById("attachment-preview"),
   messageTemplate: document.getElementById("message-template"),
@@ -2357,6 +2358,139 @@ function handleImageSelection(files) {
   }));
   renderAttachmentPreview();
 }
+
+// ---------------------------------------------------------------------------
+// Voice recording
+// ---------------------------------------------------------------------------
+
+const VOICE_MAX_MS = 60_000;
+let _voiceState = "IDLE";
+let _voiceRecorder = null;
+let _voiceStream = null;
+let _voiceChunks = [];
+let _voiceTimeout = null;
+
+const _VOICE_PLACEHOLDER_DEFAULT = "Type a message for nanobot...";
+const _VOICE_PLACEHOLDERS = {
+  RECORDING: "录音中，点击按钮停止...",
+  TRANSCRIBING: "正在转写语音，请稍候...",
+};
+
+function _setVoiceState(next) {
+  _voiceState = next;
+  elements.voiceBtn.classList.toggle("recording", next === "RECORDING");
+  elements.voiceBtn.classList.toggle("transcribing", next === "TRANSCRIBING");
+  elements.voiceBtn.disabled = next === "TRANSCRIBING";
+  elements.voiceBtn.title =
+    next === "RECORDING" ? "Stop recording" : "Voice input";
+  elements.voiceBtn.setAttribute(
+    "aria-label",
+    next === "RECORDING" ? "Stop recording" : "Voice input",
+  );
+  elements.composerInput.placeholder =
+    _VOICE_PLACEHOLDERS[next] ?? _VOICE_PLACEHOLDER_DEFAULT;
+}
+
+function _showVoiceError(message) {
+  elements.composerInput.placeholder = `⚠ ${message}`;
+  window.setTimeout(() => {
+    elements.composerInput.placeholder =
+      _VOICE_PLACEHOLDERS[_voiceState] ?? _VOICE_PLACEHOLDER_DEFAULT;
+  }, 3500);
+}
+
+function _stopVoiceStream() {
+  if (_voiceStream) {
+    for (const track of _voiceStream.getTracks()) track.stop();
+    _voiceStream = null;
+  }
+}
+
+async function _transcribeChunks() {
+  _setVoiceState("TRANSCRIBING");
+  if (!_voiceChunks.length) {
+    _showVoiceError("未录到音频");
+    _setVoiceState("IDLE");
+    return;
+  }
+  const mimeType = _voiceChunks[0]?.type || "audio/webm";
+  const blob = new Blob(_voiceChunks, { type: mimeType });
+  _voiceChunks = [];
+  try {
+    const response = await fetch("/voice/transcribe", {
+      method: "POST",
+      headers: { "Content-Type": mimeType },
+      body: blob,
+    });
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({}));
+      throw new Error(payload.error || `转写失败 (${response.status})`);
+    }
+    const { text } = await response.json();
+    if (!text || !text.trim()) {
+      _showVoiceError("未识别到内容");
+    } else {
+      elements.composerInput.value = text.trim();
+      elements.composerInput.focus();
+    }
+  } catch (err) {
+    _showVoiceError(err.message || "转写失败");
+  } finally {
+    _setVoiceState("IDLE");
+    _voiceRecorder = null;
+  }
+}
+
+function _stopRecording() {
+  if (_voiceTimeout) {
+    clearTimeout(_voiceTimeout);
+    _voiceTimeout = null;
+  }
+  if (_voiceRecorder && _voiceRecorder.state !== "inactive") {
+    _voiceRecorder.stop();
+  }
+}
+
+async function _startRecording() {
+  try {
+    _voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch (err) {
+    _showVoiceError(
+      err.name === "NotAllowedError" ? "麦克风权限被拒绝" : "无法访问麦克风",
+    );
+    return;
+  }
+
+  _voiceChunks = [];
+  _voiceRecorder = new MediaRecorder(_voiceStream);
+
+  _voiceRecorder.addEventListener("dataavailable", (e) => {
+    if (e.data.size > 0) _voiceChunks.push(e.data);
+  });
+
+  _voiceRecorder.addEventListener("stop", () => {
+    _stopVoiceStream();
+    _transcribeChunks().catch((err) => {
+      _showVoiceError(err.message || "转写失败");
+      _setVoiceState("IDLE");
+    });
+  });
+
+  _voiceRecorder.start();
+  _setVoiceState("RECORDING");
+  _voiceTimeout = setTimeout(_stopRecording, VOICE_MAX_MS);
+}
+
+elements.voiceBtn.addEventListener("click", () => {
+  if (_voiceState === "IDLE") {
+    _startRecording().catch((err) => {
+      _showVoiceError(err.message || "录音失败");
+      _setVoiceState("IDLE");
+    });
+  } else if (_voiceState === "RECORDING") {
+    _stopRecording();
+  }
+});
 
 elements.newChatBtn.addEventListener("click", createChat);
 elements.traceToggleBtn.addEventListener("click", toggleActiveSessionTrace);

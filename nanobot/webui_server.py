@@ -6,6 +6,7 @@ import argparse
 import json
 import mimetypes
 import os
+import tempfile
 from functools import partial
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -22,12 +23,23 @@ from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.turn_compression_trace_store import TurnCompressionTraceStore
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
+MAX_AUDIO_BYTES = 25 * 1024 * 1024
 DEFAULT_UPLOAD_DIR = Path.home() / ".nanobot" / "debug_uploads"
 ALLOWED_IMAGE_TYPES: Mapping[str, str] = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
     "image/gif": ".gif",
     "image/webp": ".webp",
+}
+_AUDIO_SUFFIX_MAP: Mapping[str, str] = {
+    "audio/webm": ".webm",
+    "audio/mp4": ".mp4",
+    "audio/mpeg": ".mp3",
+    "audio/mp3": ".mp3",
+    "audio/wav": ".wav",
+    "audio/ogg": ".ogg",
+    "audio/x-m4a": ".m4a",
+    "audio/m4a": ".m4a",
 }
 _SENSITIVE_KEY_MARKERS = (
     "api_key",
@@ -421,8 +433,53 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
         self._upload_dir = upload_dir
         super().__init__(*args, directory=str(ui_root), **kwargs)
 
+    def _handle_transcribe(self) -> None:
+        length_header = self.headers.get("Content-Length")
+        try:
+            content_length = int(length_header or "0")
+        except ValueError:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
+            return
+        if content_length <= 0:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Empty audio"})
+            return
+        if content_length > MAX_AUDIO_BYTES:
+            self._send_json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                {"error": "Audio too large (max 25 MB)"},
+            )
+            return
+
+        content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip()
+        body = self.rfile.read(content_length)
+        suffix = _AUDIO_SUFFIX_MAP.get(content_type, ".webm")
+
+        tmp_path = Path(tempfile.mktemp(suffix=suffix))
+        try:
+            tmp_path.write_bytes(body)
+            from nanobot.voice.stt import transcribe
+
+            config = load_config()
+            api_key: str = ""
+            openai_cfg = getattr(config.providers, "openai", None)
+            if openai_cfg:
+                api_key = openai_cfg.api_key or ""
+            if not api_key:
+                api_key = os.environ.get("OPENAI_API_KEY", "")
+            text = transcribe(tmp_path, provider="openai", api_key=api_key)
+        except Exception as exc:
+            self._send_json(HTTPStatus.INTERNAL_SERVER_ERROR, {"error": str(exc)})
+            return
+        finally:
+            tmp_path.unlink(missing_ok=True)
+
+        self._send_json(HTTPStatus.OK, {"text": text})
+
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
+        if parsed.path == "/voice/transcribe":
+            self._handle_transcribe()
+            return
         if parsed.path != "/debug/upload":
             self.send_error(HTTPStatus.NOT_FOUND, "Unknown endpoint")
             return
