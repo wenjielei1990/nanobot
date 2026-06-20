@@ -10,7 +10,7 @@ def test_runtime_event_to_outbound_message_only_emits_canonical_event_type() -> 
             event_type="turn.complete",
             channel="cli",
             chat_id="chat-1",
-            metadata={"trace_id": "trace-1"},
+            trace_id="trace-1",
         )
     )
 

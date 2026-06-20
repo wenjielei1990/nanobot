@@ -186,6 +186,7 @@ class MemstoreMemoryBackend:
         *,
         session_key: str,
         messages: list[dict[str, Any]],
+        source_item_metadata: dict[str, Any] | None = None,
     ) -> TurnIngestStats:
         if not messages:
             return TurnIngestStats(
@@ -203,6 +204,7 @@ class MemstoreMemoryBackend:
             user_id=self._user_id,
             session_id=session_id,
             content=truncated,
+            metadata=source_item_metadata or {},
         )
         self._store.append_source_item(source_item)
 

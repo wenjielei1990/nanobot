@@ -30,6 +30,7 @@ from nanobot.agent.context_vars import (
 )
 from nanobot.agent.dispatcher import CommandDispatcher
 from nanobot.agent.loop import AgentLoop
+from nanobot.agent.query_preflight import PreflightAbortError
 from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.json_trace_store import JsonTraceStore
@@ -152,7 +153,9 @@ class AgentRunner:
             channel=request.channel,
             chat_id=request.chat_id,
             content="",
-            metadata=dict(request.metadata or {}),
+            turn_id=request.turn_id,
+            trace_id=request.trace_id,
+            seq=request.seq,
         )
 
     def _make_bus_progress_callback(
@@ -165,8 +168,6 @@ class AgentRunner:
             if request.is_system:
                 return
 
-            meta = dict(request.metadata or {})
-            meta["_tool_hint"] = tool_hint
             await self._bus.publish_outbound(
                 RuntimeEventNormalizer.to_outbound_message(
                     RuntimeEvent(
@@ -174,7 +175,10 @@ class AgentRunner:
                         channel=request.channel,
                         chat_id=request.chat_id,
                         content=content,
-                        metadata=meta,
+                        turn_id=request.turn_id,
+                        trace_id=request.trace_id,
+                        seq=request.seq,
+                        tool_hint=tool_hint,
                     )
                 )
             )
@@ -359,6 +363,20 @@ class AgentRunner:
         except asyncio.CancelledError:
             logger.info("Task cancelled for session {}", msg.session_key)
             raise
+        except PreflightAbortError as exc:
+            logger.info("Preflight aborted for session {}: {}", msg.session_key, exc)
+            error_event = RuntimeEvent(
+                event_type="error",
+                channel=request.channel,
+                chat_id=request.chat_id,
+                content=str(exc),
+            )
+            self.trace_manager.record_error(trace_collector, str(exc))
+            self.trace_manager.finish(trace_collector, error_event)
+            await self._bus.publish_outbound(
+                RuntimeEventNormalizer.to_outbound_message(error_event)
+            )
+            return
         except Exception:
             logger.exception("Error processing message for session {}", msg.session_key)
             self.trace_manager.record_error(

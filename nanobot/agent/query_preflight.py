@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from pathlib import Path
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -24,16 +24,45 @@ from nanobot.core.contracts import (
 )
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.core.runtime_request import RuntimeRequest
+from nanobot.voice.utils import is_audio_path
 
 if TYPE_CHECKING:
     from nanobot.core.trace_collector import TraceCollector
+
+
+class PreflightAbortError(Exception):
+    """Raised when preflight detects a condition that makes the turn unrunnable.
+
+    The message is user-facing and will be sent back to the client as-is.
+    """
+
+
+@dataclass
+class PreflightTrace:
+    """Debug/observability snapshot of a single preflight pipeline run."""
+
+    stages: list[str] = field(default_factory=list)
+    timings_ms: dict[str, float] = field(default_factory=dict)
+    history_count: int = 0
+    query_sketch: dict[str, Any] | None = None
+    reasoning_hint: str | None = None
+    view_hint: str | None = None
+    memory_retrieval_plan_mode: str | None = None
+    memory_retrieval_plan_top_k: int | None = None
+    external_memory_count: int = 0
+    reference_search_level: str | None = None
+    reference_search_knowledge_scope: str | None = None
+    reference_search_source_types: list[str] = field(default_factory=list)
+    reference_search_query_mode: str | None = None
+    reference_plan_enriched: bool = False
+    reference_snippet_count: int = 0
+    runtime_message_count: int = 0
 
 
 @dataclass
 class QueryPreflightInput:
     """Immutable inputs for query-time context preparation."""
 
-    session: Any
     request: RuntimeRequest
     memory_window: int
 
@@ -49,14 +78,14 @@ class QueryPreflightState:
     reference_search_plan: ReferenceSearchPlan | None = None
     reference_snippets: list[ReferenceSnippet] = field(default_factory=list)
     runtime_messages: list[RuntimeMessage] = field(default_factory=list)
-    metadata: dict[str, Any] = field(default_factory=lambda: {"stages": []})
+    trace: PreflightTrace = field(default_factory=PreflightTrace)
+    transcribed_content: str | None = None
 
 
 @dataclass
 class PreparedQueryTurn:
     """Ready-to-run query turn after preflight preparation."""
 
-    session: Any
     session_key: str
     history: list[dict[str, Any]]
     query_sketch: QuerySketch | None
@@ -65,7 +94,8 @@ class PreparedQueryTurn:
     reference_search_plan: ReferenceSearchPlan | None
     reference_snippets: list[ReferenceSnippet]
     runtime_messages: list[RuntimeMessage]
-    metadata: dict[str, Any] = field(default_factory=dict)
+    transcription: str | None = None
+    trace: PreflightTrace = field(default_factory=PreflightTrace)
 
 
 class QueryPreflightPipeline:
@@ -90,21 +120,62 @@ class QueryPreflightPipeline:
         self.memory_window = memory_window
         self.query_sketcher = query_sketcher or DefaultQuerySketcher()
 
+    def _run_voice_transcription_stage(
+        self,
+        preflight_input: QueryPreflightInput,
+        state: QueryPreflightState,
+    ) -> None:
+        """Transcribe audio media into text before context assembly."""
+        if preflight_input.request.client_input_mode != "voice":
+            return
+        audio_paths = [
+            m for m in (preflight_input.request.media or []) if is_audio_path(m)
+        ]
+        if not audio_paths:
+            return
+
+        from nanobot.config.loader import load_config
+        from nanobot.voice.stt import transcribe
+
+        config = load_config()
+        api_key: str = ""
+        openai_cfg = getattr(config.providers, "openai", None)
+        if openai_cfg:
+            api_key = openai_cfg.api_key or ""
+        if not api_key:
+            import os
+
+            api_key = os.environ.get("OPENAI_API_KEY", "")
+
+        text = transcribe(Path(audio_paths[0]), provider="openai", api_key=api_key)
+        state.transcribed_content = text.strip()
+
     def prepare(
         self,
         *,
-        session: Any,
         request: RuntimeRequest,
         trace_collector: "TraceCollector | None" = None,
     ) -> PreparedQueryTurn:
         """Prepare the full set of runtime inputs for a single query turn."""
         preflight_input = QueryPreflightInput(
-            session=session,
             request=request,
             memory_window=self.memory_window,
         )
         state = QueryPreflightState()
 
+        self._run_timed_stage(
+            "voice_transcription",
+            self._run_voice_transcription_stage,
+            preflight_input,
+            state,
+        )
+        effective_text = state.transcribed_content or preflight_input.request.content
+        if not effective_text or not effective_text.strip():
+            raise PreflightAbortError(
+                "Nothing to process — the message is empty."
+                if not preflight_input.request.media
+                else "Nothing recognized — please try speaking again."
+            )
         self._run_timed_stage(
             "session_snapshot", self._run_session_snapshot_stage, preflight_input, state
         )
@@ -146,7 +217,6 @@ class QueryPreflightPipeline:
         )
 
         prepared_turn = PreparedQueryTurn(
-            session=preflight_input.session,
             session_key=preflight_input.request.session_key,
             history=list(state.history),
             query_sketch=state.query_sketch,
@@ -155,7 +225,8 @@ class QueryPreflightPipeline:
             reference_search_plan=state.reference_search_plan,
             reference_snippets=list(state.reference_snippets),
             runtime_messages=list(state.runtime_messages),
-            metadata=dict(state.metadata),
+            transcription=state.transcribed_content,
+            trace=state.trace,
         )
         if trace_collector is not None:
             trace_collector.record_preflight(prepared_turn)
@@ -170,12 +241,8 @@ class QueryPreflightPipeline:
     ) -> None:
         start = perf_counter()
         fn(preflight_input, state)
-        stages = state.metadata.setdefault("stages", [])
-        if isinstance(stages, list):
-            stages.append(stage_name)
-        timings = state.metadata.setdefault("timings_ms", {})
-        if isinstance(timings, dict):
-            timings[stage_name] = round((perf_counter() - start) * 1000, 3)
+        state.trace.stages.append(stage_name)
+        state.trace.timings_ms[stage_name] = round((perf_counter() - start) * 1000, 3)
 
     def _run_session_snapshot_stage(
         self,
@@ -187,7 +254,7 @@ class QueryPreflightPipeline:
             max_messages=preflight_input.memory_window,
         )
         state.history = turn_history or []
-        state.metadata["history_count"] = len(state.history)
+        state.trace.history_count = len(state.history)
 
     def _run_query_sketch_stage(
         self,
@@ -199,7 +266,7 @@ class QueryPreflightPipeline:
             l1_history=state.history,
         )
         sketch = state.query_sketch
-        state.metadata["query_sketch"] = {
+        state.trace.query_sketch = {
             "knowledge_scope": sketch.knowledge_scope,
             "evidence_mode": sketch.evidence_mode,
             "view_hint": sketch.view_hint,
@@ -213,8 +280,8 @@ class QueryPreflightPipeline:
             "routing_confidence": sketch.routing_confidence,
             "metadata": dict(sketch.metadata),
         }
-        state.metadata["reasoning_hint"] = sketch.reasoning_hint
-        state.metadata["view_hint"] = sketch.view_hint
+        state.trace.reasoning_hint = sketch.reasoning_hint
+        state.trace.view_hint = sketch.view_hint
 
     def _run_memory_retrieval_planning_stage(
         self,
@@ -228,12 +295,8 @@ class QueryPreflightPipeline:
             query_sketch=state.query_sketch,
         )
         if state.memory_retrieval_plan is not None:
-            state.metadata["memory_retrieval_plan_mode"] = (
-                state.memory_retrieval_plan.mode
-            )
-            state.metadata["memory_retrieval_plan_top_k"] = (
-                state.memory_retrieval_plan.top_k
-            )
+            state.trace.memory_retrieval_plan_mode = state.memory_retrieval_plan.mode
+            state.trace.memory_retrieval_plan_top_k = state.memory_retrieval_plan.top_k
 
     def _run_external_memory_fetch_stage(
         self,
@@ -246,7 +309,7 @@ class QueryPreflightPipeline:
             l1_history=state.history,
             plan=state.memory_retrieval_plan,
         )
-        state.metadata["external_memory_count"] = len(state.external_memory)
+        state.trace.external_memory_count = len(state.external_memory)
 
     def _run_reference_search_planning_stage(
         self,
@@ -260,16 +323,10 @@ class QueryPreflightPipeline:
             query_sketch=state.query_sketch,
         )
         if state.reference_search_plan is not None:
-            state.metadata["reference_search_level"] = state.reference_search_plan.level
-            state.metadata["reference_search_knowledge_scope"] = (
-                state.reference_search_plan.knowledge_scope
-            )
-            state.metadata["reference_search_source_types"] = list(
-                state.reference_search_plan.source_types
-            )
-            state.metadata["reference_search_query_mode"] = (
-                state.reference_search_plan.query_mode
-            )
+            state.trace.reference_search_level = state.reference_search_plan.level
+            state.trace.reference_search_knowledge_scope = state.reference_search_plan.knowledge_scope
+            state.trace.reference_search_source_types = list(state.reference_search_plan.source_types)
+            state.trace.reference_search_query_mode = state.reference_search_plan.query_mode
 
     def _run_reference_plan_enrichment_stage(
         self,
@@ -284,7 +341,7 @@ class QueryPreflightPipeline:
             memory_retrieval_plan=state.memory_retrieval_plan,
             external_memory=state.external_memory,
         )
-        state.metadata["reference_plan_enriched"] = True
+        state.trace.reference_plan_enriched = True
 
     def _run_reference_search_stage(
         self,
@@ -294,7 +351,7 @@ class QueryPreflightPipeline:
         plan = state.reference_search_plan
         if plan is None or plan.level == "none":
             state.reference_snippets = []
-            state.metadata["reference_snippet_count"] = 0
+            state.trace.reference_snippet_count = 0
             return
         state.reference_snippets = self.reference_searcher.search(
             session_key=preflight_input.request.session_key,
@@ -302,28 +359,33 @@ class QueryPreflightPipeline:
             l1_history=state.history,
             plan=plan,
         )
-        state.metadata["reference_snippet_count"] = len(state.reference_snippets)
+        state.trace.reference_snippet_count = len(state.reference_snippets)
 
     def _run_context_assembly_stage(
         self,
         preflight_input: QueryPreflightInput,
         state: QueryPreflightState,
     ) -> None:
-        meta = preflight_input.request.metadata or {}
-        _ts_str = meta.get("client_timestamp")
+        req = preflight_input.request
         user_ctx = UserContext(
-            timestamp=datetime.fromisoformat(_ts_str) if _ts_str else None,
-            timezone=meta.get("client_timezone") or None,
-            location=meta.get("client_location") or None,
-            input_mode=meta.get("client_input_mode") or None,
+            timestamp=req.timestamp,
+            timezone=req.client_timezone,
+            location=req.client_location,
+            input_mode=req.client_input_mode,
         )
+        current_message = state.transcribed_content or preflight_input.request.content
+        # Strip audio files from media when transcription succeeded — the LLM only sees text.
+        raw_media = preflight_input.request.media or []
+        media_for_llm = (
+            [m for m in raw_media if not is_audio_path(m)]
+            if state.transcribed_content
+            else raw_media
+        ) or None
         state.runtime_messages = self.context_assembler.build_runtime_messages(
             history=state.history,
-            current_message=preflight_input.request.content,
+            current_message=current_message,
             current_message_id=preflight_input.request.message_id,
-            media=preflight_input.request.media
-            if preflight_input.request.media
-            else None,
+            media=media_for_llm,
             channel=preflight_input.request.channel,
             chat_id=preflight_input.request.chat_id,
             external_memory=state.external_memory,
@@ -331,4 +393,4 @@ class QueryPreflightPipeline:
             reference_snippets=state.reference_snippets,
             user_context=user_ctx,
         )
-        state.metadata["runtime_message_count"] = len(state.runtime_messages)
+        state.trace.runtime_message_count = len(state.runtime_messages)

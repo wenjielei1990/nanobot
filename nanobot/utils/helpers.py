@@ -38,6 +38,7 @@ def get_workspace_path(workspace: str | None = None) -> Path:
     return ensure_dir(path)
 
 
+
 _UNSAFE_CHARS = re.compile(r'[<>:"/\\|?*]')
 
 

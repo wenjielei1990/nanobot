@@ -142,12 +142,9 @@ class TransportOutboundEvent(BaseModel):
     def from_bus_message(cls, msg: OutboundMessage) -> "TransportOutboundEvent":
         """Map internal outbound message into transport event."""
         runtime_event = RuntimeEventNormalizer.from_outbound_message(msg)
-        metadata = dict(runtime_event.metadata or {})
         event_type: OutboundEventType = runtime_event.event_type
 
-        session_id = metadata.get("session_id")
-        if not isinstance(session_id, str) and runtime_event.channel == "ws":
-            session_id = runtime_event.chat_id
+        session_id = runtime_event.chat_id if runtime_event.channel == "ws" else None
 
         payload = {
             "text": runtime_event.content,
@@ -157,16 +154,17 @@ class TransportOutboundEvent(BaseModel):
             "media": list(runtime_event.media or []),
         }
 
+        # Only include client-visible extras in metadata
+        client_metadata: dict[str, Any] = {}
+        if runtime_event.transcription:
+            client_metadata["transcription"] = runtime_event.transcription
+
         return cls(
             event_type=event_type,
-            session_id=session_id if isinstance(session_id, str) else None,
-            turn_id=metadata.get("turn_id")
-            if isinstance(metadata.get("turn_id"), str)
-            else None,
-            trace_id=metadata.get("trace_id")
-            if isinstance(metadata.get("trace_id"), str)
-            else None,
-            seq=metadata.get("seq") if isinstance(metadata.get("seq"), int) else None,
+            session_id=session_id,
+            turn_id=runtime_event.turn_id,
+            trace_id=runtime_event.trace_id,
+            seq=runtime_event.seq,
             payload=payload,
-            metadata=metadata,
+            metadata=client_metadata,
         )

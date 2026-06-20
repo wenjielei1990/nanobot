@@ -730,9 +730,8 @@ def agent(
                         runtime_event = RuntimeEventNormalizer.from_outbound_message(
                             msg
                         )
-                        metadata = runtime_event.metadata
                         if runtime_event.event_type == "progress":
-                            is_tool_hint = metadata.get("_tool_hint", False)
+                            is_tool_hint = runtime_event.tool_hint
                             ch = runner.channels_config
                             if ch and is_tool_hint and not ch.send_tool_hints:
                                 pass

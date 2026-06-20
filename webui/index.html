@@ -229,6 +229,31 @@
         <section id="settings-view" class="settings-view hidden">
           <div class="settings-header">
             <div>
+              <p class="eyebrow">Preferences</p>
+              <h2>Voice Input</h2>
+            </div>
+          </div>
+          <div class="settings-preferences">
+            <fieldset class="pref-fieldset">
+              <legend>Voice input mode</legend>
+              <label class="pref-option">
+                <input type="radio" name="voice-mode" id="voice-mode-confirm" value="confirm" />
+                <span>
+                  <strong>Confirm transcribed text before sending</strong>
+                  <small>Transcribed text fills the input box — press Send to confirm</small>
+                </span>
+              </label>
+              <label class="pref-option">
+                <input type="radio" name="voice-mode" id="voice-mode-auto" value="auto" />
+                <span>
+                  <strong>Auto-transcribe</strong>
+                  <small>Recording is sent to the agent immediately, no confirmation needed</small>
+                </span>
+              </label>
+            </fieldset>
+          </div>
+          <div class="settings-header" style="margin-top: 1.5rem;">
+            <div>
               <p class="eyebrow">Read-only Settings</p>
               <h2>Agent Configuration</h2>
             </div>

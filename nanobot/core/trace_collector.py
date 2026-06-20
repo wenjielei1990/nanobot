@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from typing import TYPE_CHECKING, Any
 
@@ -126,12 +127,8 @@ class TraceCollector:
             session_key=request.session_key,
             channel=request.channel,
             chat_id=request.chat_id,
-            turn_id=request.metadata.get("turn_id")
-            if isinstance(request.metadata.get("turn_id"), str)
-            else None,
-            trace_id=request.metadata.get("trace_id")
-            if isinstance(request.metadata.get("trace_id"), str)
-            else None,
+            turn_id=request.turn_id,
+            trace_id=request.trace_id,
         )
         if self.enabled:
             self.record_request(request)
@@ -146,7 +143,13 @@ class TraceCollector:
             "content": request.content,
             "media": list(request.media),
             "media_count": len(request.media),
-            "metadata": dict(request.metadata),
+            "client_timezone": request.client_timezone,
+            "client_location": request.client_location,
+            "client_input_mode": request.client_input_mode,
+            "turn_id": request.turn_id,
+            "trace_id": request.trace_id,
+            "debug_mode": request.debug_mode,
+            "seq": request.seq,
             "timestamp": request.timestamp.isoformat(),
             "is_system": request.is_system,
         }
@@ -181,7 +184,7 @@ class TraceCollector:
                 prepared_turn.reference_snippets
             ),
             "runtime_message_count": len(prepared_turn.runtime_messages),
-            "metadata": dict(prepared_turn.metadata),
+            "trace": dataclasses.asdict(prepared_turn.trace),
         }
         self._trace.assembled_context = {
             "runtime_messages": runtime_messages,
@@ -262,7 +265,9 @@ class TraceCollector:
             "event_type": event.event_type,
             "content": event.content,
             "media": list(event.media),
-            "metadata": dict(event.metadata),
+            "turn_id": event.turn_id,
+            "trace_id": event.trace_id,
+            "transcription": event.transcription,
         }
         self._trace.completed = True
 

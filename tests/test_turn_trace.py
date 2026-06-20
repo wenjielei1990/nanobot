@@ -144,11 +144,11 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
         message_id="",
         content="hello trace",
         timestamp=datetime.now(timezone.utc),
-        metadata={"debug_mode": "metadata", "turn_id": "turn-1", "trace_id": "trace-1"},
+        debug_mode=True, turn_id="turn-1", trace_id="trace-1",
     )
     collector = TraceCollector(request, enabled=True)
 
-    pipeline.prepare(session=session, request=request, trace_collector=collector)
+    pipeline.prepare(request=request, trace_collector=collector)
     trace = collector.build()
 
     assert trace is not None
@@ -199,7 +199,8 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
         },
     }
     assert trace.preflight["reference_snippet_count"] == 0
-    assert trace.preflight["metadata"]["stages"] == [
+    assert trace.preflight["trace"]["stages"] == [
+        "voice_transcription",
         "session_snapshot",
         "query_sketch",
         "memory_retrieval_planning",
@@ -209,7 +210,7 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
         "reference_search",
         "context_assembly",
     ]
-    assert "timings_ms" in trace.preflight["metadata"]
+    assert "timings_ms" in trace.preflight["trace"]
     assert isinstance(trace.request["message_id"], str)
     assert isinstance(
         trace.assembled_context["runtime_messages"][-1]["message_id"], str
@@ -236,7 +237,7 @@ async def test_runner_collects_recent_turn_trace_for_debug_requests() -> None:
         sender_id="u1",
         chat_id="c1",
         content="hello",
-        metadata={"debug_mode": "metadata"},
+        metadata={"debug_mode": True},
     )
 
     await runner._dispatch(msg)
@@ -262,14 +263,14 @@ def test_trace_manager_request_debug_mode_false_overrides_env(monkeypatch) -> No
         message_id=create_message_uuid(),
         content="hello",
         timestamp=datetime.now(timezone.utc),
-        metadata={"debug_mode": False},
+        debug_mode=False,
     )
 
     collector = TraceManager().start(request)
 
     assert collector.enabled is False
-    assert "trace_id" not in request.metadata
-    assert "turn_id" not in request.metadata
+    assert request.trace_id is None
+    assert request.turn_id is None
 
 
 def test_trace_manager_persists_trace_and_loads_from_disk(tmp_path: Path) -> None:
@@ -283,7 +284,7 @@ def test_trace_manager_persists_trace_and_loads_from_disk(tmp_path: Path) -> Non
         message_id=create_message_uuid(),
         content="hello",
         timestamp=datetime.now(timezone.utc),
-        metadata={"debug_mode": True},
+        debug_mode=True,
     )
 
     collector = manager.start(request)
@@ -297,7 +298,7 @@ def test_trace_manager_persists_trace_and_loads_from_disk(tmp_path: Path) -> Non
         ),
     )
 
-    trace_id = request.metadata["trace_id"]
+    trace_id = request.trace_id
     manager._recent_traces.clear()
     trace = manager.get_trace("ws:chat-1", trace_id)
 
@@ -321,7 +322,7 @@ def test_trace_manager_does_not_persist_when_trace_collection_disabled(
         message_id=create_message_uuid(),
         content="hello",
         timestamp=datetime.now(timezone.utc),
-        metadata={"debug_mode": False},
+        debug_mode=False,
     )
 
     collector = manager.start(request)
@@ -378,7 +379,7 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
         message_id=create_message_uuid(),
         content="hello",
         timestamp=datetime.now(timezone.utc),
-        metadata={"debug_mode": "metadata", "turn_id": "turn-2", "trace_id": "trace-2"},
+        debug_mode=True, turn_id="turn-2", trace_id="trace-2",
     )
     collector = TraceCollector(request, enabled=True)
     loop = AgentLoop(

@@ -200,6 +200,7 @@ class MemoryBackend(Protocol):
         *,
         session_key: str,
         messages: list[dict[str, Any]],
+        source_item_metadata: dict[str, Any] | None = None,
     ) -> TurnIngestStats: ...
 
 

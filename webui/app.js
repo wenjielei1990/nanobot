@@ -10,6 +10,7 @@ import {
 } from "./protocol.js";
 
 const STORAGE_KEY = "nanobot.localWebUi.v1";
+const VOICE_MODE_KEY = "nanobot.localWebUi.voiceMode";
 const DEBUG_PANEL_WIDTH_KEY = "nanobot.localWebUi.debugPanelWidth";
 const DEBUG_PANEL_MIN_WIDTH = 280;
 const DEBUG_PANEL_MAX_WIDTH = 2400;
@@ -562,7 +563,15 @@ function handleEvent(event) {
       }
       return;
     }
-    case "assistant.final":
+    case "assistant.final": {
+      const transcription = event.metadata?.transcription;
+      if (transcription) {
+        updateMessage(
+          sessionId,
+          (item) => item.kind === "user" && item.turnId === event.turnId && Boolean(item.voiceAudioPath),
+          (item) => ({ ...item, transcription }),
+        );
+      }
       appendMessage(sessionId, {
         kind: "assistant",
         roleLabel: "assistant",
@@ -574,6 +583,7 @@ function handleEvent(event) {
       saveState();
       renderTranscript();
       return;
+    }
     case "turn.complete":
       saveState();
       renderTranscript();
@@ -1992,6 +2002,9 @@ function renderConversationBubble(
     img.alt = "attachment preview";
     body.appendChild(img);
   }
+  if (entry.voiceAudioPath) {
+    body.appendChild(renderVoiceAudioPlayer(entry.voiceAudioPath, entry.transcription));
+  }
   if (entry.status) {
     const status = document.createElement("div");
     status.className = "message-meta";
@@ -2277,9 +2290,34 @@ async function loadRecoveredSession(sessionId) {
   render();
 }
 
+function loadVoiceMode() {
+  return window.localStorage.getItem(VOICE_MODE_KEY) || "confirm";
+}
+
+function saveVoiceMode(mode) {
+  window.localStorage.setItem(VOICE_MODE_KEY, mode);
+}
+
+async function stageAudio(blob, sessionId) {
+  const endpoint = new URL("/upload/audio", window.location.origin);
+  if (sessionId) endpoint.searchParams.set("session_id", sessionId);
+  const response = await fetch(endpoint, {
+    method: "POST",
+    headers: { "Content-Type": blob.type || "audio/webm" },
+    body: blob,
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    throw new Error(payload.error || `Audio upload failed (${response.status})`);
+  }
+  return response.json();
+}
+
 async function stageFile(file) {
+  const sessionId = state.activeSessionId;
   const endpoint = new URL("/debug/upload", window.location.origin);
   endpoint.searchParams.set("filename", file.name);
+  if (sessionId) endpoint.searchParams.set("session_id", sessionId);
 
   const response = await fetch(endpoint, {
     method: "POST",
@@ -2296,6 +2334,92 @@ async function stageFile(file) {
   }
 
   return response.json();
+}
+
+function voicePathToUrl(audioPath) {
+  const match = String(audioPath || "").match(/user_data\/(.+)$/);
+  return match ? `/user_data/${match[1]}` : null;
+}
+
+function renderVoiceAudioPlayer(audioPath, transcription) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "voice-message";
+
+  const url = voicePathToUrl(audioPath);
+  if (url) {
+    const audio = document.createElement("audio");
+    audio.controls = true;
+    audio.preload = "none";
+    audio.src = url;
+    audio.className = "voice-audio";
+    wrapper.appendChild(audio);
+  } else {
+    const fallback = document.createElement("span");
+    fallback.className = "voice-message-fallback";
+    fallback.textContent = "Voice message";
+    wrapper.appendChild(fallback);
+  }
+
+  if (transcription) {
+    const details = document.createElement("details");
+    details.className = "voice-transcription";
+    const summary = document.createElement("summary");
+    summary.className = "voice-transcription-summary";
+    summary.textContent = "Transcription";
+    details.appendChild(summary);
+    const text = document.createElement("p");
+    text.className = "voice-transcription-text";
+    text.textContent = transcription;
+    details.appendChild(text);
+    wrapper.appendChild(details);
+  }
+
+  return wrapper;
+}
+
+async function sendVoiceMessage(audioPath) {
+  const sessionId = state.activeSessionId;
+  if (!sessionId) return;
+  if (!isSocketOpen()) {
+    appendMessage(sessionId, {
+      kind: "error",
+      roleLabel: "error",
+      text: "WebSocket is not connected.",
+    });
+    return;
+  }
+  const turnId = randomId("turn-");
+  const traceEnabled = isSessionTraceEnabled(findSession(sessionId));
+  const traceId = traceEnabled ? randomId("trace-") : null;
+
+  appendMessage(sessionId, {
+    kind: "user",
+    roleLabel: "user",
+    text: "",
+    voiceAudioPath: audioPath,
+    turnId,
+    traceId,
+    status: "sending",
+  });
+
+  ws.send(
+    JSON.stringify(
+      makeUserMessage({
+        sessionId,
+        text: "",
+        media: [audioPath],
+        turnId,
+        traceId,
+        debugMode: traceEnabled,
+        location: cachedLocation,
+        inputMode: "voice",
+      }),
+    ),
+  );
+
+  pendingInputMode = null;
+  saveState();
+  render();
 }
 
 async function sendMessage() {
@@ -2377,8 +2501,8 @@ let _voiceTimeout = null;
 
 const _VOICE_PLACEHOLDER_DEFAULT = "Type a message for nanobot...";
 const _VOICE_PLACEHOLDERS = {
-  RECORDING: "录音中，点击按钮停止...",
-  TRANSCRIBING: "正在转写语音，请稍候...",
+  RECORDING: "Recording — click to stop...",
+  TRANSCRIBING: "Transcribing...",
 };
 
 function _setVoiceState(next) {
@@ -2414,7 +2538,7 @@ function _stopVoiceStream() {
 async function _transcribeChunks() {
   _setVoiceState("TRANSCRIBING");
   if (!_voiceChunks.length) {
-    _showVoiceError("未录到音频");
+    _showVoiceError("No audio recorded");
     _setVoiceState("IDLE");
     return;
   }
@@ -2422,25 +2546,32 @@ async function _transcribeChunks() {
   const blob = new Blob(_voiceChunks, { type: mimeType });
   _voiceChunks = [];
   try {
-    const response = await fetch("/voice/transcribe", {
-      method: "POST",
-      headers: { "Content-Type": mimeType },
-      body: blob,
-    });
-    if (!response.ok) {
-      const payload = await response.json().catch(() => ({}));
-      throw new Error(payload.error || `转写失败 (${response.status})`);
-    }
-    const { text } = await response.json();
-    if (!text || !text.trim()) {
-      _showVoiceError("未识别到内容");
+    if (loadVoiceMode() === "auto") {
+      // Auto-send: upload audio, send WS message with audio path (backend does STT)
+      const { path } = await stageAudio(blob, state.activeSessionId);
+      await sendVoiceMessage(path);
     } else {
-      elements.composerInput.value = text.trim();
-      elements.composerInput.focus();
-      pendingInputMode = "voice";
+      // Confirm mode: transcribe → fill textarea → user confirms
+      const response = await fetch("/voice/transcribe", {
+        method: "POST",
+        headers: { "Content-Type": mimeType },
+        body: blob,
+      });
+      if (!response.ok) {
+        const payload = await response.json().catch(() => ({}));
+        throw new Error(payload.error || `Transcription failed (${response.status})`);
+      }
+      const { text } = await response.json();
+      if (!text || !text.trim()) {
+        _showVoiceError("Nothing recognized");
+      } else {
+        elements.composerInput.value = text.trim();
+        elements.composerInput.focus();
+        pendingInputMode = "voice";
+      }
     }
   } catch (err) {
-    _showVoiceError(err.message || "转写失败");
+    _showVoiceError(err.message || "Transcription failed");
   } finally {
     _setVoiceState("IDLE");
     _voiceRecorder = null;
@@ -2462,7 +2593,7 @@ async function _startRecording() {
     _voiceStream = await navigator.mediaDevices.getUserMedia({ audio: true });
   } catch (err) {
     _showVoiceError(
-      err.name === "NotAllowedError" ? "麦克风权限被拒绝" : "无法访问麦克风",
+      err.name === "NotAllowedError" ? "Microphone permission denied" : "Cannot access microphone",
     );
     return;
   }
@@ -2477,7 +2608,7 @@ async function _startRecording() {
   _voiceRecorder.addEventListener("stop", () => {
     _stopVoiceStream();
     _transcribeChunks().catch((err) => {
-      _showVoiceError(err.message || "转写失败");
+      _showVoiceError(err.message || "Transcription failed");
       _setVoiceState("IDLE");
     });
   });
@@ -2490,7 +2621,7 @@ async function _startRecording() {
 elements.voiceBtn.addEventListener("click", () => {
   if (_voiceState === "IDLE") {
     _startRecording().catch((err) => {
-      _showVoiceError(err.message || "录音失败");
+      _showVoiceError(err.message || "Recording failed");
       _setVoiceState("IDLE");
     });
   } else if (_voiceState === "RECORDING") {
@@ -2556,6 +2687,19 @@ elements.debugCloseBtn.addEventListener("click", () => {
 bindSidebarResizer();
 setSidebarWidth(loadSidebarWidth());
 bindDebugResizer();
+
+// Initialize voice mode radio buttons
+{
+  const voiceModeRadios = document.querySelectorAll('input[name="voice-mode"]');
+  const currentVoiceMode = loadVoiceMode();
+  for (const radio of voiceModeRadios) {
+    radio.checked = radio.value === currentVoiceMode;
+    radio.addEventListener("change", () => {
+      if (radio.checked) saveVoiceMode(radio.value);
+    });
+  }
+}
+
 render();
 setConnectionState("connecting", "Connecting...");
 connect();

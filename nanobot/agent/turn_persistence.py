@@ -10,6 +10,7 @@ from nanobot.agent.context import DefaultContextAssembler
 from nanobot.core.contracts import MemoryBackend, TurnIngestStats
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.core.runtime_request import RuntimeRequest
+from nanobot.voice.utils import is_audio_path
 
 
 class TurnPersistencePipeline:
@@ -33,6 +34,7 @@ class TurnPersistencePipeline:
         history_count: int,
         all_runtime_messages: list[RuntimeMessage],
         is_system: bool,
+        transcribed_text: str | None = None,
     ) -> TurnIngestStats | None:
         """Forward a completed turn into the memory backend and return queue stats."""
         if is_system:
@@ -45,13 +47,23 @@ class TurnPersistencePipeline:
             request=request,
             all_message_dicts=all_message_dicts,
             turn_skip=turn_skip,
+            transcribed_text=transcribed_text,
         )
         if not messages:
             return None
 
+        source_item_metadata: dict[str, object] | None = None
+        if transcribed_text:
+            audio_files = [m for m in (request.media or []) if is_audio_path(m)]
+            source_item_metadata = {"input_mode": "voice", "transcription": transcribed_text}
+            if audio_files:
+                source_item_metadata["audio_file"] = audio_files[0]
+
         try:
             return self._memory_backend.ingest_turn(
-                session_key=session_key, messages=messages
+                session_key=session_key,
+                messages=messages,
+                source_item_metadata=source_item_metadata,
             )
         except Exception:
             logger.exception("Per-turn memory ingest failed for {}", session_key)
@@ -69,15 +81,25 @@ class TurnPersistencePipeline:
         request: RuntimeRequest,
         all_message_dicts: list[dict[str, Any]],
         turn_skip: int,
+        transcribed_text: str | None = None,
     ) -> list[dict[str, object]]:
-        user_content: object = request.content
-        if request.media:
+        # Prefer the transcribed text for voice turns; fall back to request.content.
+        text = transcribed_text or request.content
+
+        # Filter raw file paths: only keep non-audio media (images stay as image_url).
+        # Audio paths must never reach the LLM history — they cause provider errors.
+        image_media = [
+            m for m in (request.media or []) if not is_audio_path(m)
+        ]
+
+        user_content: object = text
+        if image_media:
             content_blocks: list[dict[str, object]] = []
-            if request.content:
-                content_blocks.append({"type": "text", "text": request.content})
+            if text:
+                content_blocks.append({"type": "text", "text": text})
             content_blocks.extend(
                 {"type": "image_url", "image_url": {"url": item}}
-                for item in request.media
+                for item in image_media
             )
             user_content = content_blocks
 

@@ -7,6 +7,7 @@ import json
 import mimetypes
 import os
 import tempfile
+from datetime import datetime
 from functools import partial
 from http import HTTPStatus
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -21,10 +22,13 @@ from nanobot.agent.context import DefaultContextAssembler
 from nanobot.config.loader import get_config_path, load_config
 from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.turn_compression_trace_store import TurnCompressionTraceStore
+from nanobot.utils.helpers import get_data_path
+from nanobot.voice.utils import AUDIO_SUFFIXES
 
 MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
-DEFAULT_UPLOAD_DIR = Path.home() / ".nanobot" / "debug_uploads"
+USER_DATA_DIR = get_data_path() / ".user_data"
+DEFAULT_UPLOAD_DIR = get_data_path() / "debug_uploads"
 ALLOWED_IMAGE_TYPES: Mapping[str, str] = {
     "image/png": ".png",
     "image/jpeg": ".jpg",
@@ -41,6 +45,7 @@ _AUDIO_SUFFIX_MAP: Mapping[str, str] = {
     "audio/x-m4a": ".m4a",
     "audio/m4a": ".m4a",
 }
+_AUDIO_EXTENSIONS = AUDIO_SUFFIXES
 _SENSITIVE_KEY_MARKERS = (
     "api_key",
     "apikey",
@@ -63,14 +68,26 @@ def _detect_suffix(filename: str | None, content_type: str) -> str:
     )
 
 
+def _user_data_dir(media_type: str, session_id: str | None) -> Path:
+    """Return the persistent user_data directory for a given media type and session."""
+    subdir = session_id if session_id else "session-unknown"
+    return USER_DATA_DIR / media_type / subdir
+
+
+def _timestamped_filename(suffix: str) -> str:
+    ts = datetime.now().strftime("%Y%m%d-%H%M%S")
+    return f"{ts}-{uuid4().hex[:8]}{suffix}"
+
+
 def stage_upload(
     *,
     filename: str | None,
     content_type: str,
     body: bytes,
     upload_dir: Path,
+    session_id: str | None = None,
 ) -> Path:
-    """Persist an uploaded debug asset and return its absolute path."""
+    """Persist an uploaded image and return its absolute path."""
     if content_type not in ALLOWED_IMAGE_TYPES:
         raise ValueError(f"Unsupported content type: {content_type}")
     if not body:
@@ -78,9 +95,32 @@ def stage_upload(
     if len(body) > MAX_UPLOAD_BYTES:
         raise ValueError("Upload exceeds size limit")
 
-    upload_dir.mkdir(parents=True, exist_ok=True)
+    dest_dir = _user_data_dir("images", session_id)
+    dest_dir.mkdir(parents=True, exist_ok=True)
     suffix = _detect_suffix(filename, content_type)
-    staged_path = upload_dir / f"{uuid4().hex}{suffix}"
+    staged_path = dest_dir / _timestamped_filename(suffix)
+    staged_path.write_bytes(body)
+    return staged_path.resolve()
+
+
+def stage_audio(
+    *,
+    content_type: str,
+    body: bytes,
+    session_id: str | None = None,
+) -> Path:
+    """Persist an uploaded audio file and return its absolute path."""
+    if content_type not in _AUDIO_SUFFIX_MAP:
+        raise ValueError(f"Unsupported audio type: {content_type}")
+    if not body:
+        raise ValueError("Empty audio body")
+    if len(body) > MAX_AUDIO_BYTES:
+        raise ValueError("Audio exceeds size limit (max 25 MB)")
+
+    dest_dir = _user_data_dir("voice", session_id)
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    suffix = _AUDIO_SUFFIX_MAP[content_type]
+    staged_path = dest_dir / _timestamped_filename(suffix)
     staged_path.write_bytes(body)
     return staged_path.resolve()
 
@@ -475,10 +515,51 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
 
         self._send_json(HTTPStatus.OK, {"text": text})
 
+    def _handle_upload_audio(self) -> None:
+        parsed = urlparse(self.path)
+        query = parse_qs(parsed.query)
+        session_id = (query.get("session_id") or [None])[0]
+
+        length_header = self.headers.get("Content-Length")
+        try:
+            content_length = int(length_header or "0")
+        except ValueError:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
+            return
+        if content_length <= 0:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Empty audio"})
+            return
+        if content_length > MAX_AUDIO_BYTES:
+            self._send_json(
+                HTTPStatus.REQUEST_ENTITY_TOO_LARGE,
+                {"error": "Audio too large (max 25 MB)"},
+            )
+            return
+
+        content_type = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip()
+        body = self.rfile.read(content_length)
+        try:
+            staged_path = stage_audio(
+                content_type=content_type,
+                body=body,
+                session_id=session_id,
+            )
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+
+        self._send_json(
+            HTTPStatus.OK,
+            {"path": str(staged_path), "size": len(body), "content_type": content_type},
+        )
+
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         if parsed.path == "/voice/transcribe":
             self._handle_transcribe()
+            return
+        if parsed.path == "/upload/audio":
+            self._handle_upload_audio()
             return
         if parsed.path != "/debug/upload":
             self.send_error(HTTPStatus.NOT_FOUND, "Unknown endpoint")
@@ -505,6 +586,7 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
         filename = (
             self.headers.get("X-Filename") or (query.get("filename") or [None])[0]
         )
+        session_id = (query.get("session_id") or [None])[0]
         body = self.rfile.read(content_length)
 
         try:
@@ -513,6 +595,7 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
                 content_type=content_type,
                 body=body,
                 upload_dir=self._upload_dir,
+                session_id=session_id,
             )
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
@@ -546,8 +629,40 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
 
         self._send_json(HTTPStatus.OK, payload)
 
+    def _handle_user_data(self, path: str) -> None:
+        """Serve persistent user media files (voice, images) with path traversal guard."""
+        # path format: /user_data/{media_type}/session-{id}/{filename}
+        parts = path.removeprefix("/user_data/").split("/")
+        if len(parts) != 3:
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+        media_type, session_dir, filename = parts
+        if media_type not in ("voice", "images"):
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+
+        file_path = (USER_DATA_DIR / media_type / session_dir / filename).resolve()
+        # Prevent directory traversal
+        if not str(file_path).startswith(str(USER_DATA_DIR.resolve())):
+            self.send_error(HTTPStatus.FORBIDDEN)
+            return
+        if not file_path.is_file():
+            self.send_error(HTTPStatus.NOT_FOUND)
+            return
+
+        mime = mimetypes.guess_type(str(file_path))[0] or "application/octet-stream"
+        data = file_path.read_bytes()
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", mime)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
     def do_GET(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
+        if parsed.path.startswith("/user_data/"):
+            self._handle_user_data(parsed.path)
+            return
         if parsed.path == "/debug/settings":
             self._send_json(HTTPStatus.OK, load_settings_payload())
             return

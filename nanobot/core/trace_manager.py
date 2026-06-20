@@ -34,37 +34,30 @@ class TraceManager:
     @staticmethod
     def _trace_debug_enabled(request: RuntimeRequest) -> bool:
         """Whether structured turn tracing is enabled for this request."""
-        if "debug_mode" in request.metadata:
-            raw = request.metadata.get("debug_mode")
-            if raw is True:
-                return True
-            if raw is False or raw is None:
-                return False
-            if isinstance(raw, str):
-                return raw.strip().lower() not in {"", "off", "false", "0"}
-            return bool(raw)
+        if request.debug_mode is not None:
+            return request.debug_mode
         env = os.environ.get("NANOBOT_DEBUG_TRACE", "").strip().lower()
         return env not in {"", "0", "false", "off"}
 
     @staticmethod
-    def _ensure_request_trace_metadata(request: RuntimeRequest) -> None:
+    def _ensure_request_trace_ids(request: RuntimeRequest) -> None:
         """Populate turn/trace ids when trace collection is enabled."""
-        if not isinstance(request.metadata.get("turn_id"), str):
-            request.metadata["turn_id"] = f"turn-{uuid4().hex}"
-        if not isinstance(request.metadata.get("trace_id"), str):
-            request.metadata["trace_id"] = f"trace-{uuid4().hex}"
+        if not request.turn_id:
+            request.turn_id = f"turn-{uuid4().hex}"
+        if not request.trace_id:
+            request.trace_id = f"trace-{uuid4().hex}"
 
     def start(self, request: RuntimeRequest) -> TraceCollector:
         """Create a collector for a request, enabling it when configured."""
         enabled = self._trace_debug_enabled(request)
         if enabled:
-            self._ensure_request_trace_metadata(request)
-        trace_id = request.metadata.get("trace_id", "?")
+            self._ensure_request_trace_ids(request)
+        trace_id = request.trace_id or "?"
         logger.debug(
             "TraceManager.start: enabled={}, trace_id={}, debug_mode={}",
             enabled,
             trace_id,
-            request.metadata.get("debug_mode"),
+            request.debug_mode,
         )
         return TraceCollector(request, enabled=enabled)
 

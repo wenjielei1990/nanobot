@@ -22,19 +22,27 @@ class RuntimeRequest:
     content: str
     timestamp: datetime
     media: list[str] = field(default_factory=list)
-    metadata: dict[str, Any] = field(default_factory=dict)
     is_system: bool = False
+    # Client context injected by transport layer
+    client_timezone: str | None = None
+    client_location: str | None = None
+    client_input_mode: str | None = None
+    # Sequence number from the transport envelope
+    seq: int | None = None
+    # Tracing — populated by TraceManager when debug tracing is enabled
+    turn_id: str | None = None
+    trace_id: str | None = None
+    debug_mode: bool | None = None
 
     def __post_init__(self) -> None:
-        """Ensure request metadata carries a stable canonical user-message id."""
         if not isinstance(self.message_id, str) or not self.message_id:
             self.message_id = f"msg-{uuid4().hex}"
 
     @classmethod
     def from_inbound(cls, msg: InboundMessage) -> "RuntimeRequest":
         """Normalize a bus envelope into an internal runtime request."""
-        metadata = dict(msg.metadata or {})
-        raw_message_id = metadata.pop("message_id", None)
+        metadata: dict[str, Any] = dict(msg.metadata or {})
+        raw_message_id = metadata.get("message_id")
         message_id = (
             raw_message_id if isinstance(raw_message_id, str) and raw_message_id else ""
         )
@@ -52,6 +60,24 @@ class RuntimeRequest:
             chat_id = msg.chat_id
             session_key = msg.session_key
 
+        # Parse debug_mode: accept bool or string
+        raw_debug = metadata.get("debug_mode")
+        debug_mode: bool | None = None
+        if raw_debug is True:
+            debug_mode = True
+        elif raw_debug is False:
+            debug_mode = False
+        elif isinstance(raw_debug, str):
+            debug_mode = raw_debug.strip().lower() not in {"", "off", "false", "0"}
+
+        tz = metadata.get("client_timezone")
+        loc = metadata.get("client_location")
+        input_mode = metadata.get("client_input_mode")
+        seq = metadata.get("seq")
+
+        turn_id_raw = metadata.get("turn_id")
+        trace_id_raw = metadata.get("trace_id")
+
         return cls(
             session_key=session_key,
             channel=channel,
@@ -61,6 +87,12 @@ class RuntimeRequest:
             content=msg.content,
             timestamp=msg.timestamp,
             media=list(msg.media),
-            metadata=metadata,
             is_system=is_system,
+            client_timezone=tz if isinstance(tz, str) and tz else None,
+            client_location=loc if isinstance(loc, str) and loc else None,
+            client_input_mode=input_mode if isinstance(input_mode, str) and input_mode else None,
+            seq=seq if isinstance(seq, int) else None,
+            turn_id=turn_id_raw if isinstance(turn_id_raw, str) and turn_id_raw else None,
+            trace_id=trace_id_raw if isinstance(trace_id_raw, str) and trace_id_raw else None,
+            debug_mode=debug_mode,
         )

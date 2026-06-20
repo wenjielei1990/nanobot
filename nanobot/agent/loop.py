@@ -275,17 +275,16 @@ class AgentLoop:
     @staticmethod
     def _request_log_context(request: RuntimeRequest) -> str:
         """Build a compact request-context string for turn logs."""
-        meta = request.metadata or {}
         parts = [
             f"session={request.session_key}",
             f"message_id={request.message_id}",
         ]
-        if isinstance(meta.get("turn_id"), str) and meta.get("turn_id"):
-            parts.append(f"turn_id={meta['turn_id']}")
-        if isinstance(meta.get("trace_id"), str) and meta.get("trace_id"):
-            parts.append(f"trace_id={meta['trace_id']}")
-        if "debug_mode" in meta:
-            parts.append(f"debug_mode={meta.get('debug_mode')}")
+        if request.turn_id:
+            parts.append(f"turn_id={request.turn_id}")
+        if request.trace_id:
+            parts.append(f"trace_id={request.trace_id}")
+        if request.debug_mode is not None:
+            parts.append(f"debug_mode={request.debug_mode}")
         if request.media:
             parts.append(f"media={len(request.media)}")
         return ", ".join(parts)
@@ -340,7 +339,6 @@ class AgentLoop:
             ctx_msg_sent_in_turn.set(False)
 
         prepared_turn = self.query_preflight_pipeline.prepare(
-            session=session,
             request=request,
             trace_collector=trace_collector,
         )
@@ -361,6 +359,7 @@ class AgentLoop:
             history_count=len(prepared_turn.history),
             all_runtime_messages=all_msgs,
             is_system=is_system,
+            transcribed_text=prepared_turn.transcription,
         )
         if ingest_stats is not None and trace_collector is not None:
             trace_collector.record_memory_ingest(ingest_stats)
@@ -397,5 +396,8 @@ class AgentLoop:
             channel=channel,
             chat_id=chat_id,
             content=final_content,
-            metadata=request.metadata or {},
+            turn_id=request.turn_id,
+            trace_id=request.trace_id,
+            seq=request.seq,
+            transcription=prepared_turn.transcription,
         )

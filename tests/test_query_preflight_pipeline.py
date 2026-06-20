@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from nanobot.agent import PreparedQueryTurn, QueryPreflightPipeline
+from nanobot.agent.query_preflight import PreflightTrace
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
 from nanobot.agent.tools.registry import ToolRegistry
@@ -166,7 +167,6 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
     )
 
     prepared = pipeline.prepare(
-        session=session,
         request=request,
     )
 
@@ -183,7 +183,8 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
     assert isinstance(prepared.runtime_messages[-1].message_id, str)
     assert "# Abstract Memory" in prepared.runtime_messages[0].content
     assert "# Reference" in prepared.runtime_messages[0].content
-    assert prepared.metadata["stages"] == [
+    assert prepared.trace.stages == [
+        "voice_transcription",
         "session_snapshot",
         "query_sketch",
         "memory_retrieval_planning",
@@ -193,13 +194,13 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
         "reference_search",
         "context_assembly",
     ]
-    assert prepared.metadata["query_sketch"]["reasoning_hint"] == "FAST_OK"
-    assert prepared.metadata["memory_retrieval_plan_mode"] == "l2_l3"
-    assert prepared.metadata["external_memory_count"] == 1
-    assert prepared.metadata["reference_search_level"] == "soft"
-    assert prepared.metadata["reference_search_knowledge_scope"] == "internal"
-    assert prepared.metadata["reference_snippet_count"] == 1
-    assert prepared.metadata["reference_plan_enriched"] is True
+    assert prepared.trace.query_sketch["reasoning_hint"] == "FAST_OK"
+    assert prepared.trace.memory_retrieval_plan_mode == "l2_l3"
+    assert prepared.trace.external_memory_count == 1
+    assert prepared.trace.reference_search_level == "soft"
+    assert prepared.trace.reference_search_knowledge_scope == "internal"
+    assert prepared.trace.reference_snippet_count == 1
+    assert prepared.trace.reference_plan_enriched is True
 
 
 @pytest.mark.asyncio
@@ -215,7 +216,6 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(
     session = Session(key="cli:direct")
     pipeline = _FakeQueryPreflightPipeline(
         PreparedQueryTurn(
-            session=session,
             session_key="cli:direct",
             history=[],
             query_sketch=None,
@@ -224,7 +224,7 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(
             reference_search_plan=ReferenceSearchPlan(),
             reference_snippets=[],
             runtime_messages=[RuntimeMessage(role="user", content="hello")],
-            metadata={"stages": ["injected"]},
+            trace=PreflightTrace(stages=["injected"]),
         )
     )
 
@@ -248,7 +248,6 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(
     assert response is not None
     assert response.content == "done"
     assert len(pipeline.calls) == 1
-    assert pipeline.calls[0]["session"] is session
     assert pipeline.calls[0]["request"].session_key == "cli:direct"
     assert pipeline.calls[0]["request"].content == "hello"
     assert isinstance(pipeline.calls[0]["request"].message_id, str)
