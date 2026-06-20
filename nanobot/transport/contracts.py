@@ -81,7 +81,27 @@ class TransportInboundEvent(BaseModel):
         if self.payload.get("message_id"):
             metadata["message_id"] = self.payload["message_id"]
 
-        return InboundMessage(
+        # Propagate client timezone for context assembly
+        tz_str = self.metadata.get("timezone")
+        if isinstance(tz_str, str) and tz_str:
+            metadata["client_timezone"] = tz_str
+
+        # Propagate client location (city, region) for context assembly
+        loc_str = self.metadata.get("location")
+        if isinstance(loc_str, str) and loc_str:
+            metadata["client_location"] = loc_str
+
+        # Use client-provided timestamp when available
+        timestamp = None
+        client_ts_str = self.metadata.get("client_ts")
+        if isinstance(client_ts_str, str):
+            try:
+                timestamp = datetime.fromisoformat(client_ts_str)
+                metadata["client_timestamp"] = client_ts_str
+            except ValueError:
+                pass
+
+        kwargs: dict[str, Any] = dict(
             channel=channel,
             sender_id=sender_id,
             chat_id=chat_id,
@@ -90,6 +110,9 @@ class TransportInboundEvent(BaseModel):
             metadata=metadata,
             session_key_override=self.session_id,
         )
+        if timestamp is not None:
+            kwargs["timestamp"] = timestamp
+        return InboundMessage(**kwargs)
 
 
 class TransportOutboundEvent(BaseModel):

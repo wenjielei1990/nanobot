@@ -14,3 +14,4 @@ ctx_msg_sent_in_turn: ContextVar[bool] = ContextVar(
 
 # Optional metadata reference for thread reply mapping
 ctx_message_id: ContextVar[Optional[str]] = ContextVar("ctx_message_id", default=None)
+

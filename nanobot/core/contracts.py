@@ -3,9 +3,19 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Protocol
 
 from nanobot.core.runtime_messages import RuntimeMessage
+
+
+@dataclass
+class UserContext:
+    """Client-reported ambient context for a single turn."""
+
+    timestamp: datetime | None = None
+    timezone: str | None = None
+    location: str | None = None
 
 
 @dataclass
@@ -234,6 +244,7 @@ class ContextAssembler(Protocol):
         external_memory: list[MemoryItem] | None = None,
         reference_search_plan: ReferenceSearchPlan | None = None,
         reference_snippets: list[ReferenceSnippet] | None = None,
+        user_context: UserContext | None = None,
     ) -> list[RuntimeMessage]: ...
 
     def add_runtime_tool_result(

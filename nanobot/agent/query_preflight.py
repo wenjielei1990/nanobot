@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from datetime import datetime
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -19,6 +20,7 @@ from nanobot.core.contracts import (
     ReferenceSearchPlan,
     ReferenceSearchPlanner,
     ReferenceSnippet,
+    UserContext,
 )
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.core.runtime_request import RuntimeRequest
@@ -307,6 +309,13 @@ class QueryPreflightPipeline:
         preflight_input: QueryPreflightInput,
         state: QueryPreflightState,
     ) -> None:
+        meta = preflight_input.request.metadata or {}
+        _ts_str = meta.get("client_timestamp")
+        user_ctx = UserContext(
+            timestamp=datetime.fromisoformat(_ts_str) if _ts_str else None,
+            timezone=meta.get("client_timezone") or None,
+            location=meta.get("client_location") or None,
+        )
         state.runtime_messages = self.context_assembler.build_runtime_messages(
             history=state.history,
             current_message=preflight_input.request.content,
@@ -319,5 +328,6 @@ class QueryPreflightPipeline:
             external_memory=state.external_memory,
             reference_search_plan=state.reference_search_plan,
             reference_snippets=state.reference_snippets,
+            user_context=user_ctx,
         )
         state.metadata["runtime_message_count"] = len(state.runtime_messages)

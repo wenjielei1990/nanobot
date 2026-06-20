@@ -23,7 +23,11 @@ from typing import TYPE_CHECKING, Awaitable, Callable
 
 from loguru import logger
 
-from nanobot.agent.context_vars import ctx_channel, ctx_chat_id, ctx_message_id
+from nanobot.agent.context_vars import (
+    ctx_channel,
+    ctx_chat_id,
+    ctx_message_id,
+)
 from nanobot.agent.dispatcher import CommandDispatcher
 from nanobot.agent.loop import AgentLoop
 from nanobot.bus.events import InboundMessage

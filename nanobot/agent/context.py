@@ -8,9 +8,15 @@ import platform
 from datetime import datetime
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from nanobot.agent.skills import SkillsLoader
-from nanobot.core.contracts import MemoryItem, ReferenceSearchPlan, ReferenceSnippet
+from nanobot.core.contracts import (
+    MemoryItem,
+    ReferenceSearchPlan,
+    ReferenceSnippet,
+    UserContext,
+)
 from nanobot.core.runtime_messages import RuntimeMessage, create_message_uuid
 from nanobot.utils.helpers import detect_image_mime
 
@@ -141,16 +147,27 @@ Your workspace is at: {workspace_path}
 Reply directly with text for conversations. Only use the 'message' tool to send to a specific chat channel."""
 
     @staticmethod
-    def _build_runtime_context(channel: str | None, chat_id: str | None) -> str:
+    def _build_runtime_context(
+        channel: str | None,
+        chat_id: str | None,
+        user_context: UserContext | None = None,
+    ) -> str:
         """Build untrusted runtime metadata block for injection before the user message."""
-        local_now = datetime.now().astimezone()
+        tz = user_context.timezone if user_context else None
+        base = (user_context.timestamp if user_context else None) or datetime.now().astimezone()
+        try:
+            local_now = base.astimezone(ZoneInfo(tz)) if tz else base.astimezone()
+        except ZoneInfoNotFoundError:
+            local_now = base.astimezone()
         now = local_now.strftime("%Y-%m-%d %H:%M (%A)")
-        tz = local_now.strftime("%Z") or "UTC"
+        tz_label = local_now.strftime("%Z") or (tz or "UTC")
         utc_offset = local_now.strftime("%z")
         utc_offset_formatted = (
             f"{utc_offset[:3]}:{utc_offset[3:]}" if len(utc_offset) == 5 else utc_offset
         )
-        lines = [f"Current Time: {now} ({tz}, UTC{utc_offset_formatted})"]
+        lines = [f"Current Time: {now} ({tz_label}, UTC{utc_offset_formatted})"]
+        if user_context and user_context.location:
+            lines.append(f"Location: {user_context.location}")
         if channel and chat_id:
             lines += [f"Channel: {channel}", f"Chat ID: {chat_id}"]
         return DefaultContextAssembler._RUNTIME_CONTEXT_TAG + "\n" + "\n".join(lines)
@@ -179,9 +196,10 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         external_memory: list[MemoryItem] | None = None,
         reference_search_plan: ReferenceSearchPlan | None = None,
         reference_snippets: list[ReferenceSnippet] | None = None,
+        user_context: UserContext | None = None,
     ) -> list[RuntimeMessage]:
         """Build runtime messages for an LLM call."""
-        runtime_ctx = self._build_runtime_context(channel, chat_id)
+        runtime_ctx = self._build_runtime_context(channel, chat_id, user_context)
         user_content = self._build_user_content(current_message, media)
 
         # Merge runtime context and user content into a single user message

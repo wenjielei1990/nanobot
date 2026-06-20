@@ -67,6 +67,7 @@ const elements = {
 
 const state = loadState();
 let ws = null;
+let cachedLocation = null;
 const pendingTraceRequests = new Map();
 const compressionTracesBySession = {};
 const compressionTraceDetailById = {};
@@ -2340,6 +2341,7 @@ async function sendMessage() {
         turnId,
         traceId,
         debugMode: traceEnabled,
+        location: cachedLocation,
       }),
     ),
   );
@@ -2557,3 +2559,11 @@ loadRecoverableSessions().catch((error) => {
   setChatListStatus("disconnected", error.message || "Failed to load chats.");
   render();
 });
+fetch("https://ipapi.co/json/")
+  .then((r) => r.json())
+  .then((data) => {
+    if (data.city && data.region_code) {
+      cachedLocation = `${data.city}, ${data.region_code}`;
+    }
+  })
+  .catch(() => {});

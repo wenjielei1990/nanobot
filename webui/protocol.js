@@ -23,7 +23,17 @@ export function makeUserMessage({
   turnId,
   traceId = null,
   debugMode = false,
+  location = null,
 }) {
+  const metadata = {
+    source: "local-web-ui",
+    debug_mode: debugMode,
+    client_ts: new Date().toISOString(),
+    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+  };
+  if (location) {
+    metadata.location = location;
+  }
   const event = {
     event_type: "user.message",
     session_id: sessionId,
@@ -35,10 +45,7 @@ export function makeUserMessage({
       chat_id: sessionId,
       media,
     },
-    metadata: {
-      source: "local-web-ui",
-      debug_mode: debugMode,
-    },
+    metadata,
   };
   if (traceId) {
     event.trace_id = traceId;
