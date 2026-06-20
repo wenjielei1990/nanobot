@@ -9,13 +9,26 @@ from typing import Any, Protocol
 from nanobot.core.runtime_messages import RuntimeMessage
 
 
+class InputMode:
+    VOICE = "voice"
+
+
 @dataclass
 class UserContext:
-    """Client-reported ambient context for a single turn."""
+    """Client-reported ambient context for a single turn.
 
+    All fields are optional — missing means the client did not provide the value
+    and the backend should fall back to a sensible default.
+    """
+
+    # ISO 8601 timestamp from the client clock at the moment the message was sent
     timestamp: datetime | None = None
+    # IANA timezone string, e.g. "America/Los_Angeles"
     timezone: str | None = None
+    # City-level location, e.g. "Santa Clara, CA"
     location: str | None = None
+    # How the message text was produced; None means plain keyboard input
+    input_mode: str | None = None
 
 
 @dataclass

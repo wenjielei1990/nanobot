@@ -315,6 +315,7 @@ class QueryPreflightPipeline:
             timestamp=datetime.fromisoformat(_ts_str) if _ts_str else None,
             timezone=meta.get("client_timezone") or None,
             location=meta.get("client_location") or None,
+            input_mode=meta.get("client_input_mode") or None,
         )
         state.runtime_messages = self.context_assembler.build_runtime_messages(
             history=state.history,

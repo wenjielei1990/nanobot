@@ -24,6 +24,7 @@ export function makeUserMessage({
   traceId = null,
   debugMode = false,
   location = null,
+  inputMode = null,
 }) {
   const metadata = {
     source: "local-web-ui",
@@ -33,6 +34,9 @@ export function makeUserMessage({
   };
   if (location) {
     metadata.location = location;
+  }
+  if (inputMode) {
+    metadata.input_mode = inputMode;
   }
   const event = {
     event_type: "user.message",

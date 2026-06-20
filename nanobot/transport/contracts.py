@@ -91,6 +91,11 @@ class TransportInboundEvent(BaseModel):
         if isinstance(loc_str, str) and loc_str:
             metadata["client_location"] = loc_str
 
+        # Propagate input mode (e.g. "voice") for context assembly
+        input_mode_str = self.metadata.get("input_mode")
+        if isinstance(input_mode_str, str) and input_mode_str:
+            metadata["client_input_mode"] = input_mode_str
+
         # Use client-provided timestamp when available
         timestamp = None
         client_ts_str = self.metadata.get("client_ts")

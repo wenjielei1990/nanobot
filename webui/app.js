@@ -68,6 +68,7 @@ const elements = {
 const state = loadState();
 let ws = null;
 let cachedLocation = null;
+let pendingInputMode = null;
 const pendingTraceRequests = new Map();
 const compressionTracesBySession = {};
 const compressionTraceDetailById = {};
@@ -2342,11 +2343,13 @@ async function sendMessage() {
         traceId,
         debugMode: traceEnabled,
         location: cachedLocation,
+        inputMode: pendingInputMode,
       }),
     ),
   );
 
   elements.composerInput.value = "";
+  pendingInputMode = null;
   state.pendingFiles = [];
   saveState();
   render();
@@ -2434,6 +2437,7 @@ async function _transcribeChunks() {
     } else {
       elements.composerInput.value = text.trim();
       elements.composerInput.focus();
+      pendingInputMode = "voice";
     }
   } catch (err) {
     _showVoiceError(err.message || "转写失败");

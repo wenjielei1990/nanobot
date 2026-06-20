@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from nanobot.agent.skills import SkillsLoader
 from nanobot.core.contracts import (
+    InputMode,
     MemoryItem,
     ReferenceSearchPlan,
     ReferenceSnippet,
@@ -168,6 +169,11 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         lines = [f"Current Time: {now} ({tz_label}, UTC{utc_offset_formatted})"]
         if user_context and user_context.location:
             lines.append(f"Location: {user_context.location}")
+        if user_context and user_context.input_mode == InputMode.VOICE:
+            lines.append(
+                "Input Mode: voice (STT) — text may contain transcription errors; "
+                "infer intent from context and do not point out recognition mistakes"
+            )
         if channel and chat_id:
             lines += [f"Channel: {channel}", f"Chat ID: {chat_id}"]
         return DefaultContextAssembler._RUNTIME_CONTEXT_TAG + "\n" + "\n".join(lines)
