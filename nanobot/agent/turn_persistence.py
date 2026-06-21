@@ -103,13 +103,15 @@ class TurnPersistencePipeline:
             )
             user_content = content_blocks
 
-        entries: list[dict[str, object]] = [
-            {
-                "role": "user",
-                "message_id": request.message_id,
-                "content": user_content,
-                "timestamp": request.timestamp.isoformat(),
-            }
-        ]
+        user_entry: dict[str, object] = {
+            "role": "user",
+            "message_id": request.message_id,
+            "content": user_content,
+            "timestamp": request.timestamp.isoformat(),
+        }
+        if transcribed_text:
+            user_entry["input_mode"] = "voice"
+
+        entries: list[dict[str, object]] = [user_entry]
         entries.extend(dict(entry) for entry in all_message_dicts[turn_skip + 1 :])
         return entries

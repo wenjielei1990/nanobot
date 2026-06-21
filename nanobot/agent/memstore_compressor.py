@@ -31,6 +31,8 @@ Within each section, items are in chronological order (earliest first).
 - Each fact must be a standalone sentence or two — no pronouns without referents.
 - Focus on decisions, preferences, facts, and important context.
 - Skip small talk and transient details.
+- USER (voice/STT) means the user's message was transcribed from speech and \
+may contain recognition errors; infer intent from context when extracting facts.
 - If [Subsequent turns] are present, check them before finalising each fact: \
 if a subsequent turn negates or revises a fact from [Target conversation], \
 discard the wrong version and extract only the corrected fact (or nothing if \
@@ -52,6 +54,14 @@ def _extract_text(content: Any, max_chars: int = 500) -> str:
             :max_chars
         ]
     return ""
+
+
+def _role_label(msg: dict[str, Any]) -> str:
+    """Return the role label for a message, annotating voice/STT turns."""
+    role = msg.get("role", "?").upper()
+    if role == "USER" and msg.get("input_mode") == "voice":
+        return "USER (voice/STT)"
+    return role
 
 
 def _parse_memory_items(content: str) -> list[tuple[str, list[str]]]:
@@ -154,8 +164,7 @@ def _build_compress_prompt(
             )
             turn_lines = []
             for msg in entry.messages:
-                role = msg.get("role", "?").upper()
-                turn_lines.append(f"  {role}: {_extract_text(msg.get('content'), 300)}")
+                turn_lines.append(f"  {_role_label(msg)}: {_extract_text(msg.get('content'), 300)}")
             parts.append(f"[{label}]")
             parts.extend(turn_lines)
         parts.append("")
@@ -168,8 +177,7 @@ def _build_compress_prompt(
         )
         turn_lines = []
         for msg in entry.messages:
-            role = msg.get("role", "?").upper()
-            turn_lines.append(f"  {role}: {_extract_text(msg.get('content'), 500)}")
+            turn_lines.append(f"  {_role_label(msg)}: {_extract_text(msg.get('content'), 500)}")
         parts.append(f"[{label}]")
         parts.extend(turn_lines)
 
@@ -180,8 +188,7 @@ def _build_compress_prompt(
             label = f"F{i}"
             turn_lines = []
             for msg in entry.messages:
-                role = msg.get("role", "?").upper()
-                turn_lines.append(f"  {role}: {_extract_text(msg.get('content'), 300)}")
+                turn_lines.append(f"  {_role_label(msg)}: {_extract_text(msg.get('content'), 300)}")
             parts.append(f"[{label}]")
             parts.extend(turn_lines)
 
