@@ -155,7 +155,9 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
     ) -> str:
         """Build untrusted runtime metadata block for injection before the user message."""
         tz = user_context.timezone if user_context else None
-        base = (user_context.timestamp if user_context else None) or datetime.now().astimezone()
+        base = (
+            user_context.timestamp if user_context else None
+        ) or datetime.now().astimezone()
         try:
             local_now = base.astimezone(ZoneInfo(tz)) if tz else base.astimezone()
         except ZoneInfoNotFoundError:
@@ -166,12 +168,12 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         utc_offset_formatted = (
             f"{utc_offset[:3]}:{utc_offset[3:]}" if len(utc_offset) == 5 else utc_offset
         )
-        lines = [f"Current Time: {now} ({tz_label}, UTC{utc_offset_formatted})"]
+        lines = [f"User Current Time: {now} ({tz_label}, UTC{utc_offset_formatted})"]
         if user_context and user_context.location:
-            lines.append(f"Location: {user_context.location}")
+            lines.append(f"User Location: {user_context.location}")
         if user_context and user_context.input_mode == InputMode.VOICE:
             lines.append(
-                "Input Mode: voice (STT) — text may contain transcription errors; "
+                "User Input Mode: voice (STT) — text may contain transcription errors; "
                 "infer intent from context and do not point out recognition mistakes"
             )
         if channel and chat_id:
