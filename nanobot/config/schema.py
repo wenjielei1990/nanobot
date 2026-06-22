@@ -267,6 +267,7 @@ class VoiceConfig(Base):
     lookback_seconds: float = 0.5  # pre-wake audio buffer for one-shot commands
     max_listen_seconds: float = 15.0  # max STT wait after wake word
     session_key: str = "voice:main"
+    location: str = ""  # optional client location, e.g. "San Jose, CA"
     debug_mode: bool = True
     debug_audio_dir: str = ""  # optional directory for saving STT input wavs
     nanobot_ws_url: str = "ws://127.0.0.1:18790"

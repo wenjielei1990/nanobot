@@ -701,6 +701,7 @@ For OpenAI STT with local utterance slicing:
     "sttProvider": "openai",
     "nanobotWsUrl": "ws://127.0.0.1:18791",
     "sessionKey": "voice:main",
+    "location": "YOUR_CITY, YOUR_REGION",
     "wakeCooldownSeconds": 3.0,
     "lookbackSeconds": 0.2,
     "openai": {
@@ -718,6 +719,8 @@ For OpenAI STT with local utterance slicing:
 
 The OpenAI backend records locally until it sees trailing silence, writes an in-memory wav, and sends the completed slice to `/audio/transcriptions`. You can also set `voice.openai.apiKey` instead of `providers.openai.apiKey`.
 
+The voice daemon sends `client_ts`, local timezone, and `input_mode=voice` with each turn. Set `voice.location` if you want the agent to receive a stable location context.
+
 For Deepgram streaming STT:
 
 ```json
@@ -726,6 +729,7 @@ For Deepgram streaming STT:
     "sttProvider": "deepgram",
     "nanobotWsUrl": "ws://127.0.0.1:18791",
     "sessionKey": "voice:main",
+    "location": "YOUR_CITY, YOUR_REGION",
     "lookbackSeconds": 0.5,
     "deepgram": {
       "apiKey": "YOUR_DEEPGRAM_KEY",

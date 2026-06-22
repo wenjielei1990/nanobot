@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import collections
 import json
+import os
 import signal
 import time
 import wave
@@ -16,8 +17,30 @@ import numpy as np
 from loguru import logger
 
 from nanobot.config.loader import load_config
-from nanobot.voice.stt_client import build_stt_client
+from nanobot.voice.stt_client import (
+    DeepgramClientOptions,
+    OpenAIFileClientOptions,
+    build_stt_client,
+)
 from nanobot.voice.wake_word import WakeWordDetector
+
+
+def _detect_local_timezone() -> str | None:
+    """Best-effort IANA timezone detection for client context metadata."""
+    tz = os.environ.get("TZ")
+    if tz:
+        return tz
+
+    try:
+        resolved = Path("/etc/localtime").resolve()
+    except Exception:
+        return None
+
+    parts = resolved.parts
+    if "zoneinfo" not in parts:
+        return None
+    zone_parts = parts[parts.index("zoneinfo") + 1 :]
+    return "/".join(zone_parts) if zone_parts else None
 
 
 class _State(Enum):
@@ -27,9 +50,10 @@ class _State(Enum):
 
 
 class VoiceDaemon:
-    """OpenWakeWord wake word → STT → nanobot WebSocket."""
+    """Coordinate microphone capture, wake-word detection, STT, and agent I/O."""
 
     def __init__(self) -> None:
+        """Load config and construct the detector and configured STT backend."""
         config = load_config()
         voice = config.voice
 
@@ -44,17 +68,18 @@ class VoiceDaemon:
         deepgram = voice.deepgram
         openai_stt = voice.openai
         openai_cfg = config.providers.openai
-        self._stt = build_stt_client(
-            provider=voice.stt_provider,
-            deepgram_api_key=deepgram.api_key,
-            deepgram_model=deepgram.model,
-            deepgram_language=deepgram.language,
-            deepgram_endpointing_ms=deepgram.endpointing_ms,
-            openai_api_key=openai_stt.api_key or openai_cfg.api_key,
-            openai_model=openai_stt.model,
-            openai_language=openai_stt.language,
-            openai_prompt=openai_stt.prompt,
-            openai_temperature=openai_stt.temperature,
+        deepgram_options = DeepgramClientOptions(
+            api_key=deepgram.api_key,
+            model=deepgram.model,
+            language=deepgram.language,
+            endpointing_ms=deepgram.endpointing_ms,
+        )
+        openai_options = OpenAIFileClientOptions(
+            api_key=openai_stt.api_key or openai_cfg.api_key,
+            model=openai_stt.model,
+            language=openai_stt.language,
+            prompt=openai_stt.prompt,
+            temperature=openai_stt.temperature,
             sample_rate=sample_rate,
             speech_rms_threshold=openai_stt.speech_rms_threshold,
             speech_start_timeout_seconds=openai_stt.speech_start_timeout_seconds,
@@ -64,6 +89,11 @@ class VoiceDaemon:
             speech_max_record_seconds=openai_stt.speech_max_record_seconds,
             ignore_initial_seconds=voice.lookback_seconds,
         )
+        self._stt = build_stt_client(
+            provider=voice.stt_provider,
+            deepgram=deepgram_options,
+            openai=openai_options,
+        )
         lookback_frames = int(voice.lookback_seconds * sample_rate / frame_length)
 
         self._frame_length = frame_length
@@ -72,7 +102,10 @@ class VoiceDaemon:
             maxlen=lookback_frames
         )
         self._state = _State.IDLE
+        self._wake_word_label = voice.keyword_path or voice.keyword
         self._session_key = voice.session_key
+        self._client_location = voice.location.strip()
+        self._client_timezone = _detect_local_timezone()
         self._debug_mode = voice.debug_mode
         self._debug_audio_dir = voice.debug_audio_dir
         self._nanobot_ws_url = voice.nanobot_ws_url
@@ -85,7 +118,7 @@ class VoiceDaemon:
         self._stopping = False
 
     async def run(self) -> None:
-        """Start the main audio loop. Blocks until interrupted."""
+        """Open the microphone and run the wake-word loop until shutdown."""
         try:
             import pyaudio
         except ImportError as exc:
@@ -111,10 +144,14 @@ class VoiceDaemon:
         self._audio_stream.start_stream()
 
         logger.info(
-            "Voice daemon started — listening for wake word '{}'",
+            "Voice daemon started — listening for wake word '{}' (session key: '{}')",
+            self._wake_word_label,
             self._session_key,
         )
-        print(f"[voice] Listening for wake word… (session: {self._session_key})")
+        print(
+            "[voice] Listening for wake word "
+            f"'{self._wake_word_label}' (session key: '{self._session_key}')"
+        )
 
         try:
             await self._main_loop(loop)
@@ -134,6 +171,13 @@ class VoiceDaemon:
             self._detector.delete()
 
     def _make_audio_callback(self, loop: asyncio.AbstractEventLoop, continue_flag: int):
+        """Build the PyAudio callback that bridges audio frames into asyncio.
+
+        PyAudio invokes this callback from its own audio thread, so the callback
+        must stay lightweight. It schedules queue insertion onto the asyncio loop
+        instead of touching asyncio primitives directly from the audio thread.
+        """
+
         def _callback(in_data, frame_count, time_info, status_flags):
             del frame_count, time_info, status_flags
             if not self._is_stopping():
@@ -143,6 +187,11 @@ class VoiceDaemon:
         return _callback
 
     def _enqueue_audio_frame(self, data: bytes) -> None:
+        """Append one raw PCM microphone frame to the daemon-wide audio queue.
+
+        If the queue is full, the frame is dropped. Dropping is preferable to
+        blocking the audio callback thread and destabilizing microphone capture.
+        """
         if self._is_stopping() or self._audio_queue is None:
             return
         if self._audio_queue.full():
@@ -152,6 +201,7 @@ class VoiceDaemon:
     def _install_signal_handlers(
         self, loop: asyncio.AbstractEventLoop
     ) -> list[signal.Signals]:
+        """Register SIGINT/SIGTERM handlers for graceful shutdown."""
         installed: list[signal.Signals] = []
         for sig in (signal.SIGINT, signal.SIGTERM):
             try:
@@ -162,6 +212,7 @@ class VoiceDaemon:
         return installed
 
     def _request_stop(self, reason: str) -> None:
+        """Mark the daemon as stopping and unblock any pending audio reads."""
         if self._stopping:
             return
         self._stopping = True
@@ -172,6 +223,7 @@ class VoiceDaemon:
         self._close_audio_stream()
 
     def _close_audio_stream(self) -> None:
+        """Stop and close the PyAudio stream if it is still open."""
         audio_stream = self._audio_stream
         if audio_stream is None:
             return
@@ -187,11 +239,13 @@ class VoiceDaemon:
             pass
 
     def _is_stopping(self) -> bool:
+        """Return whether shutdown has been requested."""
         return self._stopping or (
             self._stop_event is not None and self._stop_event.is_set()
         )
 
     def _wake_audio_readers(self) -> None:
+        """Push a sentinel frame so coroutines waiting on audio can exit."""
         if self._audio_queue is None:
             return
         while self._audio_queue.full():
@@ -202,6 +256,12 @@ class VoiceDaemon:
         self._audio_queue.put_nowait(None)
 
     async def _read_audio_frame(self) -> bytes:
+        """Read the next queued microphone frame.
+
+        Each frame is a bytes object containing one PyAudio buffer of 16-bit mono
+        PCM audio, not a single byte. A ``None`` sentinel means the stream is
+        stopping and is converted into an exception for callers.
+        """
         if self._audio_queue is None:
             raise RuntimeError("audio stream is not open")
         data = await self._audio_queue.get()
@@ -210,6 +270,7 @@ class VoiceDaemon:
         return data
 
     def _drain_audio_queue(self) -> None:
+        """Discard any queued microphone frames left over after a voice turn."""
         if self._audio_queue is None:
             return
         while True:
@@ -219,6 +280,13 @@ class VoiceDaemon:
                 return
 
     async def _main_loop(self, loop: asyncio.AbstractEventLoop) -> None:
+        """Continuously read microphone frames and start turns on wake detection.
+
+        The loop keeps a rolling lookback buffer so a turn can include the audio
+        immediately before wake-word detection. A short cooldown prevents repeated
+        triggers from the same wake phrase, residual model context, or speaker
+        output after a turn completes.
+        """
         del loop
         while not self._is_stopping():
             try:
@@ -250,10 +318,20 @@ class VoiceDaemon:
                     self._drain_audio_queue()
                     if not self._is_stopping():
                         print(
-                            f"[voice] Listening for wake word… (session: {self._session_key})"
+                            "[voice] Listening for wake word "
+                            f"'{self._wake_word_label}' "
+                            f"(session key: '{self._session_key}')"
                         )
 
     async def _on_wake(self) -> None:
+        """Run one voice turn from wake detection through optional agent response.
+
+        This method creates a per-turn audio queue for the STT backend, pre-fills
+        it with lookback audio, and starts a feeder task that copies new microphone
+        frames into that queue. The STT backend decides when enough audio has been
+        received, either via remote streaming finalization or local silence
+        detection.
+        """
         audio_queue: asyncio.Queue[bytes | None] = asyncio.Queue()
         stop_feeding = asyncio.Event()
         captured_chunks: list[bytes] = []
@@ -264,6 +342,7 @@ class VoiceDaemon:
             captured_chunks.append(chunk)
 
         async def _feed() -> None:
+            """Forward live microphone frames into the per-turn STT queue."""
             while not stop_feeding.is_set() and not self._is_stopping():
                 try:
                     chunk = await self._read_audio_frame()
@@ -330,6 +409,7 @@ class VoiceDaemon:
         await self._send_to_agent(transcript)
 
     def _save_debug_audio(self, chunks: list[bytes], transcript: str) -> None:
+        """Persist captured turn audio as a wav file for STT debugging."""
         if not self._debug_audio_dir or not chunks:
             return
 
@@ -368,7 +448,10 @@ class VoiceDaemon:
             logger.exception("Failed to save voice debug audio")
 
     async def _send_to_agent(self, text: str) -> None:
+        """Send the transcribed user text to nanobot and print the streamed reply."""
         import websockets as ws_lib
+
+        metadata = self._build_client_metadata()
 
         start_event = json.dumps(
             {
@@ -389,10 +472,7 @@ class VoiceDaemon:
                     "channel": "voice",
                     "chat_id": self._session_key,
                 },
-                "metadata": {
-                    "input_mode": "voice",
-                    "debug_mode": self._debug_mode,
-                },
+                "metadata": metadata,
             }
         )
 
@@ -441,8 +521,23 @@ class VoiceDaemon:
             )
             print(f"\n[voice] Could not reach nanobot at {self._nanobot_ws_url}")
 
+    def _build_client_metadata(self) -> dict[str, object]:
+        """Build WebUI-compatible client context metadata for the voice turn."""
+        metadata: dict[str, object] = {
+            "source": "voice-daemon",
+            "input_mode": "voice",
+            "debug_mode": self._debug_mode,
+            "client_ts": datetime.now().astimezone().isoformat(),
+        }
+        if self._client_timezone:
+            metadata["timezone"] = self._client_timezone
+        if self._client_location:
+            metadata["location"] = self._client_location
+        return metadata
+
 
 async def main() -> None:
+    """CLI entrypoint used by ``python -m nanobot.voice.daemon``."""
     daemon = VoiceDaemon()
     await daemon.run()
 

@@ -146,6 +146,7 @@ bash scripts/dev-up.sh
     "sttProvider": "openai",
     "nanobotWsUrl": "ws://127.0.0.1:18791",
     "sessionKey": "voice:main",
+    "location": "YOUR_CITY, YOUR_REGION",
     "wakeCooldownSeconds": 3.0,
     "lookbackSeconds": 0.2,
     "openai": {
@@ -161,6 +162,8 @@ bash scripts/dev-up.sh
 }
 ```
 
+voice daemon 每轮会自动带上 `client_ts`、本机 timezone 和 `input_mode=voice`。如果希望 agent 知道稳定地点，配置 `voice.location`。
+
 如果继续使用 Deepgram streaming STT：
 
 ```json
@@ -169,6 +172,7 @@ bash scripts/dev-up.sh
     "sttProvider": "deepgram",
     "nanobotWsUrl": "ws://127.0.0.1:18791",
     "sessionKey": "voice:main",
+    "location": "YOUR_CITY, YOUR_REGION",
     "lookbackSeconds": 0.5,
     "deepgram": {
       "apiKey": "YOUR_DEEPGRAM_KEY",
