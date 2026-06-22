@@ -643,6 +643,117 @@ If you edit the `.service` file itself, run `systemctl --user daemon-reload` bef
 > loginctl enable-linger $USER
 > ```
 
+## 🎙️ Voice Wake Word
+
+Unlike other nanobot services, the voice daemon requires a separate **Python 3.12** environment due to a TFLite dependency not available on Python 3.13.
+
+The main nanobot server can keep using its normal `.venv` and dependency set. Do not install the full project into the voice venv; the server-side environment may use newer NumPy versions, while the TFLite voice path currently needs NumPy 1.x. Instead, install only the voice daemon dependencies and run it against the checked-out source tree with `PYTHONPATH`.
+
+**One-time voice venv setup:**
+
+```bash
+uv python install 3.12
+uv venv --python 3.12 ~/.nanobot/voice-venv
+
+uv pip install --python ~/.nanobot/voice-venv/bin/python \
+    "tensorflow-macos>=2.13" \
+    "openwakeword>=0.6.0" \
+    "pyaudio>=0.2.14" \
+    "numpy>=1.26,<2" \
+    "loguru>=0.7.3,<1.0.0" \
+    "pydantic>=2.12.0,<3.0.0" \
+    "pydantic-settings>=2.12.0,<3.0.0" \
+    "httpx>=0.28.0,<1.0.0" \
+    "websockets>=16.0,<17.0"
+
+# Create tflite_runtime shim
+SITE=$(~/.nanobot/voice-venv/bin/python -c "import site; print(site.getsitepackages()[0])")
+mkdir -p "$SITE/tflite_runtime"
+touch "$SITE/tflite_runtime/__init__.py"
+cat > "$SITE/tflite_runtime/interpreter.py" << 'EOF'
+from tensorflow.lite.python.interpreter import Interpreter
+from tensorflow.lite.python.interpreter import load_delegate
+EOF
+
+# Download wake word model files
+~/.nanobot/voice-venv/bin/python -c \
+    "import openwakeword; openwakeword.utils.download_models()"
+```
+
+If `pyaudio` fails to build, install PortAudio first:
+
+```bash
+brew install portaudio
+```
+
+**Configure voice** in `~/.nanobot/config.json`. When using `scripts/dev-up.sh`, the WebSocket server runs on port `18791`.
+
+For OpenAI STT with local utterance slicing:
+
+```json
+{
+  "providers": {
+    "openai": {
+      "apiKey": "YOUR_OPENAI_KEY"
+    }
+  },
+  "voice": {
+    "sttProvider": "openai",
+    "nanobotWsUrl": "ws://127.0.0.1:18791",
+    "sessionKey": "voice:main",
+    "wakeCooldownSeconds": 3.0,
+    "lookbackSeconds": 0.2,
+    "openai": {
+      "model": "gpt-4o-mini-transcribe-2025-12-15",
+      "language": "zh",
+      "speechStartTimeoutSeconds": 2.0,
+      "speechMinActiveSeconds": 0.25,
+      "speechEndSilenceSeconds": 0.9,
+      "speechMinRecordSeconds": 1.2,
+      "speechMaxRecordSeconds": 8.0
+    }
+  }
+}
+```
+
+The OpenAI backend records locally until it sees trailing silence, writes an in-memory wav, and sends the completed slice to `/audio/transcriptions`. You can also set `voice.openai.apiKey` instead of `providers.openai.apiKey`.
+
+For Deepgram streaming STT:
+
+```json
+{
+  "voice": {
+    "sttProvider": "deepgram",
+    "nanobotWsUrl": "ws://127.0.0.1:18791",
+    "sessionKey": "voice:main",
+    "lookbackSeconds": 0.5,
+    "deepgram": {
+      "apiKey": "YOUR_DEEPGRAM_KEY",
+      "model": "nova-3",
+      "language": "zh",
+      "endpointingMs": 300
+    }
+  }
+}
+```
+
+Use `"voice.deepgram.language": "multi"` only if the command itself regularly mixes languages. For an English wake phrase followed by Chinese commands, `"zh"` is usually more accurate.
+
+**Start the server and voice daemon:**
+
+```bash
+# Terminal 1: server + WebUI
+bash scripts/dev-up.sh
+
+# Terminal 2: voice daemon
+cd /path/to/nanobot
+PYTHONPATH="$PWD" ~/.nanobot/voice-venv/bin/python -m nanobot.voice.daemon
+```
+
+> For background on why this setup is needed, see [`docs/voice/wake-word-macos-arm-debug.md`](docs/voice/wake-word-macos-arm-debug.md).
+
+---
+
 ## 📁 Project Structure
 
 ```

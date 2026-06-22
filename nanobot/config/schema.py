@@ -225,6 +225,128 @@ class MemstoreConfig(Base):
         return self
 
 
+class DeepgramSttConfig(Base):
+    """Deepgram streaming STT configuration."""
+
+    api_key: str = ""
+    model: str = "nova-3"
+    language: str = "zh"
+    endpointing_ms: int = 300  # silence duration before Deepgram finalises
+
+
+class OpenAISttConfig(Base):
+    """OpenAI file-based STT configuration."""
+
+    api_key: str = ""  # optional override; falls back to providers.openai.apiKey
+    model: str = "gpt-4o-mini-transcribe-2025-12-15"
+    language: str = "zh"
+    prompt: str = (
+        "Transcribe the audio faithfully. The speaker may use Mandarin, English, "
+        "or a mix of both. Do not infer, complete, or add words that are not "
+        "clearly spoken. Use Simplified Chinese for Mandarin speech."
+    )
+    temperature: float = 0.0
+    speech_rms_threshold: float = 350.0
+    speech_start_timeout_seconds: float = 2.0
+    speech_min_active_seconds: float = 0.25
+    speech_end_silence_seconds: float = 0.9
+    speech_min_record_seconds: float = 1.2
+    speech_max_record_seconds: float = 8.0
+
+
+class VoiceConfig(Base):
+    """Voice daemon configuration (OpenWakeWord + pluggable STT)."""
+
+    stt_provider: Literal["deepgram", "openai"] = "deepgram"
+    keyword: str = "hey_jarvis"  # built-in OpenWakeWord model name
+    keyword_path: str = ""  # custom .onnx model path (overrides keyword)
+    wake_threshold: float = 0.5  # detection confidence threshold [0.0, 1.0]
+    wake_cooldown_seconds: float = 3.0  # ignore wake detections briefly after a turn
+    deepgram: DeepgramSttConfig = Field(default_factory=DeepgramSttConfig)
+    openai: OpenAISttConfig = Field(default_factory=OpenAISttConfig)
+    lookback_seconds: float = 0.5  # pre-wake audio buffer for one-shot commands
+    max_listen_seconds: float = 15.0  # max STT wait after wake word
+    session_key: str = "voice:main"
+    debug_mode: bool = True
+    debug_audio_dir: str = ""  # optional directory for saving STT input wavs
+    nanobot_ws_url: str = "ws://127.0.0.1:18790"
+
+    @model_validator(mode="before")
+    @classmethod
+    def _migrate_flat_stt_keys(cls, data: object) -> object:
+        """Accept older flat voice STT config keys."""
+        if not isinstance(data, dict):
+            return data
+
+        migrated = dict(data)
+        cls._move_legacy_keys(
+            migrated,
+            target_key="deepgram",
+            key_map={
+                "deepgram_api_key": "api_key",
+                "deepgramApiKey": "api_key",
+                "deepgram_model": "model",
+                "deepgramModel": "model",
+                "deepgram_language": "language",
+                "deepgramLanguage": "language",
+                "endpointing_ms": "endpointing_ms",
+                "endpointingMs": "endpointing_ms",
+            },
+        )
+        cls._move_legacy_keys(
+            migrated,
+            target_key="openai",
+            key_map={
+                "openai_stt_api_key": "api_key",
+                "openaiSttApiKey": "api_key",
+                "openai_stt_model": "model",
+                "openaiSttModel": "model",
+                "openai_stt_language": "language",
+                "openaiSttLanguage": "language",
+                "openai_stt_prompt": "prompt",
+                "openaiSttPrompt": "prompt",
+                "openai_stt_temperature": "temperature",
+                "openaiSttTemperature": "temperature",
+                "speech_rms_threshold": "speech_rms_threshold",
+                "speechRmsThreshold": "speech_rms_threshold",
+                "speech_start_timeout_seconds": "speech_start_timeout_seconds",
+                "speechStartTimeoutSeconds": "speech_start_timeout_seconds",
+                "speech_min_active_seconds": "speech_min_active_seconds",
+                "speechMinActiveSeconds": "speech_min_active_seconds",
+                "speech_end_silence_seconds": "speech_end_silence_seconds",
+                "speechEndSilenceSeconds": "speech_end_silence_seconds",
+                "speech_min_record_seconds": "speech_min_record_seconds",
+                "speechMinRecordSeconds": "speech_min_record_seconds",
+                "speech_max_record_seconds": "speech_max_record_seconds",
+                "speechMaxRecordSeconds": "speech_max_record_seconds",
+            },
+        )
+        return migrated
+
+    @staticmethod
+    def _move_legacy_keys(
+        data: dict[str, object],
+        *,
+        target_key: str,
+        key_map: dict[str, str],
+    ) -> None:
+        target = data.get(target_key)
+        if isinstance(target, dict):
+            nested = dict(target)
+        else:
+            nested = {}
+
+        for legacy_key, nested_key in key_map.items():
+            if legacy_key not in data:
+                continue
+            nested_alias = to_camel(nested_key)
+            if nested_key not in nested and nested_alias not in nested:
+                nested[nested_key] = data[legacy_key]
+
+        if nested:
+            data[target_key] = nested
+
+
 class Config(BaseSettings):
     """Root configuration for nanobot."""
 
@@ -234,6 +356,7 @@ class Config(BaseSettings):
     gateway: GatewayConfig = Field(default_factory=GatewayConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
     memstore: MemstoreConfig = Field(default_factory=MemstoreConfig)
+    voice: VoiceConfig = Field(default_factory=VoiceConfig)
 
     @property
     def workspace_path(self) -> Path:

@@ -36,6 +36,9 @@ dependencies = [
     "openai>=2.8.0",
     "memstore",
     "jieba>=0.42.1",
+    "openwakeword>=0.6.0",
+    "pyaudio>=0.2.14",
+    "numpy>=2.4.6",
 ]
 
 [project.optional-dependencies]
@@ -43,6 +46,11 @@ dev = [
     "pytest>=9.0.0,<10.0.0",
     "pytest-asyncio>=1.3.0,<2.0.0",
     "ruff>=0.1.0",
+]
+voice = [
+    "openwakeword>=0.6.0",
+    "pyaudio>=0.2.14",
+    "numpy>=1.26.0",
 ]
 
 [project.scripts]
