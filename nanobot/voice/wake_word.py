@@ -51,6 +51,7 @@ class WakeWordDetector:
         self._model = Model(wakeword_models=[model_name], inference_framework="tflite")
         self._key = list(self._model.models.keys())[0]
         self._threshold = threshold
+        self._last_score = 0.0
 
     @property
     def frame_length(self) -> int:
@@ -60,10 +61,21 @@ class WakeWordDetector:
     def sample_rate(self) -> int:
         return SAMPLE_RATE
 
+    @property
+    def last_score(self) -> float:
+        """Return the most recent wake-word confidence score."""
+        return self._last_score
+
     def process(self, pcm: np.ndarray) -> bool:
         """Return True if wake word confidence exceeds threshold."""
         prediction = self._model.predict(pcm)
-        return float(prediction.get(self._key, 0.0)) >= self._threshold
+        self._last_score = float(prediction.get(self._key, 0.0))
+        return self._last_score >= self._threshold
+
+    def reset(self) -> None:
+        """Clear OpenWakeWord's internal prediction and audio feature buffers."""
+        self._last_score = 0.0
+        self._model.reset()
 
     def delete(self) -> None:
         pass

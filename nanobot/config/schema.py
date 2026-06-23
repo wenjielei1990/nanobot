@@ -254,6 +254,38 @@ class OpenAISttConfig(Base):
     speech_max_record_seconds: float = 8.0
 
 
+class MacOSSayTtsConfig(Base):
+    """macOS say text-to-speech configuration."""
+
+    voice: str = ""  # optional say voice name, e.g. "Tingting" or "Samantha"
+    rate: int | None = None  # optional words per minute
+
+
+class OpenAITtsConfig(Base):
+    """OpenAI text-to-speech configuration."""
+
+    api_key: str = ""  # optional override; falls back to providers.openai.apiKey
+    model: str = "gpt-4o-mini-tts"
+    voice: str = "marin"
+    instructions: str = (
+        "Speak naturally in Mandarin Chinese. When the text contains English words, "
+        "product names, or place names, pronounce them clearly in English without "
+        "over-emphasizing the language switch."
+    )
+    response_format: Literal["mp3", "wav", "aac", "flac"] = "wav"
+    volume: float = 1.0  # afplay volume multiplier; 1.0 uses normal output volume
+    timeout_seconds: float = 60.0
+
+
+class VoiceTtsConfig(Base):
+    """Voice daemon text-to-speech configuration."""
+
+    enabled: bool = False
+    provider: Literal["macos_say", "openai"] = "macos_say"
+    macos_say: MacOSSayTtsConfig = Field(default_factory=MacOSSayTtsConfig)
+    openai: OpenAITtsConfig = Field(default_factory=OpenAITtsConfig)
+
+
 class VoiceConfig(Base):
     """Voice daemon configuration (OpenWakeWord + pluggable STT)."""
 
@@ -264,6 +296,7 @@ class VoiceConfig(Base):
     wake_cooldown_seconds: float = 3.0  # ignore wake detections briefly after a turn
     deepgram: DeepgramSttConfig = Field(default_factory=DeepgramSttConfig)
     openai: OpenAISttConfig = Field(default_factory=OpenAISttConfig)
+    tts: VoiceTtsConfig = Field(default_factory=VoiceTtsConfig)
     lookback_seconds: float = 0.5  # pre-wake audio buffer for one-shot commands
     max_listen_seconds: float = 15.0  # max STT wait after wake word
     session_key: str = "voice:main"

@@ -17,11 +17,15 @@ import numpy as np
 from loguru import logger
 
 from nanobot.config.loader import load_config
+from nanobot.voice.macos_say_tts_client import MacOSSayTtsOptions
+from nanobot.voice.openai_tts_client import OpenAITtsOptions
 from nanobot.voice.stt_client import (
     DeepgramClientOptions,
     OpenAIFileClientOptions,
     build_stt_client,
 )
+from nanobot.voice.tts import VoiceTtsClient
+from nanobot.voice.tts_client import build_tts_client
 from nanobot.voice.wake_word import WakeWordDetector
 
 
@@ -47,6 +51,7 @@ class _State(Enum):
     IDLE = "idle"
     LISTENING = "listening"
     PROCESSING = "processing"
+    SPEAKING = "speaking"
 
 
 class VoiceDaemon:
@@ -94,6 +99,25 @@ class VoiceDaemon:
             deepgram=deepgram_options,
             openai=openai_options,
         )
+        self._tts: VoiceTtsClient | None = None
+        if voice.tts.enabled:
+            openai_tts = voice.tts.openai
+            self._tts = build_tts_client(
+                provider=voice.tts.provider,
+                macos_say=MacOSSayTtsOptions(
+                    voice=voice.tts.macos_say.voice,
+                    rate=voice.tts.macos_say.rate,
+                ),
+                openai=OpenAITtsOptions(
+                    api_key=openai_tts.api_key or openai_cfg.api_key,
+                    model=openai_tts.model,
+                    voice=openai_tts.voice,
+                    instructions=openai_tts.instructions,
+                    response_format=openai_tts.response_format,
+                    volume=openai_tts.volume,
+                    timeout_seconds=openai_tts.timeout_seconds,
+                ),
+            )
         lookback_frames = int(voice.lookback_seconds * sample_rate / frame_length)
 
         self._frame_length = frame_length
@@ -303,8 +327,12 @@ class VoiceDaemon:
                 and time.monotonic() >= self._ignore_wake_until
                 and self._detector.process(pcm)
             ):
-                logger.info("Wake word detected")
+                logger.info(
+                    "Wake word detected (score={:.3f})",
+                    self._detector.last_score,
+                )
                 print("[voice] Wake word detected — listening…")
+                self._detector.reset()
                 self._state = _State.LISTENING
                 try:
                     await self._on_wake()
@@ -406,7 +434,8 @@ class VoiceDaemon:
         logger.info("Transcribed: {}", transcript)
         print(f"[voice] You said: {transcript}")
         self._state = _State.PROCESSING
-        await self._send_to_agent(transcript)
+        assistant_text = await self._send_to_agent(transcript)
+        await self._speak_assistant_response(assistant_text)
 
     def _save_debug_audio(self, chunks: list[bytes], transcript: str) -> None:
         """Persist captured turn audio as a wav file for STT debugging."""
@@ -447,11 +476,13 @@ class VoiceDaemon:
         except Exception:
             logger.exception("Failed to save voice debug audio")
 
-    async def _send_to_agent(self, text: str) -> None:
-        """Send the transcribed user text to nanobot and print the streamed reply."""
+    async def _send_to_agent(self, text: str) -> str:
+        """Send the transcribed user text and return the final assistant text."""
         import websockets as ws_lib
 
         metadata = self._build_client_metadata()
+        assistant_text = ""
+        delta_parts: list[str] = []
 
         start_event = json.dumps(
             {
@@ -497,11 +528,13 @@ class VoiceDaemon:
                         chunk = data.get("payload", {}).get("text", "")
                         if chunk:
                             print(chunk, end="", flush=True)
+                            delta_parts.append(chunk)
 
                     elif event_type == "assistant.final":
                         chunk = data.get("payload", {}).get("text", "")
                         if chunk:
                             print(chunk, end="", flush=True)
+                            assistant_text = chunk
                         print()
                         break
 
@@ -520,6 +553,20 @@ class VoiceDaemon:
                 "Failed to communicate with nanobot at {}", self._nanobot_ws_url
             )
             print(f"\n[voice] Could not reach nanobot at {self._nanobot_ws_url}")
+            return ""
+
+        return assistant_text.strip() or "".join(delta_parts).strip()
+
+    async def _speak_assistant_response(self, text: str) -> None:
+        """Speak the final assistant response when voice TTS is enabled."""
+        if self._tts is None or not text.strip():
+            return
+
+        self._state = _State.SPEAKING
+        try:
+            await self._tts.speak(text)
+        except Exception:
+            logger.exception("Failed to speak assistant response")
 
     def _build_client_metadata(self) -> dict[str, object]:
         """Build WebUI-compatible client context metadata for the voice turn."""

@@ -149,6 +149,21 @@ bash scripts/dev-up.sh
     "location": "YOUR_CITY, YOUR_REGION",
     "wakeCooldownSeconds": 3.0,
     "lookbackSeconds": 0.2,
+    "tts": {
+      "enabled": false,
+      "provider": "openai",
+      "macosSay": {
+        "voice": "",
+        "rate": null
+      },
+      "openai": {
+        "model": "gpt-4o-mini-tts",
+        "voice": "marin",
+        "instructions": "Speak naturally in Mandarin Chinese. When the text contains English words, product names, or place names, pronounce them clearly in English without over-emphasizing the language switch.",
+        "responseFormat": "wav",
+        "volume": 1.0
+      }
+    },
     "openai": {
       "model": "gpt-4o-mini-transcribe-2025-12-15",
       "language": "zh",
@@ -163,6 +178,8 @@ bash scripts/dev-up.sh
 ```
 
 voice daemon 每轮会自动带上 `client_ts`、本机 timezone 和 `input_mode=voice`。如果希望 agent 知道稳定地点，配置 `voice.location`。
+
+如果要让 agent 回复通过本机扬声器播出来，把 `voice.tts.enabled` 改成 `true`。`provider: "openai"` 会调用 OpenAI TTS，再用 `afplay` 播放临时音频；`voice.tts.openai.volume` 可以单独控制 nanobot 播放音量，不会改系统音量。`provider: "macos_say"` 仍然可以使用本机 macOS `say`。
 
 如果继续使用 Deepgram streaming STT：
 

@@ -704,6 +704,21 @@ For OpenAI STT with local utterance slicing:
     "location": "YOUR_CITY, YOUR_REGION",
     "wakeCooldownSeconds": 3.0,
     "lookbackSeconds": 0.2,
+    "tts": {
+      "enabled": false,
+      "provider": "openai",
+      "macosSay": {
+        "voice": "",
+        "rate": null
+      },
+      "openai": {
+        "model": "gpt-4o-mini-tts",
+        "voice": "marin",
+        "instructions": "Speak naturally in Mandarin Chinese. When the text contains English words, product names, or place names, pronounce them clearly in English without over-emphasizing the language switch.",
+        "responseFormat": "wav",
+        "volume": 1.0
+      }
+    },
     "openai": {
       "model": "gpt-4o-mini-transcribe-2025-12-15",
       "language": "zh",
@@ -720,6 +735,8 @@ For OpenAI STT with local utterance slicing:
 The OpenAI backend records locally until it sees trailing silence, writes an in-memory wav, and sends the completed slice to `/audio/transcriptions`. You can also set `voice.openai.apiKey` instead of `providers.openai.apiKey`.
 
 The voice daemon sends `client_ts`, local timezone, and `input_mode=voice` with each turn. Set `voice.location` if you want the agent to receive a stable location context.
+
+Set `voice.tts.enabled` to `true` to speak assistant responses. Use `provider: "openai"` for OpenAI TTS, or `provider: "macos_say"` for the local macOS `say` command. OpenAI TTS writes a temporary audio file and plays it with `afplay`, so `voice.tts.openai.volume` controls nanobot playback without changing the system volume. While TTS is playing, the daemon stays inside the current turn and drains captured speaker audio before returning to wake-word listening.
 
 For Deepgram streaming STT:
 
