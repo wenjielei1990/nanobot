@@ -27,6 +27,7 @@ class RuntimeRequest:
     client_timezone: str | None = None
     client_location: str | None = None
     client_input_mode: str | None = None
+    client_output_mode: str | None = None
     # Sequence number from the transport envelope
     seq: int | None = None
     # Tracing — populated by TraceManager when debug tracing is enabled
@@ -73,6 +74,7 @@ class RuntimeRequest:
         tz = metadata.get("client_timezone")
         loc = metadata.get("client_location")
         input_mode = metadata.get("client_input_mode")
+        output_mode = metadata.get("client_output_mode")
         seq = metadata.get("seq")
 
         turn_id_raw = metadata.get("turn_id")
@@ -91,6 +93,7 @@ class RuntimeRequest:
             client_timezone=tz if isinstance(tz, str) and tz else None,
             client_location=loc if isinstance(loc, str) and loc else None,
             client_input_mode=input_mode if isinstance(input_mode, str) and input_mode else None,
+            client_output_mode=output_mode if isinstance(output_mode, str) and output_mode else None,
             seq=seq if isinstance(seq, int) else None,
             turn_id=turn_id_raw if isinstance(turn_id_raw, str) and turn_id_raw else None,
             trace_id=trace_id_raw if isinstance(trace_id_raw, str) and trace_id_raw else None,

@@ -7,6 +7,7 @@ from datetime import datetime as real_datetime
 from pathlib import Path
 
 from nanobot.agent.context import DefaultContextAssembler
+from nanobot.core.contracts import UserContext
 
 
 class _FakeDatetime(real_datetime):
@@ -75,3 +76,50 @@ def test_default_context_assembler_runtime_context_format_is_stable(tmp_path) ->
     assert DefaultContextAssembler._RUNTIME_CONTEXT_TAG in runtime_context
     assert "Channel: cli" in runtime_context
     assert "Chat ID: direct" in runtime_context
+
+
+def test_system_prompt_has_audio_output_guidelines_without_ack_rule(tmp_path) -> None:
+    workspace = _make_workspace(tmp_path)
+    builder = DefaultContextAssembler(workspace)
+
+    system_prompt = builder.build_system_prompt()
+
+    assert "When the runtime context says `Assistant Output Mode: audio`" in system_prompt
+    assert "answer directly in one short sentence" in system_prompt
+    assert "give only the local clock time" in system_prompt
+    assert "acknowledge briefly" not in system_prompt
+
+
+def test_runtime_context_includes_output_mode_when_audio(tmp_path) -> None:
+    workspace = _make_workspace(tmp_path)
+    builder = DefaultContextAssembler(workspace)
+
+    messages = builder.build_runtime_messages(
+        history=[],
+        current_message="现在几点钟",
+        user_context=UserContext(input_mode="voice", output_mode="audio"),
+    )
+
+    user_content = messages[-1].content
+    assert isinstance(user_content, str)
+    assert "User Input Mode: voice" in user_content
+    assert "Assistant Output Mode: audio" in user_content
+
+
+def test_runtime_context_includes_text_output_mode_without_audio_instruction(
+    tmp_path,
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    builder = DefaultContextAssembler(workspace)
+
+    messages = builder.build_runtime_messages(
+        history=[],
+        current_message="现在几点钟",
+        user_context=UserContext(input_mode="voice", output_mode="text"),
+    )
+
+    user_content = messages[-1].content
+    assert isinstance(user_content, str)
+    assert "User Input Mode: voice" in user_content
+    assert "Assistant Output Mode: text" in user_content
+    assert "Assistant Output Mode: audio" not in user_content

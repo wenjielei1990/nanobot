@@ -24,7 +24,7 @@ from nanobot.voice.stt_client import (
     OpenAIFileClientOptions,
     build_stt_client,
 )
-from nanobot.voice.tts import VoiceTtsClient
+from nanobot.voice.tts import TtsTiming, VoiceTtsClient
 from nanobot.voice.tts_client import build_tts_client
 from nanobot.voice.wake_word import WakeWordDetector
 
@@ -327,6 +327,7 @@ class VoiceDaemon:
                 and time.monotonic() >= self._ignore_wake_until
                 and self._detector.process(pcm)
             ):
+                wake_detected_at = time.monotonic()
                 logger.info(
                     "Wake word detected (score={:.3f})",
                     self._detector.last_score,
@@ -335,7 +336,7 @@ class VoiceDaemon:
                 self._detector.reset()
                 self._state = _State.LISTENING
                 try:
-                    await self._on_wake()
+                    await self._on_wake(wake_detected_at=wake_detected_at)
                 except Exception:
                     logger.exception("Error during voice turn")
                 finally:
@@ -351,7 +352,7 @@ class VoiceDaemon:
                             f"(session key: '{self._session_key}')"
                         )
 
-    async def _on_wake(self) -> None:
+    async def _on_wake(self, *, wake_detected_at: float) -> None:
         """Run one voice turn from wake detection through optional agent response.
 
         This method creates a per-turn audio queue for the STT backend, pre-fills
@@ -382,6 +383,7 @@ class VoiceDaemon:
                 captured_chunks.append(chunk)
 
         feed_task = asyncio.create_task(_feed())
+        stt_started_at = time.monotonic()
         transcribe_task = asyncio.create_task(self._stt.transcribe(audio_queue))
         wait_tasks: set[asyncio.Task] = {feed_task, transcribe_task}
         stop_task: asyncio.Task | None = None
@@ -425,17 +427,46 @@ class VoiceDaemon:
                 except asyncio.CancelledError:
                     pass
 
+        stt_completed_at = time.monotonic()
         self._save_debug_audio(captured_chunks, transcript)
 
         if not transcript:
             logger.info("Empty transcription — ignoring turn")
+            self._log_voice_latency(
+                wake_detected_at=wake_detected_at,
+                stt_started_at=stt_started_at,
+                stt_completed_at=stt_completed_at,
+                agent_started_at=None,
+                agent_completed_at=None,
+                tts_started_at=None,
+                tts_completed_at=None,
+                tts_timing=None,
+                user_text=transcript,
+                assistant_text="",
+            )
             return
 
         logger.info("Transcribed: {}", transcript)
         print(f"[voice] You said: {transcript}")
         self._state = _State.PROCESSING
+        agent_started_at = time.monotonic()
         assistant_text = await self._send_to_agent(transcript)
-        await self._speak_assistant_response(assistant_text)
+        agent_completed_at = time.monotonic()
+        tts_started_at = time.monotonic()
+        tts_timing = await self._speak_assistant_response(assistant_text)
+        tts_completed_at = time.monotonic()
+        self._log_voice_latency(
+            wake_detected_at=wake_detected_at,
+            stt_started_at=stt_started_at,
+            stt_completed_at=stt_completed_at,
+            agent_started_at=agent_started_at,
+            agent_completed_at=agent_completed_at,
+            tts_started_at=tts_started_at,
+            tts_completed_at=tts_completed_at,
+            tts_timing=tts_timing,
+            user_text=transcript,
+            assistant_text=assistant_text,
+        )
 
     def _save_debug_audio(self, chunks: list[bytes], transcript: str) -> None:
         """Persist captured turn audio as a wav file for STT debugging."""
@@ -557,22 +588,116 @@ class VoiceDaemon:
 
         return assistant_text.strip() or "".join(delta_parts).strip()
 
-    async def _speak_assistant_response(self, text: str) -> None:
+    async def _speak_assistant_response(self, text: str) -> TtsTiming | None:
         """Speak the final assistant response when voice TTS is enabled."""
         if self._tts is None or not text.strip():
-            return
+            return None
 
         self._state = _State.SPEAKING
         try:
-            await self._tts.speak(text)
+            return await self._tts.speak(text)
         except Exception:
             logger.exception("Failed to speak assistant response")
+            return None
+
+    def _log_voice_latency(
+        self,
+        *,
+        wake_detected_at: float,
+        stt_started_at: float,
+        stt_completed_at: float,
+        agent_started_at: float | None,
+        agent_completed_at: float | None,
+        tts_started_at: float | None,
+        tts_completed_at: float | None,
+        tts_timing: TtsTiming | None,
+        user_text: str,
+        assistant_text: str,
+    ) -> None:
+        """Log a compact latency breakdown for one voice turn."""
+        stt_timing = getattr(self._stt, "last_timing", {}) or {}
+        stt_total = stt_completed_at - stt_started_at
+        stt_capture = stt_timing.get("capture_seconds")
+        stt_request = stt_timing.get("request_seconds")
+        audio_seconds = stt_timing.get("audio_seconds")
+
+        agent_seconds = (
+            agent_completed_at - agent_started_at
+            if agent_started_at is not None and agent_completed_at is not None
+            else None
+        )
+        tts_total = (
+            tts_completed_at - tts_started_at
+            if tts_started_at is not None and tts_completed_at is not None
+            else None
+        )
+        total_to_audio = (
+            tts_started_at - wake_detected_at + tts_timing.first_audio_seconds
+            if tts_started_at is not None and tts_timing is not None
+            else None
+        )
+        total_turn = (
+            (tts_completed_at or agent_completed_at or stt_completed_at)
+            - wake_detected_at
+        )
+        user_chars = self._text_char_count(user_text)
+        assistant_chars = self._text_char_count(assistant_text)
+
+        logger.info(
+            "Voice latency: stt_total={} stt_capture={} stt_request={} "
+            "audio={} agent={} tts_total={} tts_generate={} tts_playback={} "
+            "total_to_audio={} total_turn={} user_chars={} assistant_chars={}",
+            self._fmt_latency(stt_total),
+            self._fmt_latency(stt_capture),
+            self._fmt_latency(stt_request),
+            self._fmt_latency(audio_seconds),
+            self._fmt_latency(agent_seconds),
+            self._fmt_latency(tts_total),
+            self._fmt_latency(
+                tts_timing.generate_seconds if tts_timing is not None else None
+            ),
+            self._fmt_latency(
+                tts_timing.playback_seconds if tts_timing is not None else None
+            ),
+            self._fmt_latency(total_to_audio),
+            self._fmt_latency(total_turn),
+            user_chars,
+            assistant_chars,
+        )
+        print(
+            "[voice] Latency: "
+            f"stt={self._fmt_latency(stt_total)} "
+            f"(capture={self._fmt_latency(stt_capture)}, "
+            f"request={self._fmt_latency(stt_request)}, "
+            f"audio={self._fmt_latency(audio_seconds)}), "
+            f"agent={self._fmt_latency(agent_seconds)}, "
+            f"tts={self._fmt_latency(tts_total)} "
+            f"(generate={self._fmt_latency(tts_timing.generate_seconds if tts_timing is not None else None)}, "
+            f"playback={self._fmt_latency(tts_timing.playback_seconds if tts_timing is not None else None)}), "
+            f"totalToAudio={self._fmt_latency(total_to_audio)}, "
+            f"totalTurn={self._fmt_latency(total_turn)}, "
+            f"userChars={user_chars}, "
+            f"assistantChars={assistant_chars}"
+        )
+
+    @staticmethod
+    def _fmt_latency(value: float | None) -> str:
+        """Format an optional duration for concise voice latency logs."""
+        if value is None:
+            return "n/a"
+        return f"{value:.2f}s"
+
+    @staticmethod
+    def _text_char_count(text: str) -> int:
+        """Count non-whitespace characters for voice turn size metrics."""
+        return sum(1 for char in text if not char.isspace())
 
     def _build_client_metadata(self) -> dict[str, object]:
         """Build WebUI-compatible client context metadata for the voice turn."""
         metadata: dict[str, object] = {
             "source": "voice-daemon",
             "input_mode": "voice",
+            "output_mode": "audio" if self._tts is not None else "text",
             "debug_mode": self._debug_mode,
             "client_ts": datetime.now().astimezone().isoformat(),
         }

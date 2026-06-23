@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import shutil
+import time
 from dataclasses import dataclass
 
 from loguru import logger
+
+from nanobot.voice.tts import TtsTiming
 
 
 @dataclass(frozen=True)
@@ -24,11 +27,12 @@ class MacOSSayTtsClient:
         self._voice = options.voice.strip()
         self._rate = options.rate
 
-    async def speak(self, text: str) -> None:
+    async def speak(self, text: str) -> TtsTiming:
         """Invoke ``say`` with the configured voice/rate and wait for playback."""
+        started_at = time.monotonic()
         text = text.strip()
         if not text:
-            return
+            return TtsTiming(provider="macos_say")
 
         say_bin = shutil.which("say")
         if not say_bin:
@@ -47,7 +51,14 @@ class MacOSSayTtsClient:
             stdout=asyncio.subprocess.DEVNULL,
             stderr=asyncio.subprocess.PIPE,
         )
+        playback_started_at = time.monotonic()
         _, stderr = await proc.communicate()
+        completed_at = time.monotonic()
         if proc.returncode != 0:
             detail = stderr.decode(errors="replace").strip()
             raise RuntimeError(detail or f"say exited with code {proc.returncode}")
+        return TtsTiming(
+            provider="macos_say",
+            playback_start_delay_seconds=playback_started_at - started_at,
+            playback_seconds=completed_at - playback_started_at,
+        )

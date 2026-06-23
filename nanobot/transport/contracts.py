@@ -96,6 +96,11 @@ class TransportInboundEvent(BaseModel):
         if isinstance(input_mode_str, str) and input_mode_str:
             metadata["client_input_mode"] = input_mode_str
 
+        # Propagate output mode (e.g. "audio") for response-style guidance
+        output_mode_str = self.metadata.get("output_mode")
+        if isinstance(output_mode_str, str) and output_mode_str:
+            metadata["client_output_mode"] = output_mode_str
+
         # Use client-provided timestamp when available
         timestamp = None
         client_ts_str = self.metadata.get("client_ts")

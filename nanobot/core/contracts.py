@@ -13,6 +13,11 @@ class InputMode:
     VOICE = "voice"
 
 
+class OutputMode:
+    AUDIO = "audio"
+    TEXT = "text"
+
+
 @dataclass
 class UserContext:
     """Client-reported ambient context for a single turn.
@@ -29,6 +34,8 @@ class UserContext:
     location: str | None = None
     # How the message text was produced; None means plain keyboard input
     input_mode: str | None = None
+    # How the assistant response will be delivered; None means ordinary text UI
+    output_mode: str | None = None
 
 
 @dataclass

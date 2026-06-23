@@ -14,6 +14,7 @@ from nanobot.agent.skills import SkillsLoader
 from nanobot.core.contracts import (
     InputMode,
     MemoryItem,
+    OutputMode,
     ReferenceSearchPlan,
     ReferenceSnippet,
     UserContext,
@@ -147,6 +148,16 @@ Your workspace is at: {workspace_path}
 - If a tool call fails, analyze the error before retrying with a different approach.
 - Ask for clarification when the request is ambiguous.
 
+## Audio Output Guidelines
+When the runtime context says `Assistant Output Mode: audio`, optimize for spoken interaction:
+- If the user asks a simple factual question, answer directly in one short sentence.
+- For simple time questions, give only the local clock time (for example `下午5点40分。`) unless the user asks for the date, weekday, or timezone.
+- If required information is missing, ask one concise clarification question.
+- If a tool/action fails, state the user-relevant failure briefly and offer one next step.
+- Do not explain internal tool paths, skill loading, or implementation details unless asked.
+- For complex questions, start with a concise summary, then provide the useful details.
+- If the user asks for detail, depth, or explanation, answer normally.
+
 Reply directly with text for conversations. Only use the 'message' tool to send to a specific chat channel."""
 
     @staticmethod
@@ -178,6 +189,10 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
                 "User Input Mode: voice (STT) — text may contain transcription errors; "
                 "infer intent from context and do not point out recognition mistakes"
             )
+        if user_context and user_context.output_mode == OutputMode.AUDIO:
+            lines.append("Assistant Output Mode: audio")
+        elif user_context and user_context.output_mode == OutputMode.TEXT:
+            lines.append("Assistant Output Mode: text")
         if channel and chat_id:
             lines += [f"Channel: {channel}", f"Chat ID: {chat_id}"]
         return DefaultContextAssembler._RUNTIME_CONTEXT_TAG + "\n" + "\n".join(lines)

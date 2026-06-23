@@ -372,6 +372,7 @@ class QueryPreflightPipeline:
             timezone=req.client_timezone,
             location=req.client_location,
             input_mode=req.client_input_mode,
+            output_mode=req.client_output_mode,
         )
         current_message = state.transcribed_content or preflight_input.request.content
         # Strip audio files from media when transcription succeeded — the LLM only sees text.

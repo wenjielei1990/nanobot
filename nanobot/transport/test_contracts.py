@@ -20,7 +20,11 @@ def test_inbound_user_message_converts_to_bus_message() -> None:
                 "media": ["/tmp/a.png", 1, None],
                 "message_id": "m-1",
             },
-            "metadata": {"source": "ui"},
+            "metadata": {
+                "source": "ui",
+                "input_mode": "voice",
+                "output_mode": "audio",
+            },
         }
     )
 
@@ -36,6 +40,8 @@ def test_inbound_user_message_converts_to_bus_message() -> None:
     assert msg.metadata["trace_id"] == "trace-1"
     assert msg.metadata["seq"] == 3
     assert msg.metadata["message_id"] == "m-1"
+    assert msg.metadata["client_input_mode"] == "voice"
+    assert msg.metadata["client_output_mode"] == "audio"
 
 
 def test_inbound_to_bus_message_requires_user_message_event() -> None:

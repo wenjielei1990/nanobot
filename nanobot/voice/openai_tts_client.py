@@ -6,10 +6,13 @@ import asyncio
 import os
 import shutil
 import tempfile
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 from loguru import logger
+
+from nanobot.voice.tts import TtsTiming
 
 _OPENAI_SPEECH_URL = "https://api.openai.com/v1/audio/speech"
 
@@ -39,14 +42,22 @@ class OpenAITtsClient:
         self._volume = options.volume
         self._timeout_seconds = options.timeout_seconds
 
-    async def speak(self, text: str) -> None:
+    async def speak(self, text: str) -> TtsTiming:
         """Generate speech for ``text`` and wait until local playback completes."""
+        started_at = time.monotonic()
         text = text.strip()
         if not text:
-            return
+            return TtsTiming(provider="openai")
 
         audio = await self._generate_audio(text)
-        await self._play_audio(audio)
+        audio_ready_at = time.monotonic()
+        playback_started_at, playback_completed_at = await self._play_audio(audio)
+        return TtsTiming(
+            provider="openai",
+            generate_seconds=audio_ready_at - started_at,
+            playback_start_delay_seconds=playback_started_at - audio_ready_at,
+            playback_seconds=playback_completed_at - playback_started_at,
+        )
 
     async def _generate_audio(self, text: str) -> bytes:
         """Call OpenAI's speech endpoint and return encoded audio bytes."""
@@ -85,10 +96,11 @@ class OpenAITtsClient:
             resp.raise_for_status()
         return resp.content
 
-    async def _play_audio(self, audio: bytes) -> None:
+    async def _play_audio(self, audio: bytes) -> tuple[float, float]:
         """Play generated audio with ``afplay`` using the configured volume."""
         if not audio:
-            return
+            now = time.monotonic()
+            return now, now
 
         afplay_bin = shutil.which("afplay")
         if not afplay_bin:
@@ -104,10 +116,13 @@ class OpenAITtsClient:
                 stdout=asyncio.subprocess.DEVNULL,
                 stderr=asyncio.subprocess.PIPE,
             )
+            playback_started_at = time.monotonic()
             _, stderr = await proc.communicate()
+            playback_completed_at = time.monotonic()
             if proc.returncode != 0:
                 detail = stderr.decode(errors="replace").strip()
                 raise RuntimeError(detail or f"afplay exited with code {proc.returncode}")
+            return playback_started_at, playback_completed_at
         finally:
             try:
                 path.unlink()

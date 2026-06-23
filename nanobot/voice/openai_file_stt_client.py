@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import os
+import time
 import wave
 
 import numpy as np
@@ -61,6 +62,7 @@ class OpenAIFileSttClient:
         self._speech_min_record_seconds = speech_min_record_seconds
         self._speech_max_record_seconds = speech_max_record_seconds
         self._ignore_initial_seconds = ignore_initial_seconds
+        self.last_timing: dict[str, float] = {}
 
     async def transcribe(self, audio_queue: asyncio.Queue[bytes | None]) -> str:
         """Consume one voice turn from ``audio_queue`` and return final text.
@@ -69,12 +71,27 @@ class OpenAIFileSttClient:
         cancelled or shutting down. On a normal turn this method stops itself once
         trailing silence is observed, then performs the OpenAI transcription call.
         """
+        started_at = time.monotonic()
+        self.last_timing = {}
         chunks = await self._record_until_silence(audio_queue)
+        captured_at = time.monotonic()
         if not chunks:
+            self.last_timing = {
+                "capture_seconds": captured_at - started_at,
+                "request_seconds": 0.0,
+                "total_seconds": captured_at - started_at,
+                "audio_seconds": 0.0,
+            }
             return ""
 
         raw = b"".join(chunks)
         if not raw:
+            self.last_timing = {
+                "capture_seconds": captured_at - started_at,
+                "request_seconds": 0.0,
+                "total_seconds": captured_at - started_at,
+                "audio_seconds": 0.0,
+            }
             return ""
 
         duration = self._pcm_duration(raw)
@@ -85,7 +102,15 @@ class OpenAIFileSttClient:
             rms,
             self._model,
         )
-        return await self._transcribe_raw_pcm(raw)
+        transcript = await self._transcribe_raw_pcm(raw)
+        completed_at = time.monotonic()
+        self.last_timing = {
+            "capture_seconds": captured_at - started_at,
+            "request_seconds": completed_at - captured_at,
+            "total_seconds": completed_at - started_at,
+            "audio_seconds": duration,
+        }
+        return transcript
 
     async def _record_until_silence(
         self, audio_queue: asyncio.Queue[bytes | None]

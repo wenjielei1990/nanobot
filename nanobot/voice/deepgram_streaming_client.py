@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import time
 from urllib.parse import urlencode
 
 import websockets
@@ -27,6 +28,7 @@ class DeepgramStreamingClient:
         self._model = model
         self._language = language
         self._endpointing_ms = endpointing_ms
+        self.last_timing: dict[str, float] = {}
 
     def _url(self) -> str:
         params = {
@@ -49,6 +51,8 @@ class DeepgramStreamingClient:
         Put None to signal end of stream early; otherwise the connection
         closes when speech_final is received.
         """
+        started_at = time.monotonic()
+        self.last_timing = {}
         headers = {"Authorization": f"Token {self._api_key}"}
         transcript = ""
 
@@ -98,4 +102,11 @@ class DeepgramStreamingClient:
                 except asyncio.CancelledError:
                     pass
 
+        completed_at = time.monotonic()
+        self.last_timing = {
+            "capture_seconds": completed_at - started_at,
+            "request_seconds": 0.0,
+            "total_seconds": completed_at - started_at,
+            "audio_seconds": 0.0,
+        }
         return transcript
