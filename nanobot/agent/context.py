@@ -113,7 +113,9 @@ class DefaultContextAssembler:
         if skills_summary:
             parts.append(f"""# Skills
 
-The following skills extend your capabilities. To use a skill, read its SKILL.md file using the read_file tool.
+The following skills extend your capabilities. To use a skill, call read_skill with the skill name before acting.
+Do not construct SKILL.md paths yourself; skills may be custom workspace skills or built-in skills.
+If read_skill is unavailable, read the exact <location> shown below with read_file.
 Skills with available="false" need dependencies installed first - you can try installing them with apt/brew.
 
 {skills_summary}""")
@@ -136,7 +138,7 @@ You are nanobot, a helpful AI assistant.
 ## Workspace
 Your workspace is at: {workspace_path}
 - Long-term memory is stored and retrieved automatically by the memory backend.
-- Custom skills: {workspace_path}/skills/{{skill-name}}/SKILL.md
+- Custom skills may be installed at {workspace_path}/skills/{{skill-name}}/SKILL.md, but built-in skills live elsewhere. Use read_skill instead of guessing paths.
 
 ## nanobot Guidelines
 - State intent before tool calls, but NEVER predict or claim results before receiving them.

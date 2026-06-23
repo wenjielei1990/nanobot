@@ -37,6 +37,7 @@ def build_default_tools(
     )
     from nanobot.agent.tools.message import MessageTool
     from nanobot.agent.tools.shell import ExecTool
+    from nanobot.agent.tools.skill import ReadSkillTool
     from nanobot.agent.tools.spawn import SpawnTool
     from nanobot.agent.tools.web import WebFetchTool, WebSearchTool
     from nanobot.config.schema import ExecToolConfig
@@ -50,6 +51,9 @@ def build_default_tools(
     # Filesystem tools
     for cls in (ReadFileTool, WriteFileTool, EditFileTool, ListDirTool):
         registry.register(cls(workspace=workspace, allowed_dir=allowed_dir))
+
+    # Skill loader
+    registry.register(ReadSkillTool(workspace=workspace))
 
     # Shell tool
     registry.register(

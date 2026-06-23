@@ -16,6 +16,7 @@ from nanobot.agent.tools.filesystem import (
 )
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.tools.shell import ExecTool
+from nanobot.agent.tools.skill import ReadSkillTool
 from nanobot.agent.tools.web import WebFetchTool, WebSearchTool
 from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
@@ -111,6 +112,7 @@ class SubagentManager:
             tools.register(
                 ListDirTool(workspace=self.workspace, allowed_dir=allowed_dir)
             )
+            tools.register(ReadSkillTool(workspace=self.workspace))
             tools.register(
                 ExecTool(
                     working_dir=str(self.workspace),
@@ -267,7 +269,11 @@ Stay focused on the assigned task. Your final response will be reported back to 
         skills_summary = SkillsLoader(self.workspace).build_skills_summary()
         if skills_summary:
             parts.append(
-                f"## Skills\n\nRead SKILL.md with read_file to use a skill.\n\n{skills_summary}"
+                "## Skills\n\n"
+                "Use the read_skill tool with the skill name before using a skill. "
+                "Do not construct SKILL.md paths yourself; skills may be workspace "
+                "or built-in.\n\n"
+                f"{skills_summary}"
             )
 
         return "\n\n".join(parts)
