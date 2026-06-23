@@ -715,7 +715,8 @@ For OpenAI STT with local utterance slicing:
         "model": "gpt-4o-mini-tts",
         "voice": "marin",
         "instructions": "Speak naturally in Mandarin Chinese. When the text contains English words, product names, or place names, pronounce them clearly in English without over-emphasizing the language switch.",
-        "responseFormat": "wav",
+        "streaming": true,
+        "responseFormat": "pcm",
         "volume": 1.0
       }
     },
@@ -736,7 +737,7 @@ The OpenAI backend records locally until it sees trailing silence, writes an in-
 
 The voice daemon sends `client_ts`, local timezone, and `input_mode=voice` with each turn. Set `voice.location` if you want the agent to receive a stable location context.
 
-Set `voice.tts.enabled` to `true` to speak assistant responses. Use `provider: "openai"` for OpenAI TTS, or `provider: "macos_say"` for the local macOS `say` command. OpenAI TTS writes a temporary audio file and plays it with `afplay`, so `voice.tts.openai.volume` controls nanobot playback without changing the system volume. While TTS is playing, the daemon stays inside the current turn and drains captured speaker audio before returning to wake-word listening.
+Set `voice.tts.enabled` to `true` to speak assistant responses. Use `provider: "openai"` for OpenAI TTS, or `provider: "macos_say"` for the local macOS `say` command. OpenAI TTS streams raw PCM audio into a PyAudio output stream by default, so playback can begin before the full response has been generated. `voice.tts.openai.volume` controls nanobot playback without changing the system volume. If streaming playback fails on a machine, set `voice.tts.openai.streaming` to `false` and use an `afplay`-compatible `responseFormat` such as `wav`. While TTS is playing, the daemon stays inside the current turn and drains captured speaker audio before returning to wake-word listening.
 
 For Deepgram streaming STT:
 

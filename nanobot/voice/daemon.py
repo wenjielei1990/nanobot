@@ -113,6 +113,7 @@ class VoiceDaemon:
                     model=openai_tts.model,
                     voice=openai_tts.voice,
                     instructions=openai_tts.instructions,
+                    streaming=openai_tts.streaming,
                     response_format=openai_tts.response_format,
                     volume=openai_tts.volume,
                     timeout_seconds=openai_tts.timeout_seconds,
@@ -482,8 +483,7 @@ class VoiceDaemon:
             audio_dir.mkdir(parents=True, exist_ok=True)
             timestamp = datetime.now().strftime("%Y%m%d-%H%M%S")
             session_safe = "".join(
-                c if c.isalnum() or c in {"-", "_"} else "_"
-                for c in self._session_key
+                c if c.isalnum() or c in {"-", "_"} else "_" for c in self._session_key
             )
             path = audio_dir / f"{timestamp}-{session_safe}.wav"
 
@@ -495,7 +495,9 @@ class VoiceDaemon:
 
             pcm = np.frombuffer(raw, dtype=np.int16)
             duration = len(pcm) / self._sample_rate if self._sample_rate else 0
-            rms = float(np.sqrt(np.mean(pcm.astype(np.float64) ** 2))) if len(pcm) else 0
+            rms = (
+                float(np.sqrt(np.mean(pcm.astype(np.float64) ** 2))) if len(pcm) else 0
+            )
             logger.info(
                 "Saved voice debug audio: {} ({:.2f}s, rms={:.1f}, transcript={!r})",
                 path,
@@ -637,9 +639,8 @@ class VoiceDaemon:
             else None
         )
         total_turn = (
-            (tts_completed_at or agent_completed_at or stt_completed_at)
-            - wake_detected_at
-        )
+            tts_completed_at or agent_completed_at or stt_completed_at
+        ) - wake_detected_at
         user_chars = self._text_char_count(user_text)
         assistant_chars = self._text_char_count(assistant_text)
 

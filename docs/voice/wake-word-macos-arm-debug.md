@@ -160,7 +160,8 @@ bash scripts/dev-up.sh
         "model": "gpt-4o-mini-tts",
         "voice": "marin",
         "instructions": "Speak naturally in Mandarin Chinese. When the text contains English words, product names, or place names, pronounce them clearly in English without over-emphasizing the language switch.",
-        "responseFormat": "wav",
+        "streaming": true,
+        "responseFormat": "pcm",
         "volume": 1.0
       }
     },
@@ -179,7 +180,7 @@ bash scripts/dev-up.sh
 
 voice daemon 每轮会自动带上 `client_ts`、本机 timezone 和 `input_mode=voice`。如果希望 agent 知道稳定地点，配置 `voice.location`。
 
-如果要让 agent 回复通过本机扬声器播出来，把 `voice.tts.enabled` 改成 `true`。`provider: "openai"` 会调用 OpenAI TTS，再用 `afplay` 播放临时音频；`voice.tts.openai.volume` 可以单独控制 nanobot 播放音量，不会改系统音量。`provider: "macos_say"` 仍然可以使用本机 macOS `say`。
+如果要让 agent 回复通过本机扬声器播出来，把 `voice.tts.enabled` 改成 `true`。`provider: "openai"` 默认会调用 OpenAI TTS streaming，把 raw PCM 音频 chunk 直接送进 PyAudio 输出流，所以不用等完整音频生成完才开始播放；`voice.tts.openai.volume` 可以单独控制 nanobot 播放音量，不会改系统音量。如果某台机器 streaming 播放有问题，可以把 `voice.tts.openai.streaming` 设成 `false`，并使用 `wav` 这类 `afplay` 可播放的 `responseFormat`。`provider: "macos_say"` 仍然可以使用本机 macOS `say`。
 
 如果继续使用 Deepgram streaming STT：
 

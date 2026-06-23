@@ -272,8 +272,9 @@ class OpenAITtsConfig(Base):
         "product names, or place names, pronounce them clearly in English without "
         "over-emphasizing the language switch."
     )
-    response_format: Literal["mp3", "wav", "aac", "flac"] = "wav"
-    volume: float = 1.0  # afplay volume multiplier; 1.0 uses normal output volume
+    streaming: bool = True
+    response_format: Literal["mp3", "opus", "aac", "flac", "wav", "pcm"] = "pcm"
+    volume: float = 1.0  # playback volume multiplier; 1.0 uses normal output volume
     timeout_seconds: float = 60.0
 
 
