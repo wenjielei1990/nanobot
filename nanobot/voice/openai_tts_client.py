@@ -48,6 +48,7 @@ class OpenAITtsClient:
         self._response_format = options.response_format
         self._volume = options.volume
         self._timeout_seconds = options.timeout_seconds
+        self._http_client = None
 
     async def speak(self, text: str) -> TtsTiming:
         """Generate speech for ``text`` and wait until local playback completes."""
@@ -82,8 +83,6 @@ class OpenAITtsClient:
             stream_format="audio",
         )
 
-        import httpx
-
         logger.info(
             "Streaming assistant speech with OpenAI TTS (model={}, voice={}, volume={})",
             self._model,
@@ -95,25 +94,25 @@ class OpenAITtsClient:
         playback_started_at: float | None = None
         playback_completed_at = started_at
         try:
-            async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
-                async with client.stream(
-                    "POST",
-                    _OPENAI_SPEECH_URL,
-                    headers={
-                        "Authorization": f"Bearer {api_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json=payload,
-                ) as resp:
-                    await self._raise_for_status(resp)
-                    async for chunk in resp.aiter_bytes():
-                        if not chunk:
-                            continue
-                        if first_chunk_at is None:
-                            first_chunk_at = time.monotonic()
-                        if playback_started_at is None:
-                            playback_started_at = time.monotonic()
-                        audio_output.write(chunk)
+            client = self._get_http_client()
+            async with client.stream(
+                "POST",
+                _OPENAI_SPEECH_URL,
+                headers={
+                    "Authorization": f"Bearer {api_key}",
+                    "Content-Type": "application/json",
+                },
+                json=payload,
+            ) as resp:
+                await self._raise_for_status(resp)
+                async for chunk in resp.aiter_bytes():
+                    if not chunk:
+                        continue
+                    if first_chunk_at is None:
+                        first_chunk_at = time.monotonic()
+                    if playback_started_at is None:
+                        playback_started_at = time.monotonic()
+                    audio_output.write(chunk)
             playback_completed_at = time.monotonic()
         finally:
             audio_output.close()
@@ -132,24 +131,22 @@ class OpenAITtsClient:
         api_key = self._resolve_api_key()
         payload = self._build_payload(text, response_format=response_format)
 
-        import httpx
-
         logger.info(
             "Generating assistant speech with OpenAI TTS (model={}, voice={}, format={})",
             self._model,
             self._voice,
             response_format,
         )
-        async with httpx.AsyncClient(timeout=self._timeout_seconds) as client:
-            resp = await client.post(
-                _OPENAI_SPEECH_URL,
-                headers={
-                    "Authorization": f"Bearer {api_key}",
-                    "Content-Type": "application/json",
-                },
-                json=payload,
-            )
-            resp.raise_for_status()
+        client = self._get_http_client()
+        resp = await client.post(
+            _OPENAI_SPEECH_URL,
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json=payload,
+        )
+        resp.raise_for_status()
         return resp.content
 
     async def _play_audio(
@@ -203,6 +200,22 @@ class OpenAITtsClient:
                 "voice.tts.openai.apiKey, or OPENAI_API_KEY."
             )
         return api_key
+
+    def _get_http_client(self):
+        """Return the reusable HTTP client for OpenAI TTS requests."""
+        if self._http_client is None:
+            import httpx
+
+            self._http_client = httpx.AsyncClient(timeout=self._timeout_seconds)
+        return self._http_client
+
+    async def close(self) -> None:
+        """Close the reusable OpenAI HTTP client, if it was created."""
+        client = self._http_client
+        if client is None:
+            return
+        self._http_client = None
+        await client.aclose()
 
     def _build_payload(
         self,

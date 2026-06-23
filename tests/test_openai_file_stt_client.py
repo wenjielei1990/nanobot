@@ -101,3 +101,40 @@ async def test_long_utterance_waits_past_base_silence() -> None:
     assert client._last_speech_span_seconds == pytest.approx(8.0)
     assert client._last_endpoint_silence_seconds == pytest.approx(1.8)
     assert client._last_trailing_silence_seconds == pytest.approx(1.8)
+
+
+@pytest.mark.asyncio
+async def test_transcription_reuses_http_client_and_closes_idempotently() -> None:
+    class _Response:
+        def raise_for_status(self) -> None:
+            return None
+
+        def json(self) -> dict[str, str]:
+            return {"text": "现在几点钟"}
+
+    class _HttpClient:
+        def __init__(self) -> None:
+            self.posts = 0
+            self.closes = 0
+
+        async def post(self, *args, **kwargs) -> _Response:
+            del args, kwargs
+            self.posts += 1
+            return _Response()
+
+        async def aclose(self) -> None:
+            self.closes += 1
+
+    client = _make_client()
+    http = _HttpClient()
+    client._http_client = http
+
+    assert await client._transcribe_raw_pcm(_pcm_chunk(amplitude=1000)) == "现在几点钟"
+    assert await client._transcribe_raw_pcm(_pcm_chunk(amplitude=1000)) == "现在几点钟"
+    assert http.posts == 2
+
+    await client.close()
+    await client.close()
+
+    assert http.closes == 1
+    assert client._http_client is None

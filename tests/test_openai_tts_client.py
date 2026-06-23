@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import struct
 
+import pytest
+
 from nanobot.config.schema import OpenAITtsConfig
 from nanobot.voice.openai_tts_client import (
     OpenAITtsClient,
@@ -63,3 +65,39 @@ def test_scale_pcm16le_applies_volume_and_clamps() -> None:
 
     assert struct.unpack("<hhhh", scaled) == (-2000, 0, 2000, 32767)
     assert _scale_pcm16le(chunk, 0.0) == b"\x00" * len(chunk)
+
+
+@pytest.mark.asyncio
+async def test_openai_tts_reuses_http_client_and_closes_idempotently() -> None:
+    class _Response:
+        content = b"audio"
+
+        def raise_for_status(self) -> None:
+            return None
+
+    class _HttpClient:
+        def __init__(self) -> None:
+            self.posts = 0
+            self.closes = 0
+
+        async def post(self, *args, **kwargs) -> _Response:
+            del args, kwargs
+            self.posts += 1
+            return _Response()
+
+        async def aclose(self) -> None:
+            self.closes += 1
+
+    client = _make_client(streaming=False, response_format="wav")
+    http = _HttpClient()
+    client._http_client = http
+
+    assert await client._generate_audio("hello", response_format="wav") == b"audio"
+    assert await client._generate_audio("again", response_format="wav") == b"audio"
+    assert http.posts == 2
+
+    await client.close()
+    await client.close()
+
+    assert http.closes == 1
+    assert client._http_client is None

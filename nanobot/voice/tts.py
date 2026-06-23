@@ -32,3 +32,7 @@ class VoiceTtsClient(Protocol):
     async def speak(self, text: str) -> TtsTiming:
         """Speak ``text`` and return timing after playback completes."""
         ...
+
+    async def close(self) -> None:
+        """Release any long-lived network resources held by the client."""
+        ...

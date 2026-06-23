@@ -17,6 +17,10 @@ class VoiceSttClient(Protocol):
         """Consume raw PCM chunks from ``audio_queue`` and return final text."""
         ...
 
+    async def close(self) -> None:
+        """Release any long-lived network resources held by the client."""
+        ...
+
 
 @dataclass(frozen=True)
 class DeepgramClientOptions:

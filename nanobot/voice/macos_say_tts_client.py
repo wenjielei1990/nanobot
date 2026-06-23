@@ -62,3 +62,7 @@ class MacOSSayTtsClient:
             playback_start_delay_seconds=playback_started_at - started_at,
             playback_seconds=completed_at - playback_started_at,
         )
+
+    async def close(self) -> None:
+        """Release long-lived resources held by this client."""
+        return None

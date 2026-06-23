@@ -200,6 +200,7 @@ class VoiceDaemon:
                     pass
             self._close_audio_stream()
             pa.terminate()
+            await self._close_voice_clients()
             self._audio_queue = None
             self._detector.delete()
 
@@ -270,6 +271,17 @@ class VoiceDaemon:
             audio_stream.close()
         except Exception:
             pass
+
+    async def _close_voice_clients(self) -> None:
+        """Close reusable STT/TTS clients during daemon shutdown."""
+        clients = [("STT", self._stt), ("TTS", self._tts)]
+        for label, client in clients:
+            if client is None:
+                continue
+            try:
+                await client.close()
+            except Exception:
+                logger.exception("Failed to close {} voice client", label)
 
     def _is_stopping(self) -> bool:
         """Return whether shutdown has been requested."""

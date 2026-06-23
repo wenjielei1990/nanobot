@@ -110,3 +110,7 @@ class DeepgramStreamingClient:
             "audio_seconds": 0.0,
         }
         return transcript
+
+    async def close(self) -> None:
+        """Release long-lived resources held by this client."""
+        return None

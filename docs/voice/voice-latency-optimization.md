@@ -116,7 +116,7 @@ Phase 2 后的「现在几点钟」实测：
 | OpenAI TTS streaming playback | Done | `response_format=pcm`，OpenAI streaming response 直接写入 PyAudio output stream |
 | TTS fallback | Done | `voice.tts.openai.streaming=false` 时回到完整音频 + `afplay` 路径 |
 | Adaptive STT endpointing | Done | 短命令用更短 trailing silence，长句允许更长停顿；避免一刀切调小 `speechEndSilenceSeconds` |
-| HTTP client reuse | Planned | STT/TTS 请求可复用长生命周期 HTTP client，减少连接/TLS 开销 |
+| HTTP client reuse | Done | OpenAI STT/TTS client 复用长生命周期 `httpx.AsyncClient`，daemon shutdown 时统一关闭 |
 | Agent text streaming into TTS | Planned | agent 产生第一句可播文本后立即开始 TTS，减少等待完整回复的时间 |
 | Simple factual fast path | Optional | 对「现在几点钟」这类强确定 intent，可绕过完整 agent loop |
 | OpenAI realtime STT | Future | 边录边发音频，降低 STT final latency，并为 partial transcript 打基础 |
@@ -300,13 +300,13 @@ OpenAI 文档说明 TTS 的 `pcm` 输出是 raw 24kHz、16-bit signed little-end
 
 ### 5. 复用 HTTP client
 
-状态：Planned
+状态：Done
 
 优先级：中
 复杂度：低到中
 风险：低
 
-当前 OpenAI file STT 和 OpenAI TTS client 仍然偏 request-scoped。可以把 `httpx.AsyncClient` 做成长生命周期资源，由 daemon 或 client 持有，并在 daemon shutdown 时关闭。
+OpenAI file STT 和 OpenAI TTS client 复用各自的长生命周期 `httpx.AsyncClient`。HTTP client 在第一次真实请求时 lazy 创建，后续轮次复用同一个 connection pool，并在 daemon shutdown 时通过 `close()` / `aclose()` 关闭。
 
 预期收益：
 
@@ -314,11 +314,15 @@ OpenAI 文档说明 TTS 的 `pcm` 输出是 raw 24kHz、16-bit signed little-end
 - 对短回复场景可能省下数百毫秒。
 - 实现风险低，适合下一步先做。
 
-注意点：
+已处理：
 
-- 需要确保 Ctrl-C / SIGTERM 时正常 `aclose()`。
-- 如果复用 client，需要避免把 API key 或 timeout 状态做成难以更新的全局变量。
-- 测试时看 `stt_request` 和 `tts_generate` 是否稳定下降。
+- daemon `finally` 会关闭 STT/TTS clients。
+- `close()` 幂等，重复调用不会重复关闭同一个 client。
+- client 仍随 daemon 启动配置创建；当前没有 runtime config reload，所以不会出现运行中切换 API key 的问题。
+
+后续观察：
+
+- 看 `stt_request` 和 `tts_generate` 是否稳定下降。
 
 ### 6. Agent text streaming into TTS
 
@@ -481,7 +485,7 @@ speech-to-speech 的优势：
 
 ### Phase 3：低风险继续优化
 
-状态：Next
+状态：Done
 
 1. 复用 OpenAI STT/TTS HTTP client。
 2. 继续观测 `stt_request` 和 `tts_generate` 是否下降。
@@ -618,11 +622,13 @@ assistant chars:
 1. latency breakdown log
 2. audio output 回复压缩
 3. OpenAI TTS streaming playback
+4. adaptive STT endpointing
+5. HTTP client reuse
 
 最新实测中，`totalToAudio` 已经降到约 `6s`。接下来最值得做的是：
 
-1. HTTP client reuse
-2. adaptive endpointing
-3. agent text streaming into TTS
+1. agent text streaming into TTS
+2. OpenAI realtime STT
+3. speech-to-speech realtime architecture
 
-其中 HTTP client reuse 风险最低；agent text streaming into TTS 可能带来更明显的体感收益，但需要更谨慎地处理 tool call、句子边界和播放队列。
+其中 agent text streaming into TTS 可能带来更明显的体感收益，但需要更谨慎地处理 tool call、句子边界和播放队列。

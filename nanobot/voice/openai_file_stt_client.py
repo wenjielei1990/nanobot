@@ -79,6 +79,7 @@ class OpenAIFileSttClient:
         self._last_endpoint_silence_seconds = speech_end_silence_seconds
         self._last_speech_span_seconds = 0.0
         self._last_trailing_silence_seconds = 0.0
+        self._http_client = None
         self.last_timing: dict[str, float] = {}
 
     async def transcribe(self, audio_queue: asyncio.Queue[bytes | None]) -> str:
@@ -285,20 +286,34 @@ class OpenAIFileSttClient:
 
         files = {"file": ("voice-turn.wav", wav_bytes, "audio/wav")}
 
-        import httpx
-
-        async with httpx.AsyncClient(timeout=60.0) as client:
-            resp = await client.post(
-                _OPENAI_TRANSCRIPTIONS_URL,
-                headers={"Authorization": f"Bearer {api_key}"},
-                data=data,
-                files=files,
-            )
-            resp.raise_for_status()
+        client = self._get_http_client()
+        resp = await client.post(
+            _OPENAI_TRANSCRIPTIONS_URL,
+            headers={"Authorization": f"Bearer {api_key}"},
+            data=data,
+            files=files,
+        )
+        resp.raise_for_status()
 
         text = resp.json().get("text", "").strip()
         logger.debug("OpenAI transcript: {}", text)
         return text
+
+    def _get_http_client(self):
+        """Return the reusable HTTP client for OpenAI transcription requests."""
+        if self._http_client is None:
+            import httpx
+
+            self._http_client = httpx.AsyncClient(timeout=60.0)
+        return self._http_client
+
+    async def close(self) -> None:
+        """Close the reusable OpenAI HTTP client, if it was created."""
+        client = self._http_client
+        if client is None:
+            return
+        self._http_client = None
+        await client.aclose()
 
     def _wav_bytes(self, raw: bytes) -> bytes:
         """Wrap raw 16-bit mono PCM bytes in a minimal wav container."""
