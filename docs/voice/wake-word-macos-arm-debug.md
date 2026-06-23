@@ -172,13 +172,20 @@ bash scripts/dev-up.sh
       "speechMinActiveSeconds": 0.25,
       "speechEndSilenceSeconds": 0.9,
       "speechMinRecordSeconds": 1.2,
-      "speechMaxRecordSeconds": 8.0
+      "speechMaxRecordSeconds": 20.0,
+      "adaptiveEndpointing": true,
+      "shortSpeechSeconds": 2.5,
+      "shortEndSilenceSeconds": 0.5,
+      "mediumSpeechSeconds": 6.0,
+      "longEndSilenceSeconds": 1.8,
+      "veryLongSpeechSeconds": 12.0,
+      "veryLongEndSilenceSeconds": 3.5
     }
   }
 }
 ```
 
-voice daemon 每轮会自动带上 `client_ts`、本机 timezone 和 `input_mode=voice`。如果希望 agent 知道稳定地点，配置 `voice.location`。
+voice daemon 每轮会自动带上 `client_ts`、本机 timezone 和 `input_mode=voice`。如果希望 agent 知道稳定地点，配置 `voice.location`。OpenAI STT 默认启用 adaptive endpointing：短命令允许较短停顿结束，长句允许更长停顿，避免一刀切调小 `speechEndSilenceSeconds` 后误截断。
 
 如果要让 agent 回复通过本机扬声器播出来，把 `voice.tts.enabled` 改成 `true`。`provider: "openai"` 默认会调用 OpenAI TTS streaming，把 raw PCM 音频 chunk 直接送进 PyAudio 输出流，所以不用等完整音频生成完才开始播放；`voice.tts.openai.volume` 可以单独控制 nanobot 播放音量，不会改系统音量。如果某台机器 streaming 播放有问题，可以把 `voice.tts.openai.streaming` 设成 `false`，并使用 `wav` 这类 `afplay` 可播放的 `responseFormat`。`provider: "macos_say"` 仍然可以使用本机 macOS `say`。
 

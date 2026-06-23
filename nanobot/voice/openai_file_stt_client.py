@@ -39,6 +39,13 @@ class OpenAIFileSttClient:
         speech_end_silence_seconds: float,
         speech_min_record_seconds: float,
         speech_max_record_seconds: float,
+        adaptive_endpointing: bool,
+        short_speech_seconds: float,
+        short_end_silence_seconds: float,
+        medium_speech_seconds: float,
+        long_end_silence_seconds: float,
+        very_long_speech_seconds: float,
+        very_long_end_silence_seconds: float,
         ignore_initial_seconds: float = 0.0,
     ) -> None:
         """Configure OpenAI STT and the local utterance slicing thresholds.
@@ -61,7 +68,17 @@ class OpenAIFileSttClient:
         self._speech_end_silence_seconds = speech_end_silence_seconds
         self._speech_min_record_seconds = speech_min_record_seconds
         self._speech_max_record_seconds = speech_max_record_seconds
+        self._adaptive_endpointing = adaptive_endpointing
+        self._short_speech_seconds = short_speech_seconds
+        self._short_end_silence_seconds = short_end_silence_seconds
+        self._medium_speech_seconds = medium_speech_seconds
+        self._long_end_silence_seconds = long_end_silence_seconds
+        self._very_long_speech_seconds = very_long_speech_seconds
+        self._very_long_end_silence_seconds = very_long_end_silence_seconds
         self._ignore_initial_seconds = ignore_initial_seconds
+        self._last_endpoint_silence_seconds = speech_end_silence_seconds
+        self._last_speech_span_seconds = 0.0
+        self._last_trailing_silence_seconds = 0.0
         self.last_timing: dict[str, float] = {}
 
     async def transcribe(self, audio_queue: asyncio.Queue[bytes | None]) -> str:
@@ -97,10 +114,14 @@ class OpenAIFileSttClient:
         duration = self._pcm_duration(raw)
         rms = self._pcm_rms(raw)
         logger.info(
-            "OpenAI STT slice captured ({:.2f}s, rms={:.1f}, model={})",
+            "OpenAI STT slice captured ({:.2f}s, rms={:.1f}, model={}, "
+            "speechSpan={:.2f}s, endpointSilence={:.2f}s, trailingSilence={:.2f}s)",
             duration,
             rms,
             self._model,
+            self._last_speech_span_seconds,
+            self._last_endpoint_silence_seconds,
+            self._last_trailing_silence_seconds,
         )
         transcript = await self._transcribe_raw_pcm(raw)
         completed_at = time.monotonic()
@@ -109,6 +130,9 @@ class OpenAIFileSttClient:
             "request_seconds": completed_at - captured_at,
             "total_seconds": completed_at - started_at,
             "audio_seconds": duration,
+            "speech_span_seconds": self._last_speech_span_seconds,
+            "endpoint_silence_seconds": self._last_endpoint_silence_seconds,
+            "trailing_silence_seconds": self._last_trailing_silence_seconds,
         }
         return transcript
 
@@ -131,7 +155,13 @@ class OpenAIFileSttClient:
         duration = 0.0
         speech_seconds = 0.0
         silent_after_speech = 0.0
+        speech_started_at: float | None = None
+        last_speech_at: float | None = None
         speech_seen = False
+        required_end_silence = self._speech_end_silence_seconds
+        self._last_endpoint_silence_seconds = required_end_silence
+        self._last_speech_span_seconds = 0.0
+        self._last_trailing_silence_seconds = 0.0
 
         while duration < self._speech_max_record_seconds:
             chunk = await audio_queue.get()
@@ -140,6 +170,7 @@ class OpenAIFileSttClient:
 
             chunks.append(chunk)
             frame_seconds = self._pcm_duration(chunk)
+            frame_started_at = duration
             duration += frame_seconds
 
             # Do not let wake-word lookback audio decide whether command speech
@@ -149,9 +180,14 @@ class OpenAIFileSttClient:
 
             rms = self._pcm_rms(chunk)
             if rms >= self._speech_rms_threshold:
+                if speech_started_at is None:
+                    speech_started_at = max(
+                        frame_started_at, self._ignore_initial_seconds
+                    )
                 speech_seen = True
                 speech_seconds += frame_seconds
                 silent_after_speech = 0.0
+                last_speech_at = duration
             elif speech_seen:
                 silent_after_speech += frame_seconds
             elif (
@@ -164,15 +200,30 @@ class OpenAIFileSttClient:
                 )
                 return []
 
+            speech_span_seconds = self._speech_span_seconds(
+                speech_started_at=speech_started_at,
+                last_speech_at=last_speech_at,
+            )
+            required_end_silence = self._adaptive_end_silence_seconds(
+                speech_span_seconds
+            )
+
             # Stop only after real speech, a minimum slice length, and trailing
             # silence. This avoids uploading just wake-word tail or room noise.
             if (
                 speech_seen
                 and speech_seconds >= self._speech_min_active_seconds
                 and duration >= self._speech_min_record_seconds
-                and silent_after_speech >= self._speech_end_silence_seconds
+                and silent_after_speech >= required_end_silence
             ):
                 break
+
+        self._last_endpoint_silence_seconds = required_end_silence
+        self._last_speech_span_seconds = self._speech_span_seconds(
+            speech_started_at=speech_started_at,
+            last_speech_at=last_speech_at,
+        )
+        self._last_trailing_silence_seconds = silent_after_speech
 
         if not speech_seen:
             logger.debug(
@@ -189,6 +240,29 @@ class OpenAIFileSttClient:
             )
             return []
         return chunks
+
+    def _speech_span_seconds(
+        self,
+        *,
+        speech_started_at: float | None,
+        last_speech_at: float | None,
+    ) -> float:
+        """Return elapsed utterance span from first to latest speech frame."""
+        if speech_started_at is None or last_speech_at is None:
+            return 0.0
+        return max(0.0, last_speech_at - speech_started_at)
+
+    def _adaptive_end_silence_seconds(self, speech_span_seconds: float) -> float:
+        """Return trailing silence required for the current utterance length."""
+        if not self._adaptive_endpointing:
+            return self._speech_end_silence_seconds
+        if speech_span_seconds <= self._short_speech_seconds:
+            return self._short_end_silence_seconds
+        if speech_span_seconds <= self._medium_speech_seconds:
+            return self._speech_end_silence_seconds
+        if speech_span_seconds <= self._very_long_speech_seconds:
+            return self._long_end_silence_seconds
+        return self._very_long_end_silence_seconds
 
     async def _transcribe_raw_pcm(self, raw: bytes) -> str:
         """Send raw PCM as a wav file to OpenAI's transcription endpoint."""

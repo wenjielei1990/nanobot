@@ -44,6 +44,13 @@ class OpenAIFileClientOptions:
     speech_end_silence_seconds: float
     speech_min_record_seconds: float
     speech_max_record_seconds: float
+    adaptive_endpointing: bool
+    short_speech_seconds: float
+    short_end_silence_seconds: float
+    medium_speech_seconds: float
+    long_end_silence_seconds: float
+    very_long_speech_seconds: float
+    very_long_end_silence_seconds: float
     ignore_initial_seconds: float
 
 
@@ -76,6 +83,13 @@ def build_stt_client(
             speech_end_silence_seconds=openai.speech_end_silence_seconds,
             speech_min_record_seconds=openai.speech_min_record_seconds,
             speech_max_record_seconds=openai.speech_max_record_seconds,
+            adaptive_endpointing=openai.adaptive_endpointing,
+            short_speech_seconds=openai.short_speech_seconds,
+            short_end_silence_seconds=openai.short_end_silence_seconds,
+            medium_speech_seconds=openai.medium_speech_seconds,
+            long_end_silence_seconds=openai.long_end_silence_seconds,
+            very_long_speech_seconds=openai.very_long_speech_seconds,
+            very_long_end_silence_seconds=openai.very_long_end_silence_seconds,
             ignore_initial_seconds=openai.ignore_initial_seconds,
         )
     raise ValueError(

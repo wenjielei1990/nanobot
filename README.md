@@ -727,13 +727,20 @@ For OpenAI STT with local utterance slicing:
       "speechMinActiveSeconds": 0.25,
       "speechEndSilenceSeconds": 0.9,
       "speechMinRecordSeconds": 1.2,
-      "speechMaxRecordSeconds": 8.0
+      "speechMaxRecordSeconds": 20.0,
+      "adaptiveEndpointing": true,
+      "shortSpeechSeconds": 2.5,
+      "shortEndSilenceSeconds": 0.5,
+      "mediumSpeechSeconds": 6.0,
+      "longEndSilenceSeconds": 1.8,
+      "veryLongSpeechSeconds": 12.0,
+      "veryLongEndSilenceSeconds": 3.5
     }
   }
 }
 ```
 
-The OpenAI backend records locally until it sees trailing silence, writes an in-memory wav, and sends the completed slice to `/audio/transcriptions`. You can also set `voice.openai.apiKey` instead of `providers.openai.apiKey`.
+The OpenAI backend records locally until it sees trailing silence, writes an in-memory wav, and sends the completed slice to `/audio/transcriptions`. With `adaptiveEndpointing: true`, short commands can end after a shorter pause while longer dictation allows longer pauses before cutting off. You can also set `voice.openai.apiKey` instead of `providers.openai.apiKey`.
 
 The voice daemon sends `client_ts`, local timezone, and `input_mode=voice` with each turn. Set `voice.location` if you want the agent to receive a stable location context.
 

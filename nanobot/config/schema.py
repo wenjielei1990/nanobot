@@ -251,7 +251,14 @@ class OpenAISttConfig(Base):
     speech_min_active_seconds: float = 0.25
     speech_end_silence_seconds: float = 0.9
     speech_min_record_seconds: float = 1.2
-    speech_max_record_seconds: float = 8.0
+    speech_max_record_seconds: float = 20.0
+    adaptive_endpointing: bool = True
+    short_speech_seconds: float = 2.5
+    short_end_silence_seconds: float = 0.5
+    medium_speech_seconds: float = 6.0
+    long_end_silence_seconds: float = 1.8
+    very_long_speech_seconds: float = 12.0
+    very_long_end_silence_seconds: float = 3.5
 
 
 class MacOSSayTtsConfig(Base):
@@ -294,7 +301,7 @@ class VoiceConfig(Base):
     keyword: str = "hey_jarvis"  # built-in OpenWakeWord model name
     keyword_path: str = ""  # custom .onnx model path (overrides keyword)
     wake_threshold: float = 0.5  # detection confidence threshold [0.0, 1.0]
-    wake_cooldown_seconds: float = 3.0  # ignore wake detections briefly after a turn
+    wake_cooldown_seconds: float = 3.0  # debounce repeated hits from one wake phrase
     deepgram: DeepgramSttConfig = Field(default_factory=DeepgramSttConfig)
     openai: OpenAISttConfig = Field(default_factory=OpenAISttConfig)
     tts: VoiceTtsConfig = Field(default_factory=VoiceTtsConfig)
@@ -354,6 +361,20 @@ class VoiceConfig(Base):
                 "speechMinRecordSeconds": "speech_min_record_seconds",
                 "speech_max_record_seconds": "speech_max_record_seconds",
                 "speechMaxRecordSeconds": "speech_max_record_seconds",
+                "adaptive_endpointing": "adaptive_endpointing",
+                "adaptiveEndpointing": "adaptive_endpointing",
+                "short_speech_seconds": "short_speech_seconds",
+                "shortSpeechSeconds": "short_speech_seconds",
+                "short_end_silence_seconds": "short_end_silence_seconds",
+                "shortEndSilenceSeconds": "short_end_silence_seconds",
+                "medium_speech_seconds": "medium_speech_seconds",
+                "mediumSpeechSeconds": "medium_speech_seconds",
+                "long_end_silence_seconds": "long_end_silence_seconds",
+                "longEndSilenceSeconds": "long_end_silence_seconds",
+                "very_long_speech_seconds": "very_long_speech_seconds",
+                "veryLongSpeechSeconds": "very_long_speech_seconds",
+                "very_long_end_silence_seconds": "very_long_end_silence_seconds",
+                "veryLongEndSilenceSeconds": "very_long_end_silence_seconds",
             },
         )
         return migrated

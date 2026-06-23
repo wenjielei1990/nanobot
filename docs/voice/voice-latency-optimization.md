@@ -115,7 +115,7 @@ Phase 2 后的「现在几点钟」实测：
 | 简单时间问题短答 | Done | 例如「现在几点钟」只回答本地钟点，不主动带日期、星期、时区 |
 | OpenAI TTS streaming playback | Done | `response_format=pcm`，OpenAI streaming response 直接写入 PyAudio output stream |
 | TTS fallback | Done | `voice.tts.openai.streaming=false` 时回到完整音频 + `afplay` 路径 |
-| STT silence 参数收紧 | Deferred | 直接降低 `speechEndSilenceSeconds` 有截断风险，暂不作为默认策略 |
+| Adaptive STT endpointing | Done | 短命令用更短 trailing silence，长句允许更长停顿；避免一刀切调小 `speechEndSilenceSeconds` |
 | HTTP client reuse | Planned | STT/TTS 请求可复用长生命周期 HTTP client，减少连接/TLS 开销 |
 | Agent text streaming into TTS | Planned | agent 产生第一句可播文本后立即开始 TTS，减少等待完整回复的时间 |
 | Simple factual fast path | Optional | 对「现在几点钟」这类强确定 intent，可绕过完整 agent loop |
@@ -157,7 +157,7 @@ turn_completed_at
 
 ### 2. 本地 STT 断句等待与 adaptive endpointing
 
-状态：Deferred / Planned
+状态：Done
 
 优先级：高
 复杂度：低
@@ -185,12 +185,15 @@ turn_completed_at
 - 用户停顿稍长时，命令可能被提前截断。
 - 多句命令的体验会变差。
 
-当前不建议把 `speechEndSilenceSeconds` 直接调成激进默认值。更稳的方向是 adaptive endpointing：
+当前不建议把 `speechEndSilenceSeconds` 直接调成激进默认值。已实现 adaptive endpointing：
 
-- 短问题更快结束，例如「几点钟」「天气怎么样」。
-- 较长命令保持更保守的 trailing silence。
-- 如果用户刚说过连接词、时间词或未完成结构，延迟结束。
-- 继续保留 `speech_max_record_seconds` 作为硬上限。
+- 说话跨度 `0-2.5s`：`0.5s` trailing silence 即结束。
+- 说话跨度 `2.5-6s`：使用基础 `speechEndSilenceSeconds=0.9s`。
+- 说话跨度 `6-12s`：`1.8s` trailing silence 才结束。
+- 说话跨度 `12s+`：`3.5s` trailing silence 才结束。
+- `speechMaxRecordSeconds` 默认提升到 `20s`，仍然作为硬上限。
+
+这里的说话跨度按第一帧命令语音到最后一帧命令语音计算，不把 wake-word lookback 和 trailing silence 算进去。短命令因此可以更快结束，长问题中间停顿时也不容易被误切。
 
 测试语句：
 
@@ -482,7 +485,7 @@ speech-to-speech 的优势：
 
 1. 复用 OpenAI STT/TTS HTTP client。
 2. 继续观测 `stt_request` 和 `tts_generate` 是否下降。
-3. 不急着调低 `speechEndSilenceSeconds`，优先设计 adaptive endpointing。
+3. 继续观测 adaptive endpointing 的 `speechSpan`、`endpointSilence` 和 `trailingSilence`。
 
 目标：
 
@@ -535,7 +538,14 @@ speech-to-speech 的优势：
       "speechMinActiveSeconds": 0.25,
       "speechEndSilenceSeconds": 0.9,
       "speechMinRecordSeconds": 1.2,
-      "speechMaxRecordSeconds": 8.0
+      "speechMaxRecordSeconds": 20.0,
+      "adaptiveEndpointing": true,
+      "shortSpeechSeconds": 2.5,
+      "shortEndSilenceSeconds": 0.5,
+      "mediumSpeechSeconds": 6.0,
+      "longEndSilenceSeconds": 1.8,
+      "veryLongSpeechSeconds": 12.0,
+      "veryLongEndSilenceSeconds": 3.5
     },
     "tts": {
       "enabled": true,
@@ -580,6 +590,9 @@ agent response length:
 stt total latency:
 stt capture latency:
 stt request latency:
+speech span:
+endpoint silence threshold:
+actual trailing silence:
 agent latency:
 tts first chunk latency:
 tts playback latency:

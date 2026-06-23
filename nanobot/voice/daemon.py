@@ -92,6 +92,13 @@ class VoiceDaemon:
             speech_end_silence_seconds=openai_stt.speech_end_silence_seconds,
             speech_min_record_seconds=openai_stt.speech_min_record_seconds,
             speech_max_record_seconds=openai_stt.speech_max_record_seconds,
+            adaptive_endpointing=openai_stt.adaptive_endpointing,
+            short_speech_seconds=openai_stt.short_speech_seconds,
+            short_end_silence_seconds=openai_stt.short_end_silence_seconds,
+            medium_speech_seconds=openai_stt.medium_speech_seconds,
+            long_end_silence_seconds=openai_stt.long_end_silence_seconds,
+            very_long_speech_seconds=openai_stt.very_long_speech_seconds,
+            very_long_end_silence_seconds=openai_stt.very_long_end_silence_seconds,
             ignore_initial_seconds=voice.lookback_seconds,
         )
         self._stt = build_stt_client(
@@ -137,6 +144,10 @@ class VoiceDaemon:
         self._max_listen_seconds = voice.max_listen_seconds
         self._wake_cooldown_seconds = voice.wake_cooldown_seconds
         self._ignore_wake_until = 0.0
+        self._wake_threshold = voice.wake_threshold
+        self._wake_candidate_log_threshold = max(0.2, voice.wake_threshold * 0.6)
+        self._last_wake_candidate_log_at = 0.0
+        self._last_wake_cooldown_log_at = 0.0
         self._audio_stream = None
         self._audio_queue: asyncio.Queue[bytes | None] | None = None
         self._stop_event: asyncio.Event | None = None
@@ -173,10 +184,7 @@ class VoiceDaemon:
             self._wake_word_label,
             self._session_key,
         )
-        print(
-            "[voice] Listening for wake word "
-            f"'{self._wake_word_label}' (session key: '{self._session_key}')"
-        )
+        self._print_wake_ready()
 
         try:
             await self._main_loop(loop)
@@ -304,13 +312,85 @@ class VoiceDaemon:
             except asyncio.QueueEmpty:
                 return
 
+    def _print_wake_ready(self) -> None:
+        """Print whether wake-word listening is immediately ready."""
+        cooldown_remaining = max(0.0, self._ignore_wake_until - time.monotonic())
+        if cooldown_remaining > 0:
+            print(
+                "[voice] Wake cooldown active "
+                f"({cooldown_remaining:.2f}s remaining) before wake word "
+                f"'{self._wake_word_label}' (session key: '{self._session_key}')"
+            )
+            return
+        print(
+            "[voice] Listening for wake word "
+            f"'{self._wake_word_label}' (session key: '{self._session_key}')"
+        )
+
+    def _log_wake_cooldown(
+        self,
+        *,
+        score: float,
+        detected: bool,
+        now: float,
+    ) -> None:
+        """Log wake-word matches that occur while debounce cooldown is active."""
+        cooldown_remaining = max(0.0, self._ignore_wake_until - now)
+        if detected:
+            if now - self._last_wake_cooldown_log_at < 0.5:
+                return
+            self._last_wake_cooldown_log_at = now
+            logger.info(
+                "Wake word matched during cooldown — ignoring for {:.2f}s "
+                "(score={:.3f}, threshold={:.3f})",
+                cooldown_remaining,
+                score,
+                self._wake_threshold,
+            )
+            print(
+                "[voice] Wake word ignored during cooldown "
+                f"({cooldown_remaining:.2f}s remaining, score={score:.3f})"
+            )
+            return
+
+        if (
+            self._debug_mode
+            and score >= self._wake_candidate_log_threshold
+            and now - self._last_wake_cooldown_log_at >= 1.0
+        ):
+            self._last_wake_cooldown_log_at = now
+            logger.debug(
+                "Wake candidate during cooldown (score={:.3f}, threshold={:.3f}, "
+                "remaining={:.2f}s)",
+                score,
+                self._wake_threshold,
+                cooldown_remaining,
+            )
+
+    def _log_wake_candidate(self, *, score: float, now: float) -> None:
+        """Debug-log near-miss wake scores while the daemon is ready."""
+        if not self._debug_mode:
+            return
+        if score < self._wake_candidate_log_threshold:
+            return
+        if score >= self._wake_threshold:
+            return
+        if now - self._last_wake_candidate_log_at < 1.0:
+            return
+        self._last_wake_candidate_log_at = now
+        logger.debug(
+            "Wake candidate below threshold (score={:.3f}, threshold={:.3f})",
+            score,
+            self._wake_threshold,
+        )
+
     async def _main_loop(self, loop: asyncio.AbstractEventLoop) -> None:
         """Continuously read microphone frames and start turns on wake detection.
 
         The loop keeps a rolling lookback buffer so a turn can include the audio
-        immediately before wake-word detection. A short cooldown prevents repeated
-        triggers from the same wake phrase, residual model context, or speaker
-        output after a turn completes.
+        immediately before wake-word detection. A short cooldown starts at wake
+        detection time to debounce the same wake phrase without adding an extra
+        lockout after the whole turn finishes.
         """
         del loop
         while not self._is_stopping():
@@ -323,12 +403,20 @@ class VoiceDaemon:
             pcm = np.frombuffer(pcm_bytes, dtype=np.int16)
             self._lookback.append(pcm_bytes)
 
-            if (
-                self._state is _State.IDLE
-                and time.monotonic() >= self._ignore_wake_until
-                and self._detector.process(pcm)
-            ):
-                wake_detected_at = time.monotonic()
+            if self._state is not _State.IDLE:
+                continue
+
+            now = time.monotonic()
+            detected = self._detector.process(pcm)
+            score = self._detector.last_score
+            if now < self._ignore_wake_until:
+                self._log_wake_cooldown(score=score, detected=detected, now=now)
+                continue
+
+            self._log_wake_candidate(score=score, now=now)
+            if detected:
+                wake_detected_at = now
+                self._ignore_wake_until = wake_detected_at + self._wake_cooldown_seconds
                 logger.info(
                     "Wake word detected (score={:.3f})",
                     self._detector.last_score,
@@ -341,17 +429,10 @@ class VoiceDaemon:
                 except Exception:
                     logger.exception("Error during voice turn")
                 finally:
-                    self._ignore_wake_until = (
-                        time.monotonic() + self._wake_cooldown_seconds
-                    )
                     self._state = _State.IDLE
                     self._drain_audio_queue()
                     if not self._is_stopping():
-                        print(
-                            "[voice] Listening for wake word "
-                            f"'{self._wake_word_label}' "
-                            f"(session key: '{self._session_key}')"
-                        )
+                        self._print_wake_ready()
 
     async def _on_wake(self, *, wake_detected_at: float) -> None:
         """Run one voice turn from wake detection through optional agent response.
@@ -622,6 +703,9 @@ class VoiceDaemon:
         stt_capture = stt_timing.get("capture_seconds")
         stt_request = stt_timing.get("request_seconds")
         audio_seconds = stt_timing.get("audio_seconds")
+        speech_span = stt_timing.get("speech_span_seconds")
+        endpoint_silence = stt_timing.get("endpoint_silence_seconds")
+        trailing_silence = stt_timing.get("trailing_silence_seconds")
 
         agent_seconds = (
             agent_completed_at - agent_started_at
@@ -646,12 +730,16 @@ class VoiceDaemon:
 
         logger.info(
             "Voice latency: stt_total={} stt_capture={} stt_request={} "
-            "audio={} agent={} tts_total={} tts_generate={} tts_playback={} "
+            "audio={} speech_span={} endpoint_silence={} trailing_silence={} "
+            "agent={} tts_total={} tts_generate={} tts_playback={} "
             "total_to_audio={} total_turn={} user_chars={} assistant_chars={}",
             self._fmt_latency(stt_total),
             self._fmt_latency(stt_capture),
             self._fmt_latency(stt_request),
             self._fmt_latency(audio_seconds),
+            self._fmt_latency(speech_span),
+            self._fmt_latency(endpoint_silence),
+            self._fmt_latency(trailing_silence),
             self._fmt_latency(agent_seconds),
             self._fmt_latency(tts_total),
             self._fmt_latency(
@@ -670,7 +758,10 @@ class VoiceDaemon:
             f"stt={self._fmt_latency(stt_total)} "
             f"(capture={self._fmt_latency(stt_capture)}, "
             f"request={self._fmt_latency(stt_request)}, "
-            f"audio={self._fmt_latency(audio_seconds)}), "
+            f"audio={self._fmt_latency(audio_seconds)}, "
+            f"speech={self._fmt_latency(speech_span)}, "
+            f"endpoint={self._fmt_latency(endpoint_silence)}, "
+            f"trailing={self._fmt_latency(trailing_silence)}), "
             f"agent={self._fmt_latency(agent_seconds)}, "
             f"tts={self._fmt_latency(tts_total)} "
             f"(generate={self._fmt_latency(tts_timing.generate_seconds if tts_timing is not None else None)}, "
