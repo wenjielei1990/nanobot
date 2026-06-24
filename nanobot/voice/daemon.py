@@ -152,6 +152,7 @@ class VoiceDaemon:
         self._audio_queue: asyncio.Queue[bytes | None] | None = None
         self._stop_event: asyncio.Event | None = None
         self._stopping = False
+        self._agent_ws = None
 
     async def run(self) -> None:
         """Open the microphone and run the wake-word loop until shutdown."""
@@ -201,6 +202,7 @@ class VoiceDaemon:
             self._close_audio_stream()
             pa.terminate()
             await self._close_voice_clients()
+            await self._reset_agent_connection()
             self._audio_queue = None
             self._detector.delete()
 
@@ -603,22 +605,13 @@ class VoiceDaemon:
             logger.exception("Failed to save voice debug audio")
 
     async def _send_to_agent(self, text: str) -> str:
-        """Send the transcribed user text and return the final assistant text."""
-        import websockets as ws_lib
+        """Send the transcribed user text and return the final assistant text.
 
-        metadata = self._build_client_metadata()
-        assistant_text = ""
-        delta_parts: list[str] = []
-
-        start_event = json.dumps(
-            {
-                "protocol_version": "1.0",
-                "event_type": "session.start",
-                "session_id": self._session_key,
-                "payload": {},
-                "metadata": {},
-            }
-        )
+        Reuses a single session-bound WebSocket across turns. The connect and
+        ``session.start`` handshake only happen on the first turn (or after a
+        reconnect), so subsequent turns skip the connection setup and the two
+        handshake round trips before the user message is sent.
+        """
         message_event = json.dumps(
             {
                 "protocol_version": "1.0",
@@ -629,57 +622,119 @@ class VoiceDaemon:
                     "channel": "voice",
                     "chat_id": self._session_key,
                 },
-                "metadata": metadata,
+                "metadata": self._build_client_metadata(),
             }
         )
 
         try:
-            async with ws_lib.connect(self._nanobot_ws_url) as ws:
-                # Server sends session.ack on connect
-                await ws.recv()
-
-                # Bind session
-                await ws.send(start_event)
-                await ws.recv()  # session.ack (session_bound)
-
-                # Send user message
-                await ws.send(message_event)
-
-                # Stream agent response
-                async for raw in ws:
-                    data = json.loads(raw)
-                    event_type = data.get("event_type")
-
-                    if event_type == "assistant.delta":
-                        chunk = data.get("payload", {}).get("text", "")
-                        if chunk:
-                            print(chunk, end="", flush=True)
-                            delta_parts.append(chunk)
-
-                    elif event_type == "assistant.final":
-                        chunk = data.get("payload", {}).get("text", "")
-                        if chunk:
-                            print(chunk, end="", flush=True)
-                            assistant_text = chunk
-                        print()
-                        break
-
-                    elif event_type == "turn.complete":
-                        print()
-                        break
-
-                    elif event_type == "error":
-                        msg = data.get("payload", {}).get("message", "unknown error")
-                        logger.error("Agent error: {}", msg)
-                        print(f"\n[voice] Agent error: {msg}")
-                        break
-
+            ws = await self._ensure_agent_connection()
         except Exception:
-            logger.exception(
-                "Failed to communicate with nanobot at {}", self._nanobot_ws_url
-            )
+            logger.exception("Failed to connect to nanobot at {}", self._nanobot_ws_url)
             print(f"\n[voice] Could not reach nanobot at {self._nanobot_ws_url}")
             return ""
+
+        # Sending may fail if the server dropped an idle connection between
+        # turns. That is safe to retry because the user message hasn't been
+        # delivered yet — reconnect once and resend.
+        try:
+            await ws.send(message_event)
+        except Exception:
+            logger.warning("Agent connection stale — reconnecting")
+            await self._reset_agent_connection()
+            try:
+                ws = await self._ensure_agent_connection()
+                await ws.send(message_event)
+            except Exception:
+                logger.exception("Failed to reach nanobot at {}", self._nanobot_ws_url)
+                print(f"\n[voice] Could not reach nanobot at {self._nanobot_ws_url}")
+                await self._reset_agent_connection()
+                return ""
+
+        # Once the message is sent, a mid-stream failure must not be retried —
+        # resending would replay the turn on the agent side.
+        try:
+            return await self._stream_agent_response(ws)
+        except Exception:
+            logger.exception("Error streaming agent response")
+            await self._reset_agent_connection()
+            return ""
+
+    async def _ensure_agent_connection(self):
+        """Return a live, session-bound agent WebSocket, connecting if needed."""
+        if self._agent_ws is not None:
+            return self._agent_ws
+
+        import websockets as ws_lib
+
+        start_event = json.dumps(
+            {
+                "protocol_version": "1.0",
+                "event_type": "session.start",
+                "session_id": self._session_key,
+                "payload": {},
+                "metadata": {},
+            }
+        )
+
+        ws = await ws_lib.connect(self._nanobot_ws_url)
+        try:
+            await ws.recv()  # session.ack on connect
+            await ws.send(start_event)
+            await ws.recv()  # session.ack (session_bound)
+        except Exception:
+            await self._safe_close_ws(ws)
+            raise
+
+        self._agent_ws = ws
+        return ws
+
+    async def _reset_agent_connection(self) -> None:
+        """Drop and close the persistent agent WebSocket so the next turn reconnects."""
+        ws = self._agent_ws
+        self._agent_ws = None
+        if ws is not None:
+            await self._safe_close_ws(ws)
+
+    @staticmethod
+    async def _safe_close_ws(ws) -> None:
+        """Close a WebSocket connection, ignoring shutdown errors."""
+        try:
+            await ws.close()
+        except Exception:
+            pass
+
+    async def _stream_agent_response(self, ws) -> str:
+        """Stream one turn's events from ``ws`` and return the assistant text."""
+        assistant_text = ""
+        delta_parts: list[str] = []
+
+        async for raw in ws:
+            data = json.loads(raw)
+            event_type = data.get("event_type")
+
+            if event_type == "assistant.delta":
+                chunk = data.get("payload", {}).get("text", "")
+                if chunk:
+                    print(chunk, end="", flush=True)
+                    delta_parts.append(chunk)
+
+            elif event_type == "assistant.final":
+                chunk = data.get("payload", {}).get("text", "")
+                if chunk:
+                    print(chunk, end="", flush=True)
+                    assistant_text = chunk
+                print()
+                break
+
+            elif event_type == "turn.complete":
+                print()
+                break
+
+            elif event_type == "error":
+                msg = data.get("payload", {}).get("message", "unknown error")
+                logger.error("Agent error: {}", msg)
+                print(f"\n[voice] Agent error: {msg}")
+                break
 
         return assistant_text.strip() or "".join(delta_parts).strip()
 
