@@ -36,6 +36,18 @@ class AgentDefaults(Base):
     )
 
 
+class PreflightConfig(Base):
+    """Query preflight behavior configuration."""
+
+    # Controls whether preflight injects long-term memory before the first LLM call:
+    # - "auto": skip memory search for voice input to reduce spoken-turn latency;
+    #   keep it enabled for text/web turns.
+    # - "always": always search and inject memory during preflight.
+    # - "never": never search memory during preflight; the agent can still call
+    #   the search_memory tool later if it needs more context.
+    memory_search: Literal["auto", "always", "never"] = "auto"
+
+
 class AgentsConfig(Base):
     """Agent configuration."""
 
@@ -411,6 +423,7 @@ class Config(BaseSettings):
     providers: ProvidersConfig = Field(default_factory=ProvidersConfig)
     gateway: GatewayConfig = Field(default_factory=GatewayConfig)
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
+    preflight: PreflightConfig = Field(default_factory=PreflightConfig)
     memstore: MemstoreConfig = Field(default_factory=MemstoreConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
 

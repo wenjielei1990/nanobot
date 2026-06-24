@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 from time import perf_counter
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from nanobot.agent.query_sketch import DefaultQuerySketcher
 from nanobot.agent.reference_search import enrich_reference_search_plan_from_memory
@@ -47,6 +47,8 @@ class PreflightTrace:
     query_sketch: dict[str, Any] | None = None
     reasoning_hint: str | None = None
     view_hint: str | None = None
+    memory_search_mode: str = "auto"
+    memory_search_skipped_reason: str | None = None
     memory_retrieval_plan_mode: str | None = None
     memory_retrieval_plan_top_k: int | None = None
     external_memory_count: int = 0
@@ -80,6 +82,7 @@ class QueryPreflightState:
     runtime_messages: list[RuntimeMessage] = field(default_factory=list)
     trace: PreflightTrace = field(default_factory=PreflightTrace)
     transcribed_content: str | None = None
+    memory_search_enabled: bool = True
 
 
 @dataclass
@@ -110,6 +113,7 @@ class QueryPreflightPipeline:
         reference_searcher: ReferenceSearcher,
         context_assembler: ContextAssembler,
         memory_window: int,
+        memory_search: Literal["auto", "always", "never"] = "auto",
         query_sketcher: DefaultQuerySketcher | None = None,
     ) -> None:
         self.memory_retrieval_planner = memory_retrieval_planner
@@ -118,6 +122,7 @@ class QueryPreflightPipeline:
         self.reference_searcher = reference_searcher
         self.context_assembler = context_assembler
         self.memory_window = memory_window
+        self.memory_search = memory_search
         self.query_sketcher = query_sketcher or DefaultQuerySketcher()
 
     def _run_voice_transcription_stage(
@@ -182,6 +187,7 @@ class QueryPreflightPipeline:
         self._run_timed_stage(
             "query_sketch", self._run_query_sketch_stage, preflight_input, state
         )
+        self._configure_memory_search(preflight_input, state)
         self._run_timed_stage(
             "memory_retrieval_planning",
             self._run_memory_retrieval_planning_stage,
@@ -283,11 +289,33 @@ class QueryPreflightPipeline:
         state.trace.reasoning_hint = sketch.reasoning_hint
         state.trace.view_hint = sketch.view_hint
 
+    def _configure_memory_search(
+        self,
+        preflight_input: QueryPreflightInput,
+        state: QueryPreflightState,
+    ) -> None:
+        state.trace.memory_search_mode = self.memory_search
+        if self.memory_search == "always":
+            state.memory_search_enabled = True
+            return
+        if self.memory_search == "never":
+            state.memory_search_enabled = False
+            state.trace.memory_search_skipped_reason = "config_never"
+            return
+        if preflight_input.request.client_input_mode == "voice":
+            state.memory_search_enabled = False
+            state.trace.memory_search_skipped_reason = "voice_auto_skip"
+            return
+        state.memory_search_enabled = True
+
     def _run_memory_retrieval_planning_stage(
         self,
         preflight_input: QueryPreflightInput,
         state: QueryPreflightState,
     ) -> None:
+        if not state.memory_search_enabled:
+            state.memory_retrieval_plan = None
+            return
         state.memory_retrieval_plan = self.memory_retrieval_planner.plan(
             session_key=preflight_input.request.session_key,
             user_text=preflight_input.request.content,
@@ -303,6 +331,10 @@ class QueryPreflightPipeline:
         preflight_input: QueryPreflightInput,
         state: QueryPreflightState,
     ) -> None:
+        if not state.memory_search_enabled:
+            state.external_memory = []
+            state.trace.external_memory_count = 0
+            return
         state.external_memory = self.memory_backend.get_context_memory(
             session_key=preflight_input.request.session_key,
             user_text=preflight_input.request.content,
@@ -324,9 +356,15 @@ class QueryPreflightPipeline:
         )
         if state.reference_search_plan is not None:
             state.trace.reference_search_level = state.reference_search_plan.level
-            state.trace.reference_search_knowledge_scope = state.reference_search_plan.knowledge_scope
-            state.trace.reference_search_source_types = list(state.reference_search_plan.source_types)
-            state.trace.reference_search_query_mode = state.reference_search_plan.query_mode
+            state.trace.reference_search_knowledge_scope = (
+                state.reference_search_plan.knowledge_scope
+            )
+            state.trace.reference_search_source_types = list(
+                state.reference_search_plan.source_types
+            )
+            state.trace.reference_search_query_mode = (
+                state.reference_search_plan.query_mode
+            )
 
     def _run_reference_plan_enrichment_stage(
         self,

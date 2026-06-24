@@ -7,9 +7,10 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 
 from nanobot.agent import PreparedQueryTurn, QueryPreflightPipeline
-from nanobot.agent.query_preflight import PreflightTrace
 from nanobot.agent.context import DefaultContextAssembler
 from nanobot.agent.loop import AgentLoop
+from nanobot.agent.query_preflight import PreflightTrace
+from nanobot.agent.reference_search import DefaultReferenceSearchPlanner
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.core.contracts import (
@@ -155,7 +156,6 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
         context_assembler=DefaultContextAssembler(workspace),
         memory_window=20,
     )
-    session = Session(key="cli:direct")
     request = RuntimeRequest(
         session_key="cli:direct",
         channel="cli",
@@ -201,6 +201,94 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
     assert prepared.trace.reference_search_knowledge_scope == "internal"
     assert prepared.trace.reference_snippet_count == 1
     assert prepared.trace.reference_plan_enriched is True
+
+
+def test_query_preflight_pipeline_auto_skips_memory_for_voice_turn(
+    tmp_path: Path,
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_l3", top_k=3))
+    backend = _FakeMemoryBackend(items=[MemoryItem(text="should not be injected")])
+    pipeline = QueryPreflightPipeline(
+        memory_retrieval_planner=planner,
+        memory_backend=backend,
+        reference_search_planner=DefaultReferenceSearchPlanner(),
+        reference_searcher=_FakeReferenceSearcher(),
+        context_assembler=DefaultContextAssembler(workspace),
+        memory_window=20,
+        memory_search="auto",
+    )
+    request = RuntimeRequest(
+        session_key="voice:main",
+        channel="voice",
+        sender_id="user",
+        chat_id="main",
+        message_id="",
+        content="现在几点钟？",
+        timestamp=datetime.now(timezone.utc),
+        client_input_mode="voice",
+        client_output_mode="audio",
+    )
+
+    prepared = pipeline.prepare(request=request)
+
+    assert planner.calls == []
+    assert backend.calls == []
+    assert prepared.memory_retrieval_plan is None
+    assert prepared.external_memory == []
+    assert "# Abstract Memory" not in prepared.runtime_messages[0].content
+    assert prepared.trace.memory_search_mode == "auto"
+    assert prepared.trace.memory_search_skipped_reason == "voice_auto_skip"
+    assert prepared.trace.external_memory_count == 0
+    assert prepared.trace.stages == [
+        "voice_transcription",
+        "session_snapshot",
+        "query_sketch",
+        "memory_retrieval_planning",
+        "external_memory_fetch",
+        "reference_search_planning",
+        "reference_plan_enrichment",
+        "reference_search",
+        "context_assembly",
+    ]
+
+
+def test_query_preflight_pipeline_always_runs_memory_for_voice_turn(
+    tmp_path: Path,
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_l3", top_k=3))
+    backend = _FakeMemoryBackend(items=[MemoryItem(text="remember this")])
+    pipeline = QueryPreflightPipeline(
+        memory_retrieval_planner=planner,
+        memory_backend=backend,
+        reference_search_planner=DefaultReferenceSearchPlanner(),
+        reference_searcher=_FakeReferenceSearcher(),
+        context_assembler=DefaultContextAssembler(workspace),
+        memory_window=20,
+        memory_search="always",
+    )
+    request = RuntimeRequest(
+        session_key="voice:main",
+        channel="voice",
+        sender_id="user",
+        chat_id="main",
+        message_id="",
+        content="上次那个餐厅叫什么？",
+        timestamp=datetime.now(timezone.utc),
+        client_input_mode="voice",
+        client_output_mode="audio",
+    )
+
+    prepared = pipeline.prepare(request=request)
+
+    assert len(planner.calls) == 1
+    assert len(backend.calls) == 1
+    assert prepared.memory_retrieval_plan is planner.plan_result
+    assert prepared.external_memory == backend.items
+    assert "# Abstract Memory" in prepared.runtime_messages[0].content
+    assert prepared.trace.memory_search_mode == "always"
+    assert prepared.trace.memory_search_skipped_reason is None
 
 
 @pytest.mark.asyncio

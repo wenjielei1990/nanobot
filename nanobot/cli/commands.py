@@ -416,6 +416,7 @@ def _build_agent_runtime(
         reference_searcher=reference_searcher,
         context_assembler=context_assembler,
         memory_window=config.agents.defaults.memory_window,
+        memory_search=config.preflight.memory_search,
     )
     turn_persistence_pipeline = TurnPersistencePipeline(
         memory_backend=memory_backend,

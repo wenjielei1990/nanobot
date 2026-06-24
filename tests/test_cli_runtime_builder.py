@@ -26,6 +26,7 @@ def _make_config(tmp_path: Path):
     return SimpleNamespace(
         workspace_path=tmp_path,
         agents=SimpleNamespace(defaults=defaults),
+        preflight=SimpleNamespace(memory_search="auto"),
         tools=tools,
         channels=SimpleNamespace(),
         memstore=SimpleNamespace(
@@ -67,9 +68,7 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
             "nanobot.agent.context.DefaultContextAssembler",
             return_value=context_assembler,
         ),
-        patch(
-            "nanobot.agent.embedding.build_embedding_fn", return_value=MagicMock()
-        ),
+        patch("nanobot.agent.embedding.build_embedding_fn", return_value=MagicMock()),
         patch("memstore.store.MemStore"),
         patch(
             "nanobot.agent.memstore_memory_backend.MemstoreMemoryBackend",
@@ -138,6 +137,7 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     assert loop_kwargs["llm_options"].model == config.agents.defaults.model
     assert preflight_kwargs["reference_search_planner"] is reference_search_planner
     assert preflight_kwargs["reference_searcher"] is reference_searcher
+    assert preflight_kwargs["memory_search"] == "auto"
 
     mock_runner.assert_called_once_with(
         agent_loop,
