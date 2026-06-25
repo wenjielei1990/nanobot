@@ -117,7 +117,8 @@ Phase 2 后的「现在几点钟」实测：
 | TTS fallback | Done | `voice.tts.openai.streaming=false` 时回到完整音频 + `afplay` 路径 |
 | Adaptive STT endpointing | Done | 短命令用更短 trailing silence，长句允许更长停顿；避免一刀切调小 `speechEndSilenceSeconds` |
 | HTTP client reuse | Done | OpenAI STT/TTS client 复用长生命周期 `httpx.AsyncClient`，daemon shutdown 时统一关闭 |
-| Agent text streaming into TTS | Planned | agent 产生第一句可播文本后立即开始 TTS，减少等待完整回复的时间 |
+| Persistent agent WebSocket | Done | daemon 复用同一条已绑定 session 的 WebSocket，避免每轮重连和两次握手 round trip |
+| Agent text streaming into TTS | Deferred | 当前语音回复多为单句，句子级流式收益有限；仅在回复经常多句时才值得做 |
 | Simple factual fast path | Optional | 对「现在几点钟」这类强确定 intent，可绕过完整 agent loop |
 | OpenAI realtime STT | Future | 边录边发音频，降低 STT final latency，并为 partial transcript 打基础 |
 
@@ -324,11 +325,52 @@ OpenAI file STT 和 OpenAI TTS client 复用各自的长生命周期 `httpx.Asyn
 
 - 看 `stt_request` 和 `tts_generate` 是否稳定下降。
 
-### 6. Agent text streaming into TTS
+### 6. 复用 agent WebSocket 连接
 
-状态：Planned
+状态：Done
 
-优先级：高
+优先级：中
+复杂度：低
+风险：低
+
+旧版 `_send_to_agent` 每一轮语音都重新建立连接并重新绑定 session：
+
+```text
+ws connect
+  -> recv session.ack
+  -> send session.start
+  -> recv session.ack (session bound)   ← 用户消息发出前的 2 个 round trip
+  -> send user.message
+```
+
+也就是说，在用户消息真正发出去之前，每轮都要付出一次 TCP/WS 连接建立加上两次 session 握手 round trip。这和「复用 HTTP client」是同一类问题，只是对象换成 agent WebSocket。
+
+当前实现把连接做成 daemon 级别的长生命周期资源：
+
+```text
+首轮（或重连后）：connect -> session.start 握手一次
+后续每轮：     直接 send user.message -> stream 响应
+daemon shutdown：统一关闭
+```
+
+预期收益：
+
+- 每轮省掉连接建立和两次握手 round trip。
+- localhost 下约几十毫秒；ws server 不在本机时收益更明显。
+- 与回复长短无关，每轮都稳定省掉固定开销。
+
+已处理：
+
+- 连接和 `session.start` 握手只在首轮（或重连后）发生。
+- 如果服务端在两轮之间断开了空闲连接，`user.message` 的 send 会失败；因为此时用户消息还没送达，重连一次并重发是安全的。
+- 一旦消息已发出，流式阶段中途失败不再重试，避免在 agent 侧重放整轮。
+- daemon shutdown 时关闭持久连接。
+
+### 7. Agent text streaming into TTS
+
+状态：Deferred
+
+优先级：低（取决于回复长度）
 复杂度：中到高
 风险：中
 
@@ -338,31 +380,27 @@ OpenAI file STT 和 OpenAI TTS client 复用各自的长生命周期 `httpx.Asyn
 agent full text -> OpenAI TTS streaming -> speaker
 ```
 
-下一步可以在 agent 产生第一句可播文本时就开始 TTS：
+理论上可以在 agent 产生第一句可播文本时就开始 TTS：
 
 ```text
 agent text deltas -> sentence boundary -> TTS streaming -> speaker
 ```
 
-预期收益：
+基础设施其实已经有一半：daemon 已经在逐个接收 `assistant.delta` 事件，只是攒到完整回复才开始 TTS。
 
-- 把部分 `agent` 时间和 `tts_generate` 时间重叠。
-- 简单问题可能更快开始出声。
-- 复杂回答可以先播一句摘要或第一句，然后继续播后续句子。
+但收益高度依赖回复长度。句子级流式的本质是「把第一句之后的生成时间藏进第一句的播放时间里」。如果回复只有一句话：
 
-风险：
+- 第一句就是整个回复，句子边界要等 agent 全部生成完才出现。
+- TTS 仍然得等 `agent` 完整结束才能开始，和现在没区别。
+- 收益 ≈ 0，甚至因为多次 TTS 请求引入句间停顿，体感可能更差。
 
-- 需要定义 sentence boundary 和 chunking 策略。
-- TTS 多次请求可能带来声音连续性问题。
-- 如果 agent 后续 tool call 改变答案，需要避免播出过早、不准确的内容。
+当前语音回复经常是单句（实测 `assistant_chars` 个位数到十几），所以这条暂时搁置。只有当回复经常是多句（例如复杂问题「先摘要再细节」）时才值得做。届时建议保守实现：等第一句完整、且没有未完成 tool call 时才开始播。
 
-建议先只对 final assistant text delta 做保守实现：等第一句完整、且没有未完成 tool call 时才开始播。
+### 8. Simple factual fast path
 
-### 7. Simple factual fast path
+状态：Not recommended
 
-状态：Optional
-
-优先级：中
+优先级：低
 复杂度：中
 风险：中
 
@@ -385,9 +423,9 @@ agent text deltas -> sentence boundary -> TTS streaming -> speaker
 - intent 覆盖边界容易膨胀。
 - 复杂工具调用不适合 fast path。
 
-建议只在指标证明值得时做，并且限制在非常少的 deterministic intent。
+不推荐。agent model 已经是 `gemini-2.5-flash`，`agent` 阶段实测只占 `~1.38s`，fast path 能省的也就这点；但它把 assistant 行为分散到 daemon/router 层，维护成本和 intent 边界膨胀的代价不划算。只有当指标证明这块成为明确瓶颈时再考虑，并严格限制在极少的 deterministic intent。
 
-### 8. OpenAI STT 改成 realtime transcription
+### 9. OpenAI STT 改成 realtime transcription
 
 状态：Future
 
@@ -423,7 +461,7 @@ wake detected
 - 需要处理 turn detection 和本地 wake word/listening state 的边界。
 - 如果后续还要支持 barge-in，复杂度会进一步上升。
 
-### 9. Speech-to-speech realtime architecture
+### 10. Speech-to-speech realtime architecture
 
 状态：Future / Long-term
 
@@ -488,8 +526,9 @@ speech-to-speech 的优势：
 状态：Done
 
 1. 复用 OpenAI STT/TTS HTTP client。
-2. 继续观测 `stt_request` 和 `tts_generate` 是否下降。
-3. 继续观测 adaptive endpointing 的 `speechSpan`、`endpointSilence` 和 `trailingSilence`。
+2. 复用 agent WebSocket 连接，避免每轮重连和 session 握手。
+3. 继续观测 `stt_request` 和 `tts_generate` 是否下降。
+4. 继续观测 adaptive endpointing 的 `speechSpan`、`endpointSilence` 和 `trailingSilence`。
 
 目标：
 
@@ -498,7 +537,7 @@ speech-to-speech 的优势：
 
 ### Phase 4：Agent text streaming into TTS
 
-状态：Planned
+状态：Deferred
 
 1. 从 agent streaming delta 中提取第一句可播文本。
 2. 第一句稳定后启动 TTS streaming。
@@ -508,6 +547,8 @@ speech-to-speech 的优势：
 
 - 重叠 `agent` 和 `tts_generate` 时间。
 - 降低 `totalToAudio`，尤其是复杂问题的开始出声时间。
+
+前提：当前语音回复多为单句，单句场景下句子级流式收益 ≈ 0。仅当回复经常多句时再启动这一阶段。
 
 ### Phase 5：Realtime STT
 
@@ -624,11 +665,13 @@ assistant chars:
 3. OpenAI TTS streaming playback
 4. adaptive STT endpointing
 5. HTTP client reuse
+6. persistent agent WebSocket
 
-最新实测中，`totalToAudio` 已经降到约 `6s`。接下来最值得做的是：
+最新实测中，`totalToAudio` 已经降到约 `6s`，其中 STT capture（约 `2.48s`）是最大的单项，且在 realtime STT 落地前基本是物理下限（要等用户说完加 trailing silence），agent/tts 侧优化动不了它。
 
-1. agent text streaming into TTS
-2. OpenAI realtime STT
-3. speech-to-speech realtime architecture
+接下来最值得做的是：
 
-其中 agent text streaming into TTS 可能带来更明显的体感收益，但需要更谨慎地处理 tool call、句子边界和播放队列。
+1. OpenAI realtime STT（直接削减 STT 大头）
+2. speech-to-speech realtime architecture（长期）
+
+agent text streaming into TTS 暂时搁置：当前语音回复多为单句，句子级流式在单句场景下收益 ≈ 0，只有回复经常多句时才值得做。simple factual fast path 也不推荐，因为 agent model 已经是 flash，省的时间不足以抵消维护成本。
