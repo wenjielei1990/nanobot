@@ -21,6 +21,7 @@ class TurnTrace:
     )
     request: dict[str, Any] = field(default_factory=dict)
     request_summary: str = ""
+    routing: dict[str, Any] | None = None
     preflight: dict[str, Any] = field(default_factory=dict)
     assembled_context: dict[str, Any] = field(default_factory=dict)
     provider_calls: list[dict[str, Any]] = field(default_factory=list)

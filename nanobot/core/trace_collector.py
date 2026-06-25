@@ -22,6 +22,7 @@ from nanobot.providers.base import LLMResponse, ToolCallRequest
 
 if TYPE_CHECKING:
     from nanobot.agent.query_preflight import PreparedQueryTurn
+    from nanobot.agent.runtime_router import RouteDecision
 
 
 def _preview_text(value: str, *, limit: int = 160) -> str:
@@ -154,6 +155,28 @@ class TraceCollector:
             "is_system": request.is_system,
         }
         self._trace.request_summary = _preview_text(request.content)
+
+    def record_routing(
+        self, decision: "RouteDecision", *, executed: bool = False
+    ) -> None:
+        """Record the Stage-0 runtime router decision (see design §11)."""
+        if not self.enabled:
+            return
+        self._trace.routing = {
+            "turn_id": self._trace.turn_id,
+            "route_id": decision.route_id,
+            "mode": "shadow" if decision.shadow else "enabled",
+            "stage": "pre_preflight",
+            "path": decision.path,
+            "intents": list(decision.intents),
+            "normalized_text": decision.normalized_text,
+            "reasons": list(decision.reasons),
+            "matched_rules": list(decision.matched_rules),
+            "blocked_reasons": list(decision.blocked_reasons),
+            "executed": executed,
+            "latency_ms": decision.latency_ms,
+            "rule_engine_version": decision.rule_engine_version,
+        }
 
     def record_preflight(self, prepared_turn: PreparedQueryTurn) -> None:
         """Record the prepared query turn and initial model context."""

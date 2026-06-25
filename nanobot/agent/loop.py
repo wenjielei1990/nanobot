@@ -33,6 +33,7 @@ from nanobot.providers.base import LLMProvider
 from nanobot.utils.formatting import format_tool_hint, strip_think
 
 if TYPE_CHECKING:
+    from nanobot.agent.runtime_router import RuntimeRouter
     from nanobot.core.trace_collector import TraceCollector
 
 
@@ -59,6 +60,7 @@ class AgentLoop:
         turn_persistence_pipeline: TurnPersistencePipeline,
         *,
         max_iterations: int = 40,
+        runtime_router: "RuntimeRouter | None" = None,
     ):
         """Initialize the cognitive loop with fully-constructed runtime dependencies.
 
@@ -77,6 +79,7 @@ class AgentLoop:
 
         self.context_assembler = context_assembler
         self.tools = tools
+        self.runtime_router = runtime_router
 
     async def _run_agent_loop(
         self,
@@ -337,6 +340,13 @@ class AgentLoop:
         # Reset per-turn tracking via ContextVar (stateless tools read this)
         if not is_system:
             ctx_msg_sent_in_turn.set(False)
+
+        # Stage 0: deterministic runtime router (dual-thinking V1).
+        # Phase 1 is shadow-only — record the decision but never change execution.
+        if not is_system and self.runtime_router is not None:
+            routing_decision = self.runtime_router.decide_stage0(request)
+            if routing_decision is not None and trace_collector is not None:
+                trace_collector.record_routing(routing_decision, executed=False)
 
         prepared_turn = self.query_preflight_pipeline.prepare(
             request=request,

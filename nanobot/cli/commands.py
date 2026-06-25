@@ -323,6 +323,7 @@ def _build_agent_runtime(
         DefaultReferenceSearchPlanner,
     )
     from nanobot.agent.runner import AgentRunner
+    from nanobot.agent.runtime_router import RuntimeRouter
     from nanobot.agent.subagent import SubagentManager
     from nanobot.agent.tools.factory import build_default_tools
     from nanobot.agent.tools.mcp import McpManager
@@ -421,6 +422,7 @@ def _build_agent_runtime(
     turn_persistence_pipeline = TurnPersistencePipeline(
         memory_backend=memory_backend,
     )
+    runtime_router = RuntimeRouter(config.agents.dual_thinking)
     agent_loop = AgentLoop(
         provider=provider,
         llm_options=llm_options,
@@ -429,6 +431,7 @@ def _build_agent_runtime(
         query_preflight_pipeline=query_preflight_pipeline,
         tools=tools,
         turn_persistence_pipeline=turn_persistence_pipeline,
+        runtime_router=runtime_router,
     )
     runner = AgentRunner(
         agent_loop,

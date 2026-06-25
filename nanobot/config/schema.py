@@ -48,10 +48,42 @@ class PreflightConfig(Base):
     memory_search: Literal["auto", "always", "never"] = "auto"
 
 
+class DirectLocalConfig(Base):
+    """Direct-local route configuration for the dual-thinking router."""
+
+    enabled: bool = True
+    intents: list[str] = Field(
+        default_factory=lambda: ["current_time", "current_date", "weekday"]
+    )
+
+
+class FastModelConfig(Base):
+    """Fast-model route configuration (reserved; not enabled in V1)."""
+
+    enabled: bool = False
+    model: str = ""
+
+
+class DualThinkingConfig(Base):
+    """Dual-thinking runtime router configuration.
+
+    Off by default. Set ``enabled=true`` to activate. ``mode`` then controls
+    whether the router only records decisions (``shadow``) or may short-circuit
+    execution (``enabled``).
+    """
+
+    enabled: bool = False
+    mode: Literal["shadow", "enabled", "disabled"] = "shadow"
+    policy: Literal["conservative", "balanced", "aggressive"] = "conservative"
+    direct_local: DirectLocalConfig = Field(default_factory=DirectLocalConfig)
+    fast_model: FastModelConfig = Field(default_factory=FastModelConfig)
+
+
 class AgentsConfig(Base):
     """Agent configuration."""
 
     defaults: AgentDefaults = Field(default_factory=AgentDefaults)
+    dual_thinking: DualThinkingConfig = Field(default_factory=DualThinkingConfig)
 
 
 class ProviderConfig(Base):
