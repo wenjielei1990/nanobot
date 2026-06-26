@@ -98,22 +98,37 @@ class ExecTool(Tool):
                     pass
                 return f"Error: Command timed out after {self.timeout} seconds"
 
-            output_parts = []
+            stdout_text = stdout.decode("utf-8", errors="replace") if stdout else ""
+            stderr_text = stderr.decode("utf-8", errors="replace") if stderr else ""
+            returncode = process.returncode
 
-            if stdout:
-                output_parts.append(stdout.decode("utf-8", errors="replace"))
+            output_parts: list[str] = []
 
-            if stderr:
-                stderr_text = stderr.decode("utf-8", errors="replace")
-                if stderr_text.strip():
-                    output_parts.append(f"STDERR:\n{stderr_text}")
+            # Lead with an unmistakable failure marker so a non-zero command is
+            # never mistaken for success. Kept at the front so it survives output
+            # truncation (the old trailing "Exit code" line could be cut off).
+            if returncode != 0:
+                output_parts.append(
+                    f"COMMAND FAILED — exit code {returncode}. The command did NOT "
+                    "succeed; do not report success. Read the error below, fix the "
+                    "command, and retry."
+                )
 
-            if process.returncode != 0:
-                output_parts.append(f"\nExit code: {process.returncode}")
+            if stdout_text.strip():
+                output_parts.append(
+                    stdout_text if returncode == 0 else f"STDOUT:\n{stdout_text}"
+                )
+            if stderr_text.strip():
+                output_parts.append(f"STDERR:\n{stderr_text}")
 
-            result = "\n".join(output_parts) if output_parts else "(no output)"
+            # returncode != 0 always added the banner above, so an empty
+            # output_parts here means a clean run that produced nothing.
+            if not output_parts:
+                output_parts.append("(command succeeded with no output)")
 
-            # Truncate very long output
+            result = "\n\n".join(output_parts)
+
+            # Truncate very long output (the leading failure marker is preserved).
             max_len = 10000
             if len(result) > max_len:
                 result = (
