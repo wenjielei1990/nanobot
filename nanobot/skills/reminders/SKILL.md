@@ -10,6 +10,8 @@ Use `exec_tool` to run the `event reminders` CLI (on PATH, EventKit-native) for 
 
 **This skill is for standalone to-dos** — "remind me to buy soil", "remind me to call mom", "记得交房租". For anything that belongs **on the calendar with a date/time** (an appointment, meeting, activity), use the **calendar** skill. To be alerted **before a calendar event**, that is a calendar-event alarm (calendar skill), not a reminder here.
 
+For ongoing shopping checklists that are updated repeatedly over time ("Costco 加牛奶和鸡蛋", "Costco 的牛奶买到了"), use the **shopping-list** skill instead.
+
 ## The #1 rule: act, do NOT ask for a time
 
 When the user says "remind me to X" / "提醒我...", **create the reminder immediately**:
