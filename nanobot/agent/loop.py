@@ -14,12 +14,15 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
 from loguru import logger
 
 from nanobot.agent.context_vars import ctx_msg_sent_in_turn
+from nanobot.agent.direct_local import render_direct_local_answer
 from nanobot.agent.query_preflight import QueryPreflightPipeline
+from nanobot.agent.runtime_router import PATH_DIRECT_LOCAL
 from nanobot.agent.tools.registry import ToolRegistry
 from nanobot.agent.turn_persistence import TurnPersistencePipeline
 from nanobot.core.contracts import (
@@ -33,7 +36,7 @@ from nanobot.providers.base import LLMProvider
 from nanobot.utils.formatting import format_tool_hint, strip_think
 
 if TYPE_CHECKING:
-    from nanobot.agent.runtime_router import RuntimeRouter
+    from nanobot.agent.runtime_router import RouteDecision, RuntimeRouter
     from nanobot.core.trace_collector import TraceCollector
 
 
@@ -342,11 +345,19 @@ class AgentLoop:
             ctx_msg_sent_in_turn.set(False)
 
         # Stage 0: deterministic runtime router (dual-thinking V1).
-        # Phase 1 is shadow-only — record the decision but never change execution.
+        # In ``enabled`` mode an eligible DIRECT_LOCAL turn is answered here,
+        # skipping preflight/provider/tools. In ``shadow`` mode (or when not
+        # eligible) the decision is only recorded and execution continues.
         if not is_system and self.runtime_router is not None:
             routing_decision = self.runtime_router.decide_stage0(request)
-            if routing_decision is not None and trace_collector is not None:
-                trace_collector.record_routing(routing_decision, executed=False)
+            if routing_decision is not None:
+                direct_event = self._try_direct_local(
+                    routing_decision, request, session, trace_collector
+                )
+                if direct_event is not None:
+                    return direct_event
+                if trace_collector is not None:
+                    trace_collector.record_routing(routing_decision, executed=False)
 
         prepared_turn = self.query_preflight_pipeline.prepare(
             request=request,
@@ -411,3 +422,81 @@ class AgentLoop:
             seq=request.seq,
             transcription=prepared_turn.transcription,
         )
+
+    def _try_direct_local(
+        self,
+        decision: "RouteDecision",
+        request: RuntimeRequest,
+        session: Any,
+        trace_collector: "TraceCollector | None",
+    ) -> RuntimeEvent | None:
+        """Answer an eligible DIRECT_LOCAL turn without the full agent loop.
+
+        Returns the final ``assistant.final`` event when the turn was executed
+        on the fast path, or ``None`` to fall through to the normal slow path
+        (shadow mode, non-direct route, or unrenderable answer such as a missing
+        timezone). On execution it persists the turn so the next turn's history
+        and transcript-backed recovery stay consistent (design §9).
+        """
+        if decision.shadow or decision.path != PATH_DIRECT_LOCAL:
+            return None
+
+        answer = render_direct_local_answer(decision, request)
+        if answer is None:
+            return None
+
+        self._persist_direct_local_turn(request, session, answer, trace_collector)
+        if trace_collector is not None:
+            trace_collector.record_routing(decision, executed=True)
+
+        logger.info(
+            "DIRECT_LOCAL answer for {}:{} [{}]: {}",
+            request.channel,
+            request.sender_id,
+            self._request_log_context(request),
+            answer,
+        )
+        return RuntimeEvent(
+            event_type="assistant.final",
+            channel=request.channel,
+            chat_id=request.chat_id,
+            content=answer,
+            turn_id=request.turn_id,
+            trace_id=request.trace_id,
+            seq=request.seq,
+        )
+
+    def _persist_direct_local_turn(
+        self,
+        request: RuntimeRequest,
+        session: Any,
+        answer: str,
+        trace_collector: "TraceCollector | None",
+    ) -> None:
+        """Persist a DIRECT_LOCAL user/assistant exchange via the shared pipeline.
+
+        Mirrors the normal turn shape ``[system, user, assistant]`` with no
+        history so ``persist_completed_turn`` ingests the user message and the
+        rendered answer into the memory backend.
+        """
+        now = datetime.now(timezone.utc).isoformat()
+        all_runtime_messages = [
+            RuntimeMessage(role="system", content=""),
+            RuntimeMessage(
+                role="user",
+                content=request.content,
+                message_id=request.message_id,
+                timestamp=request.timestamp.isoformat(),
+            ),
+            RuntimeMessage(role="assistant", content=answer, timestamp=now),
+        ]
+        ingest_stats = self.turn_persistence_pipeline.persist_completed_turn(
+            session_key=session.key,
+            session=session,
+            request=request,
+            history_count=0,
+            all_runtime_messages=all_runtime_messages,
+            is_system=False,
+        )
+        if ingest_stats is not None and trace_collector is not None:
+            trace_collector.record_memory_ingest(ingest_stats)

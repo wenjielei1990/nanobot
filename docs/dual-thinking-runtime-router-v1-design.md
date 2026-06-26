@@ -113,7 +113,7 @@ What's the date?
 回答渲染规则：
 
 1. **语言跟随用户话语。** 中文问句给中文回答（`现在是下午5点43分`），英文问句给英文回答（`It's 5:43 PM`）。路由器已经知道命中的是哪条白名单规则，所以用命中规则的语言作为回答语言。
-2. **格式跟随 `client_output_mode`。** `audio` 输出简洁口语形式（只给钟点，除非用户问否则不带日期/时区）；`text` 给一个简短字符串即可。
+2. **格式跟随 `client_output_mode`。** `audio` 输出简洁口语形式（只给钟点，除非用户问否则不带日期/时区）；`text` 给一个简短字符串即可。（V1 实现中两者相同，见 §13 阶段 2。）
 3. **时间/日期回答必须有时区。** 如果 `client_timezone` 缺失，不要猜、也不要悄悄用服务器时间——把这一轮降级为 `SLOW_AGENT`。错误的本地时间是用户可见的错误，为了无时区这种罕见情况省那点延迟不值得。
 
 ### 6.2 `FAST_MODEL`
@@ -615,7 +615,7 @@ class DirectLocalResponder(Protocol):
 2. `shadow_fast_model_rate`
 3. `slow_gate_rate_by_reason`
 4. `would_save_provider_latency_ms`
-5. `actual_saved_latency_ms`（启用后）
+5. `actual_saved_latency_ms`（离线指标，非内联 trace 字段）——direct-local 跳过了慢路径，无法内联测出反事实耗时；应离线用同类 query 的 enabled 轮次对比历史 shadow 轮次的 `would_save_provider_latency_ms` 得到。
 6. 按路由统计的用户纠正率
 
 ### 11.1 路由质量反馈（推迟到阶段 2 之后）
@@ -775,7 +775,7 @@ TTS 首段音频        不变
 | `取消文化的英文怎么说？` | `取消文化的英文怎么说` | 无或 `depth/general_question` | 无 | `SLOW_AGENT` | 避免裸子串动作闸门 |
 | `今天几号，天气怎么样？` | `今天几号，天气怎么样` | `compound_request` / `external_freshness` | 跳过 | `SLOW_AGENT` | 复合请求 |
 
-阶段 1 实现拆解（文件级）：
+阶段 1 实现拆解（文件级，状态：已实现）：
 
 1. **新建 `nanobot/agent/runtime_router.py`。** 内含：
    - `RouteDecision`（dataclass：`path` / `intents` / `matched_rules` / `blocked_reasons` / `reasons` / `shadow`，无 `confidence`）。
@@ -808,14 +808,16 @@ TTS 首段音频        不变
 3. 用户可见的回答格式与语音提示词策略保持一致。
 4. 启用的直连本地轮次跳过完整预检、记忆检索、引用搜索、provider 调用（模型调用）和工具。
 
-阶段 2 实现拆解（文件级）：
+阶段 2 实现拆解（文件级，状态：已实现）：
 
-1. **执行分支。** 在阶段 1 的接入点（`loop.py` `_process_message` 内、`prepare` 之前）把 shadow 改成可执行：当 `mode == "enabled"` 且 `decision.path == DIRECT_LOCAL` 且该意图已启用时，走 direct-local 分支并 `return`，**不再进入 `prepare` 和 `_run_agent_loop`**；否则按原路继续。
-2. **答案渲染。** 新增 `nanobot/agent/direct_local.py`（或挂在 router 模块），按意图把 `RuntimeRequest.timestamp` + `client_timezone` 渲染成文本，遵守 §6.1 的三条规则（语言跟随话语、格式跟随 `client_output_mode`、`client_timezone` 缺失则降级 `SLOW_AGENT`——即回到原路而非 direct-local 分支）。
-3. **持久化（复用现有管线，不可跳过）。** direct-local 分支构造 `all_runtime_messages`（user 消息 + assistant 答案），调用 loop 已有的 `self.turn_persistence_pipeline.persist_completed_turn(...)`（参见 `loop.py` 正常路径的同名调用）。这样 session store / JSONL transcript 与正常轮次一致，下一轮上下文和恢复都不丢这一轮（见 §9）。
-4. **emit。** 经 loop 已有的 `on_progress` / transport 发 `assistant.final`，与正常路径同一套机制；路由元数据只进 trace，不进 session history。
-5. **trace。** 把 §11 `routing` 段的 `executed` 置为 `true`，并补 `actual_saved_latency_ms`（启用后才有）。
-6. **测试。** 在 `tests/test_runtime_router.py` / 新增 daemon-loop 集成测试中覆盖：enabled 模式下 direct-local 轮次确实跳过 `prepare`/工具但**仍**写了持久化并发了 `assistant.final`；`client_timezone` 缺失时降级到正常路径；日历/天气/记忆/动作类请求无回归。
+1. **执行分支。** 在阶段 1 的接入点（`loop.py` `_process_message` 内、`prepare` 之前）把 shadow 改成可执行：当 `mode == "enabled"` 且 `decision.path == DIRECT_LOCAL` 且该意图已启用时，走 direct-local 分支并 `return`，**不再进入 `prepare` 和 `_run_agent_loop`**；否则按原路继续。实现为 `AgentLoop._try_direct_local()`：返回 `assistant.final` 事件表示已执行，返回 `None` 表示落回慢路径。
+2. **答案渲染。** 新增 `nanobot/agent/direct_local.py` 的 `render_direct_local_answer(decision, request)`，按意图把 `RuntimeRequest.timestamp` + `client_timezone` 渲染成文本，遵守 §6.1 的三条规则（语言跟随话语、格式跟随 `client_output_mode`、`client_timezone` 缺失或无法解析则返回 `None` → 回到原路而非 direct-local 分支）。
+   - **V1 简化：audio 与 text 输出格式相同。** 当前 time/date/weekday 的简洁形式对两种 `client_output_mode` 都合适，所以 V1 不分叉渲染。代码已按语言/意图分支，未来要为 `audio` 做更口语化的措辞时再分。
+3. **持久化（复用现有管线，不可跳过）。** direct-local 分支构造 `all_runtime_messages = [system, user, assistant]`（`history_count=0`），调用 loop 已有的 `self.turn_persistence_pipeline.persist_completed_turn(...)`（`AgentLoop._persist_direct_local_turn()`）。history 由 `memory_backend.get_turn_history()` 读、`ingest_turn()` 写，是同一个 backend，所以下一轮上下文和恢复都不丢这一轮（见 §9）。
+4. **emit。** 返回 `assistant.final` `RuntimeEvent`，与正常路径同一套机制由 runner 发布；路由元数据只进 trace，不进 session history。
+5. **trace。** 把 §11 `routing` 段的 `executed` 置为 `true`。
+   - **未实现 `actual_saved_latency_ms`，且有意为之。** 它需要「慢路径本来要花多久」的反事实，而 direct-local 恰恰跳过了慢路径，无法内联测出。不伪造一个数。真实节省应离线对比同类 query 的 enabled 轮次与历史 shadow 轮次（用 `would_save_provider_latency_ms` 作基准）。
+6. **测试。** `tests/test_direct_local.py`（渲染：语言/意图/缺时区/无法解析时区/naive timestamp）与 `tests/test_loop_direct_local.py`（enabled 直连本地确实持久化 + 发 `assistant.final` + 跳过 `prepare`；shadow / slow / 缺时区均不执行不持久化）。
 
 可选但推荐的语音优化：
 
