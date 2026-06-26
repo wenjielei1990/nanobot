@@ -325,8 +325,18 @@ class OpenAITtsConfig(Base):
     )
     streaming: bool = True
     response_format: Literal["mp3", "opus", "aac", "flac", "wav", "pcm"] = "pcm"
+    speed: float = Field(
+        default=1.0,
+        ge=0.25,
+        le=4.0,
+        description="OpenAI TTS speech speed; 1.0 is normal.",
+    )
     volume: float = 1.0  # playback volume multiplier; 1.0 uses normal output volume
     timeout_seconds: float = 60.0
+    # Cache synthesized audio for deterministic time answers (streaming/pcm only),
+    # so a repeated answer plays from a local file instead of re-calling TTS.
+    cache_enabled: bool = True
+    cache_dir: str = ""  # empty -> ~/.nanobot/voice-cache
 
 
 class VoiceTtsConfig(Base):

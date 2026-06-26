@@ -14,6 +14,7 @@ from pathlib import Path
 
 from loguru import logger
 
+from nanobot.voice.audio_cache import VoiceAudioCache, is_time_answer
 from nanobot.voice.tts import TtsTiming
 
 _OPENAI_SPEECH_URL = "https://api.openai.com/v1/audio/speech"
@@ -32,8 +33,11 @@ class OpenAITtsOptions:
     instructions: str
     streaming: bool
     response_format: str
+    speed: float
     volume: float
     timeout_seconds: float
+    cache_enabled: bool = False
+    cache_dir: str = ""
 
 
 class OpenAITtsClient:
@@ -46,9 +50,16 @@ class OpenAITtsClient:
         self._instructions = options.instructions
         self._streaming = options.streaming
         self._response_format = options.response_format
+        self._speed = options.speed
         self._volume = options.volume
         self._timeout_seconds = options.timeout_seconds
         self._http_client = None
+        # Audio caching only applies to the streaming PCM path, whose bytes the
+        # cache stores and replays directly. See nanobot/voice/audio_cache.py.
+        self._audio_cache: VoiceAudioCache | None = None
+        if options.cache_enabled and options.streaming:
+            cache_dir = options.cache_dir or "~/.nanobot/voice-cache"
+            self._audio_cache = VoiceAudioCache(cache_dir)
 
     async def speak(self, text: str) -> TtsTiming:
         """Generate speech for ``text`` and wait until local playback completes."""
@@ -57,8 +68,17 @@ class OpenAITtsClient:
         if not text:
             return TtsTiming(provider="openai")
 
+        cache_key = self._cache_key(text)
+        if cache_key is not None and self._audio_cache is not None:
+            cached = self._audio_cache.get(cache_key)
+            if cached is not None:
+                logger.info("Voice audio cache hit for spoken answer: {!r}", text)
+                return self._play_cached_pcm(cached, started_at=started_at)
+
         if self._streaming:
-            return await self._stream_audio(text, started_at=started_at)
+            return await self._stream_audio(
+                text, started_at=started_at, cache_key=cache_key
+            )
 
         response_format = self._file_response_format()
         audio = await self._generate_audio(text, response_format=response_format)
@@ -74,8 +94,14 @@ class OpenAITtsClient:
             playback_seconds=playback_completed_at - playback_started_at,
         )
 
-    async def _stream_audio(self, text: str, *, started_at: float) -> TtsTiming:
-        """Stream PCM audio from OpenAI directly into a PyAudio output stream."""
+    async def _stream_audio(
+        self, text: str, *, started_at: float, cache_key: str | None = None
+    ) -> TtsTiming:
+        """Stream PCM audio from OpenAI directly into a PyAudio output stream.
+
+        When ``cache_key`` is set, the raw PCM is accumulated and written to the
+        audio cache after a clean playback so the next identical answer is a hit.
+        """
         api_key = self._resolve_api_key()
         payload = self._build_payload(
             text,
@@ -84,15 +110,20 @@ class OpenAITtsClient:
         )
 
         logger.info(
-            "Streaming assistant speech with OpenAI TTS (model={}, voice={}, volume={})",
+            "Streaming assistant speech with OpenAI TTS (model={}, voice={}, speed={}, volume={})",
             self._model,
             self._voice,
+            self._speed,
             self._volume,
         )
         audio_output = _PcmAudioOutput(volume=self._volume)
+        captured: list[bytes] | None = (
+            [] if cache_key is not None and self._audio_cache is not None else None
+        )
         first_chunk_at: float | None = None
         playback_started_at: float | None = None
         playback_completed_at = started_at
+        completed = False
         try:
             client = self._get_http_client()
             async with client.stream(
@@ -112,10 +143,17 @@ class OpenAITtsClient:
                         first_chunk_at = time.monotonic()
                     if playback_started_at is None:
                         playback_started_at = time.monotonic()
+                    if captured is not None:
+                        captured.append(chunk)
                     audio_output.write(chunk)
             playback_completed_at = time.monotonic()
+            completed = True
         finally:
             audio_output.close()
+
+        # Only cache fully-streamed audio so a truncated stream is never stored.
+        if completed and captured and cache_key is not None and self._audio_cache:
+            self._audio_cache.put(cache_key, b"".join(captured))
 
         first_chunk_at = first_chunk_at or playback_completed_at
         playback_started_at = playback_started_at or first_chunk_at
@@ -124,6 +162,43 @@ class OpenAITtsClient:
             generate_seconds=first_chunk_at - started_at,
             playback_start_delay_seconds=playback_started_at - first_chunk_at,
             playback_seconds=playback_completed_at - playback_started_at,
+        )
+
+    def _play_cached_pcm(self, pcm: bytes, *, started_at: float) -> TtsTiming:
+        """Play cached raw PCM bytes through the local output, no network."""
+        audio_output = _PcmAudioOutput(volume=self._volume)
+        playback_started_at = time.monotonic()
+        try:
+            audio_output.write(pcm)
+        finally:
+            audio_output.close()
+        playback_completed_at = time.monotonic()
+        return TtsTiming(
+            provider="openai_cached",
+            generate_seconds=0.0,
+            playback_start_delay_seconds=playback_started_at - started_at,
+            playback_seconds=playback_completed_at - playback_started_at,
+        )
+
+    def _cache_key(self, text: str) -> str | None:
+        """Build the audio cache key for ``text``, or None if not cacheable.
+
+        Only deterministic time answers are cached (V1). The key binds every
+        input that changes the synthesized audio so a config change can't replay
+        stale audio.
+        """
+        if self._audio_cache is None or not is_time_answer(text):
+            return None
+        return "|".join(
+            (
+                "v1",
+                self._model,
+                self._voice,
+                f"{self._speed:g}",
+                "pcm",
+                self._instructions,
+                text,
+            )
         )
 
     async def _generate_audio(self, text: str, *, response_format: str) -> bytes:
@@ -230,6 +305,7 @@ class OpenAITtsClient:
             "voice": self._voice,
             "input": text,
             "response_format": response_format,
+            "speed": self._speed,
         }
         if stream_format:
             payload["stream_format"] = stream_format

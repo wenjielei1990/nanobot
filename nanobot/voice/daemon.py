@@ -122,8 +122,11 @@ class VoiceDaemon:
                     instructions=openai_tts.instructions,
                     streaming=openai_tts.streaming,
                     response_format=openai_tts.response_format,
+                    speed=openai_tts.speed,
                     volume=openai_tts.volume,
                     timeout_seconds=openai_tts.timeout_seconds,
+                    cache_enabled=openai_tts.cache_enabled,
+                    cache_dir=openai_tts.cache_dir,
                 ),
             )
         lookback_frames = int(voice.lookback_seconds * sample_rate / frame_length)
