@@ -783,6 +783,30 @@ PYTHONPATH="$PWD" ~/.nanobot/voice-venv/bin/python -m nanobot.voice.daemon
 
 ---
 
+## 📅 Apple Calendar & Reminders (macOS)
+
+The built-in `calendar` skill reads and writes Apple Calendar events and Apple Reminders through the [`event`](https://github.com/FradSer/event) CLI (EventKit-native, macOS only).
+
+**Install `event`:**
+
+```bash
+brew tap FradSer/brew
+brew install event        # if blocked: brew trust fradser/brew
+```
+
+**Authorize once** — run these in Terminal so macOS shows the permission prompts, then click Allow (Calendar and Reminders are separate grants):
+
+```bash
+event calendar list
+event reminders list
+```
+
+After that the agent can manage your schedule and reminders, e.g. "add a dentist appointment tomorrow at 3pm" or "remind me to call mom at 5pm". The `event` binary must be on the server's `PATH`; if you launch nanobot from a minimal environment, set `tools.exec.pathAppend` to its directory (e.g. `/opt/homebrew/bin`).
+
+> Event alerts (`--alarm` / `--add-alarm` / `--clear-alarms`) require a build of `event` with alarm support (pending [upstream](https://github.com/FradSer/event)). The rest of the skill works with the released version.
+
+---
+
 ## 📁 Project Structure
 
 ```

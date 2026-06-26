@@ -1,4 +1,4 @@
-"""Cron tool for scheduling reminders and tasks.
+"""Cron tool for scheduling agent-executed background tasks.
 
 Stateless singleton — reads routing context from ``context_vars``.
 """
@@ -13,7 +13,7 @@ from nanobot.cron.types import CronSchedule
 
 
 class CronTool(Tool):
-    """Tool to schedule reminders and recurring tasks."""
+    """Tool to schedule agent-executed background and recurring tasks."""
 
     def __init__(self, cron_service: CronService):
         self._cron = cron_service
@@ -35,7 +35,14 @@ class CronTool(Tool):
 
     @property
     def description(self) -> str:
-        return "Schedule reminders and recurring tasks. Actions: add, list, remove."
+        return (
+            "Schedule a task for the AGENT to execute automatically in the "
+            "background (recurring or one-time), e.g. 'every hour check X and "
+            "report'. Do NOT use this to remind a human to do something — when "
+            "the user says 'remind me to ...' the user is the actor, so create "
+            "an Apple Reminder via the calendar skill (event reminders) instead. "
+            "Actions: add, list, remove."
+        )
 
     @property
     def parameters(self) -> dict[str, Any]:
@@ -49,7 +56,7 @@ class CronTool(Tool):
                 },
                 "message": {
                     "type": "string",
-                    "description": "Reminder message (for add)",
+                    "description": "Task for the agent to run each time (for add)",
                 },
                 "every_seconds": {
                     "type": "integer",

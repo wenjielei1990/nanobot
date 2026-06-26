@@ -1,50 +1,53 @@
 ---
 name: cron
-description: Schedule reminders and recurring tasks.
+description: Schedule agent-executed background and recurring tasks (not human reminders).
 ---
 
 # Cron
 
-Use the `cron` tool to schedule **agent-executed automated tasks** — things the agent should run repeatedly or once in the background.
+Use the `cron` tool to schedule **agent-executed automated tasks** — work the *agent itself* should run, once or repeatedly, in the background (and optionally report the result to the user).
 
-## When to use cron vs. Apple Calendar
+## cron vs. reminders — the key distinction
 
-| Situation | Use |
+The deciding question is **who performs the action**:
+
+- **The user will do it themselves** (you're just nudging them at a time) → **Apple Reminders** (`event reminders create --due`), via the `calendar` skill. **NOT cron.**
+- **The agent should perform the work** (fetch/check/compute/send something automatically) → **cron**.
+
+**"Remind me to ..." / "提醒我..." means the user is the actor → Apple Reminders, even when the task is something the agent could technically do** (e.g. "remind me to send the email" → Reminder; the user sends it). Only use cron when the user explicitly wants the agent to do it automatically ("每天帮我查...", "automatically send me...", "你去...").
+
+| User says | Use |
 |---|---|
-| User wants an appointment, event, or activity on their calendar | **cal.py** (Apple Calendar) |
-| User wants a reminder tied to a calendar event | **cal.py `--alarm N`** |
-| User wants a standalone reminder with no associated event | **cal.py** (create a simple event) |
-| Agent should perform a task automatically (check something, send a report, run a script) | **cron** |
-| Recurring automated job (daily digest, periodic check) | **cron** |
+| "remind me to send the email at 10am" | **Reminders** (`event reminders create --due`) |
+| "提醒我明天上午10点发邮件" | **Reminders** — the user sends it |
+| "remind me about the meeting at 3pm" | **Reminders** |
+| "appointment / event on my calendar" | **Calendar** (`event calendar create`) |
+| "every day at 8am, check my email and summarize it to me" | **cron** — agent does the work |
+| "check my GitHub stars every hour and report" | **cron** |
+| "run this script every Monday morning" | **cron** |
 
-**Never use cron just to notify the user of a time-based reminder** — that belongs in Apple Calendar.
+**Never use cron to remind a human to do something** — that is an Apple Reminder.
 
-## Three Modes
+## Modes (all agent-executed)
 
-1. **Reminder** - message is sent directly to user
-2. **Task** - message is a task description, agent executes and sends result
-3. **One-time** - runs once at a specific time, then auto-deletes
+1. **Recurring task** — agent runs the task each interval and sends the result.
+2. **One-time task** — runs once at a specific time, then auto-deletes.
 
 ## Examples
 
-Fixed reminder:
-```
-cron(action="add", message="Time to take a break!", every_seconds=1200)
-```
-
-Dynamic task (agent executes each time):
+Recurring agent task (agent fetches and reports each time):
 ```
 cron(action="add", message="Check HKUDS/nanobot GitHub stars and report", every_seconds=600)
 ```
 
-One-time scheduled task (compute ISO datetime from current time):
+One-time agent task (compute ISO datetime from current time):
 ```
-cron(action="add", message="Remind me about the meeting", at="<ISO datetime>")
+cron(action="add", message="Pull today's PR list and summarize", at="<ISO datetime>")
 ```
 
-Timezone-aware cron:
+Recurring digest with timezone:
 ```
-cron(action="add", message="Morning standup", cron_expr="0 9 * * 1-5", tz="America/Vancouver")
+cron(action="add", message="Fetch weather for San Jose and send me a summary", cron_expr="0 8 * * *", tz="America/Los_Angeles")
 ```
 
 List/remove:
