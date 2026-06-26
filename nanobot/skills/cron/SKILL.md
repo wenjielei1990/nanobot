@@ -11,17 +11,17 @@ Use the `cron` tool to schedule **agent-executed automated tasks** — work the 
 
 The deciding question is **who performs the action**:
 
-- **The user will do it themselves** (you're just nudging them at a time) → **Apple Reminders** (`event reminders create --due`), via the `calendar` skill. **NOT cron.**
+- **The user will do it themselves** (you're just nudging them at a time) → the **reminders** skill (`event reminders create`). **NOT cron.**
 - **The agent should perform the work** (fetch/check/compute/send something automatically) → **cron**.
 
-**"Remind me to ..." / "提醒我..." means the user is the actor → Apple Reminders, even when the task is something the agent could technically do** (e.g. "remind me to send the email" → Reminder; the user sends it). Only use cron when the user explicitly wants the agent to do it automatically ("每天帮我查...", "automatically send me...", "你去...").
+**"Remind me to ..." / "提醒我..." means the user is the actor → the reminders skill, even when the task is something the agent could technically do** (e.g. "remind me to send the email" → Reminder; the user sends it). Only use cron when the user explicitly wants the agent to do it automatically ("每天帮我查...", "automatically send me...", "你去...").
 
 | User says | Use |
 |---|---|
-| "remind me to send the email at 10am" | **Reminders** (`event reminders create --due`) |
-| "提醒我明天上午10点发邮件" | **Reminders** — the user sends it |
-| "remind me about the meeting at 3pm" | **Reminders** |
-| "appointment / event on my calendar" | **Calendar** (`event calendar create`) |
+| "remind me to send the email at 10am" | **reminders** skill (`event reminders create`) |
+| "提醒我明天上午10点发邮件" | **reminders** skill — the user sends it |
+| "remind me about the meeting at 3pm" | **reminders** skill |
+| "appointment / event on my calendar" | **calendar** skill (`event calendar create`) |
 | "every day at 8am, check my email and summarize it to me" | **cron** — agent does the work |
 | "check my GitHub stars every hour and report" | **cron** |
 | "run this script every Monday morning" | **cron** |
