@@ -16,11 +16,16 @@ class CommandDispatcher:
         self._runner = runner
 
     async def dispatch(
-        self, msg: InboundMessage
+        self, msg: InboundMessage, session_key: str
     ) -> Tuple[bool, OutboundMessage | None]:
         """
         Check if the message is a system command. If it is, execute it entirely within
         this method.
+
+        ``session_key`` is the effective session the command acts on (resolved by
+        the runner), which may differ from ``msg.session_key`` when a source maps
+        onto a shared session. Replies still route back via ``msg.channel`` /
+        ``msg.chat_id``.
 
         Returns:
             Tuple[bool, OutboundMessage | None]:
@@ -34,7 +39,7 @@ class CommandDispatcher:
         cmd = content.lower()
 
         if cmd == "/stop":
-            total = await self._runner.cancel_session(msg.session_key)
+            total = await self._runner.cancel_session(session_key)
             out_content = (
                 f"⏹ Stopped {total} task(s)." if total else "No active task to stop."
             )
@@ -48,7 +53,7 @@ class CommandDispatcher:
             )
 
         if cmd == "/new":
-            success = await self._runner.reset_session(msg.session_key)
+            success = await self._runner.reset_session(session_key)
             if success:
                 out_content = "New session started."
             else:

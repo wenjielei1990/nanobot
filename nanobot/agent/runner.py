@@ -270,8 +270,11 @@ class AgentRunner:
                 logger.warning("Error consuming inbound message: {}, continuing…", exc)
                 continue
 
-            task = asyncio.create_task(self._dispatch(msg))
-            self._track_task(msg.session_key, task)
+            effective = self._resolve_session(msg)
+            task = asyncio.create_task(self._dispatch(msg, effective))
+            # Track under the same key the session lock and commands use so
+            # /stop can find the task even when the source maps elsewhere.
+            self._track_task(effective or msg.session_key, task)
 
     def stop(self) -> None:
         """Stop accepting new work and cancel all currently tracked tasks.
@@ -351,18 +354,20 @@ class AgentRunner:
             return None
         return self._session_router.resolve(msg.source_id, msg.requested_session_id)
 
-    async def _dispatch(self, msg: InboundMessage) -> None:
+    async def _dispatch(
+        self, msg: InboundMessage, effective_session_id: str | None
+    ) -> None:
         """Handle one inbound bus message end-to-end.
 
-        The effective session is resolved first, then command shortcuts.
-        Normal user messages are translated into ``RuntimeRequest``, traced,
-        executed under the per-session lock, and finally published back to the
-        bus as outbound events.
+        The effective session is resolved by the caller. Command shortcuts run
+        first, keyed on that effective session; normal user messages are
+        translated into ``RuntimeRequest``, traced, executed under the
+        per-session lock, and finally published back to the bus.
         """
-        effective_session_id = self._resolve_session(msg)
+        session_key = effective_session_id or msg.session_key
 
         # Fast-path: system commands (/stop, /new, /help …)
-        handled, cm_resp = await self.command_dispatcher.dispatch(msg)
+        handled, cm_resp = await self.command_dispatcher.dispatch(msg, session_key)
         if handled:
             if cm_resp:
                 await self._bus.publish_outbound(cm_resp)
@@ -389,10 +394,10 @@ class AgentRunner:
                     RuntimeEventNormalizer.to_outbound_message(completion_event)
                 )
         except asyncio.CancelledError:
-            logger.info("Task cancelled for session {}", msg.session_key)
+            logger.info("Task cancelled for session {}", session_key)
             raise
         except PreflightAbortError as exc:
-            logger.info("Preflight aborted for session {}: {}", msg.session_key, exc)
+            logger.info("Preflight aborted for session {}: {}", session_key, exc)
             error_event = RuntimeEvent(
                 event_type="error",
                 channel=request.channel,
@@ -406,7 +411,7 @@ class AgentRunner:
             )
             return
         except Exception:
-            logger.exception("Error processing message for session {}", msg.session_key)
+            logger.exception("Error processing message for session {}", session_key)
             self.trace_manager.record_error(
                 trace_collector, "Sorry, I encountered an error."
             )
@@ -451,7 +456,9 @@ class AgentRunner:
 
         effective_session_id = self._resolve_session(msg)
 
-        handled, cm_resp = await self.command_dispatcher.dispatch(msg)
+        handled, cm_resp = await self.command_dispatcher.dispatch(
+            msg, effective_session_id or msg.session_key
+        )
         if handled:
             return cm_resp.content if cm_resp else ""
 

@@ -30,7 +30,6 @@ from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.trace_collector import TraceCollector
 from nanobot.core.trace_manager import TraceManager
 from nanobot.providers.base import LLMResponse, ToolCallRequest
-from nanobot.session.session import Session
 
 
 class _FakeMemoryBackend:
@@ -123,7 +122,6 @@ def _make_runner():
 
 def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
     workspace = _make_workspace(tmp_path)
-    session = Session(key="cli:direct")
     planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_l3", top_k=3))
     backend = _FakeMemoryBackend(
         [MemoryItem(text="remember this", source="file_memory")]
@@ -240,7 +238,7 @@ async def test_runner_collects_recent_turn_trace_for_debug_requests() -> None:
         metadata={"debug_mode": True},
     )
 
-    await runner._dispatch(msg)
+    await runner._dispatch(msg, runner._resolve_session(msg))
 
     traces = runner.get_recent_traces()
     assert len(traces) == 1

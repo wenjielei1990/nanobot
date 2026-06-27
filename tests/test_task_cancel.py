@@ -100,7 +100,7 @@ class TestHandleStop:
         msg = InboundMessage(
             channel="test", sender_id="u1", chat_id="c1", content="/stop"
         )
-        await runner._dispatch(msg)
+        await runner._dispatch(msg, runner._resolve_session(msg))
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
         assert "No active task" in out.content
 
@@ -125,7 +125,7 @@ class TestHandleStop:
         msg = InboundMessage(
             channel="test", sender_id="u1", chat_id="c1", content="/stop"
         )
-        await runner._dispatch(msg)
+        await runner._dispatch(msg, runner._resolve_session(msg))
 
         assert cancelled.is_set()
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
@@ -152,11 +152,46 @@ class TestHandleStop:
         msg = InboundMessage(
             channel="test", sender_id="u1", chat_id="c1", content="/stop"
         )
-        await runner._dispatch(msg)
+        await runner._dispatch(msg, runner._resolve_session(msg))
 
         assert all(e.is_set() for e in events)
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
         assert "2 task" in out.content
+
+    @pytest.mark.asyncio
+    async def test_stop_cancels_task_under_effective_shared_session(self):
+        """A telegram source maps onto the shared session; /stop must cancel the
+        task tracked under that effective session, not the source-scoped key,
+        while the reply still routes back to the telegram channel."""
+        from nanobot.bus.events import InboundMessage
+
+        runner, bus = _make_runner()
+        cancelled = asyncio.Event()
+
+        async def slow_task():
+            try:
+                await asyncio.sleep(60)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        task = asyncio.create_task(slow_task())
+        await asyncio.sleep(0)
+        # Telegram resolves to the shared default session, so the task lives
+        # under "personal:main" — not "telegram:555".
+        runner._active_tasks["personal:main"] = [task]
+
+        msg = InboundMessage(
+            channel="telegram", sender_id="u1", chat_id="555", content="/stop"
+        )
+        effective = runner._resolve_session(msg)
+        assert effective == "personal:main"  # sanity: shared-default flip is live
+        await runner._dispatch(msg, effective)
+
+        assert cancelled.is_set()
+        out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
+        assert out.channel == "telegram"
+        assert "stopped" in out.content.lower()
 
     @pytest.mark.asyncio
     async def test_close_waits_for_turn_persistence_pipeline(self):
@@ -186,7 +221,7 @@ class TestDispatch:
                 content="hi",
             )
         )
-        await runner._dispatch(msg)
+        await runner._dispatch(msg, runner._resolve_session(msg))
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
         assert out.content == "hi"
 
@@ -201,7 +236,7 @@ class TestDispatch:
         )
         runner._loop._process_message = AsyncMock(return_value=None)
 
-        await runner._dispatch(msg)
+        await runner._dispatch(msg, runner._resolve_session(msg))
         out = await asyncio.wait_for(bus.consume_outbound(), timeout=1.0)
 
         assert out.content == ""
@@ -232,8 +267,8 @@ class TestDispatch:
         msg1 = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="a")
         msg2 = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="b")
 
-        t1 = asyncio.create_task(runner._dispatch(msg1))
-        t2 = asyncio.create_task(runner._dispatch(msg2))
+        t1 = asyncio.create_task(runner._dispatch(msg1, runner._resolve_session(msg1)))
+        t2 = asyncio.create_task(runner._dispatch(msg2, runner._resolve_session(msg2)))
         await asyncio.gather(t1, t2)
         assert order == ["start-a", "end-a", "start-b", "end-b"]
 
@@ -261,8 +296,8 @@ class TestDispatch:
         msg1 = InboundMessage(channel="test", sender_id="u1", chat_id="c1", content="a")
         msg2 = InboundMessage(channel="test", sender_id="u2", chat_id="c2", content="b")
 
-        t1 = asyncio.create_task(runner._dispatch(msg1))
-        t2 = asyncio.create_task(runner._dispatch(msg2))
+        t1 = asyncio.create_task(runner._dispatch(msg1, runner._resolve_session(msg1)))
+        t2 = asyncio.create_task(runner._dispatch(msg2, runner._resolve_session(msg2)))
         await asyncio.gather(t1, t2)
         # Both should have started before either ended (concurrent execution)
         assert order[0].startswith("start-")
