@@ -229,7 +229,7 @@ def onboard():
     console.print("\nNext steps:")
     console.print("  1. Add your API key to [cyan]~/.nanobot/config.json[/cyan]")
     console.print("     Get one at: https://openrouter.ai/keys")
-    console.print('  2. Chat: [cyan]nanobot agent -m "Hello!"[/cyan]')
+    console.print("  2. Chat: [cyan]nanobot agent[/cyan]")
     console.print("  3. Serve WS: [cyan]nanobot serve[/cyan]")
 
 
@@ -626,9 +626,6 @@ def serve(
 
 @app.command()
 def agent(
-    message: str = typer.Option(
-        None, "--message", "-m", help="Message to send to the agent"
-    ),
     session_id: str = typer.Option("cli:direct", "--session", "-s", help="Session ID"),
     markdown: bool = typer.Option(
         True, "--markdown/--no-markdown", help="Render assistant output as Markdown"
@@ -667,149 +664,128 @@ def agent(
         # Animated spinner is safe to use with prompt_toolkit input handling
         return console.status("[dim]nanobot is thinking...[/dim]", spinner="dots")
 
-    async def _cli_progress(content: str, *, tool_hint: bool = False) -> None:
-        ch = runner.channels_config
-        if ch and tool_hint and not ch.send_tool_hints:
-            return
-        if ch and not tool_hint and not ch.send_progress:
-            return
-        console.print(f"  [dim]↳ {content}[/dim]")
+    # Interactive mode — route through bus like other channels
+    from nanobot.bus.events import InboundMessage
 
-    if message:
-        # Single message mode — direct call, no bus needed
-        async def run_once():
-            with _thinking_ctx():
-                response = await runner.process_direct(
-                    message, session_id, on_progress=_cli_progress
-                )
-            _print_agent_response(response, render_markdown=markdown)
+    _init_prompt_session()
+    console.print(
+        f"{__logo__} Interactive mode (type [bold]exit[/bold] or [bold]Ctrl+C[/bold] to quit)\n"
+    )
+
+    if ":" in session_id:
+        cli_channel, cli_chat_id = session_id.split(":", 1)
+    else:
+        cli_channel, cli_chat_id = "cli", session_id
+
+    def _handle_signal(signum, frame):
+        sig_name = signal.Signals(signum).name
+        _restore_terminal()
+        console.print(f"\nReceived {sig_name}, goodbye!")
+        sys.exit(0)
+
+    signal.signal(signal.SIGINT, _handle_signal)
+    signal.signal(signal.SIGTERM, _handle_signal)
+    # SIGHUP is not available on Windows
+    if hasattr(signal, "SIGHUP"):
+        signal.signal(signal.SIGHUP, _handle_signal)
+    # Ignore SIGPIPE to prevent silent process termination when writing to closed pipes
+    # SIGPIPE is not available on Windows
+    if hasattr(signal, "SIGPIPE"):
+        signal.signal(signal.SIGPIPE, signal.SIG_IGN)
+
+    async def run_interactive():
+        bus_task = asyncio.create_task(runner.run())
+        turn_done = asyncio.Event()
+        turn_done.set()
+        turn_response: list[str] = []
+
+        async def _consume_outbound():
+            from nanobot.core.runtime_events import RuntimeEventNormalizer
+
+            while True:
+                try:
+                    msg = await asyncio.wait_for(
+                        bus.consume_outbound(), timeout=1.0
+                    )
+                    runtime_event = RuntimeEventNormalizer.from_outbound_message(
+                        msg
+                    )
+                    if runtime_event.event_type == "progress":
+                        is_tool_hint = runtime_event.tool_hint
+                        ch = runner.channels_config
+                        if ch and is_tool_hint and not ch.send_tool_hints:
+                            pass
+                        elif ch and not is_tool_hint and not ch.send_progress:
+                            pass
+                        else:
+                            console.print(f"  [dim]↳ {runtime_event.content}[/dim]")
+                    elif runtime_event.event_type == "turn.complete":
+                        if not turn_done.is_set():
+                            turn_done.set()
+                    elif not turn_done.is_set():
+                        if runtime_event.content:
+                            turn_response.append(runtime_event.content)
+                        turn_done.set()
+                    elif runtime_event.content:
+                        console.print()
+                        _print_agent_response(
+                            runtime_event.content, render_markdown=markdown
+                        )
+                except asyncio.TimeoutError:
+                    continue
+                except asyncio.CancelledError:
+                    break
+
+        outbound_task = asyncio.create_task(_consume_outbound())
+
+        try:
+            while True:
+                try:
+                    _flush_pending_tty_input()
+                    user_input = await _read_interactive_input_async()
+                    command = user_input.strip()
+                    if not command:
+                        continue
+
+                    if _is_exit_command(command):
+                        _restore_terminal()
+                        console.print("\nGoodbye!")
+                        break
+
+                    turn_done.clear()
+                    turn_response.clear()
+
+                    await bus.publish_inbound(
+                        InboundMessage(
+                            channel=cli_channel,
+                            sender_id="user",
+                            chat_id=cli_chat_id,
+                            content=user_input,
+                        )
+                    )
+
+                    with _thinking_ctx():
+                        await turn_done.wait()
+
+                    if turn_response:
+                        _print_agent_response(
+                            turn_response[0], render_markdown=markdown
+                        )
+                except KeyboardInterrupt:
+                    _restore_terminal()
+                    console.print("\nGoodbye!")
+                    break
+                except EOFError:
+                    _restore_terminal()
+                    console.print("\nGoodbye!")
+                    break
+        finally:
             await runner.close()
+            outbound_task.cancel()
+            await asyncio.gather(bus_task, outbound_task, return_exceptions=True)
             await mcp_manager.close()
 
-        asyncio.run(run_once())
-    else:
-        # Interactive mode — route through bus like other channels
-        from nanobot.bus.events import InboundMessage
-
-        _init_prompt_session()
-        console.print(
-            f"{__logo__} Interactive mode (type [bold]exit[/bold] or [bold]Ctrl+C[/bold] to quit)\n"
-        )
-
-        if ":" in session_id:
-            cli_channel, cli_chat_id = session_id.split(":", 1)
-        else:
-            cli_channel, cli_chat_id = "cli", session_id
-
-        def _handle_signal(signum, frame):
-            sig_name = signal.Signals(signum).name
-            _restore_terminal()
-            console.print(f"\nReceived {sig_name}, goodbye!")
-            sys.exit(0)
-
-        signal.signal(signal.SIGINT, _handle_signal)
-        signal.signal(signal.SIGTERM, _handle_signal)
-        # SIGHUP is not available on Windows
-        if hasattr(signal, "SIGHUP"):
-            signal.signal(signal.SIGHUP, _handle_signal)
-        # Ignore SIGPIPE to prevent silent process termination when writing to closed pipes
-        # SIGPIPE is not available on Windows
-        if hasattr(signal, "SIGPIPE"):
-            signal.signal(signal.SIGPIPE, signal.SIG_IGN)
-
-        async def run_interactive():
-            bus_task = asyncio.create_task(runner.run())
-            turn_done = asyncio.Event()
-            turn_done.set()
-            turn_response: list[str] = []
-
-            async def _consume_outbound():
-                from nanobot.core.runtime_events import RuntimeEventNormalizer
-
-                while True:
-                    try:
-                        msg = await asyncio.wait_for(
-                            bus.consume_outbound(), timeout=1.0
-                        )
-                        runtime_event = RuntimeEventNormalizer.from_outbound_message(
-                            msg
-                        )
-                        if runtime_event.event_type == "progress":
-                            is_tool_hint = runtime_event.tool_hint
-                            ch = runner.channels_config
-                            if ch and is_tool_hint and not ch.send_tool_hints:
-                                pass
-                            elif ch and not is_tool_hint and not ch.send_progress:
-                                pass
-                            else:
-                                console.print(f"  [dim]↳ {runtime_event.content}[/dim]")
-                        elif runtime_event.event_type == "turn.complete":
-                            if not turn_done.is_set():
-                                turn_done.set()
-                        elif not turn_done.is_set():
-                            if runtime_event.content:
-                                turn_response.append(runtime_event.content)
-                            turn_done.set()
-                        elif runtime_event.content:
-                            console.print()
-                            _print_agent_response(
-                                runtime_event.content, render_markdown=markdown
-                            )
-                    except asyncio.TimeoutError:
-                        continue
-                    except asyncio.CancelledError:
-                        break
-
-            outbound_task = asyncio.create_task(_consume_outbound())
-
-            try:
-                while True:
-                    try:
-                        _flush_pending_tty_input()
-                        user_input = await _read_interactive_input_async()
-                        command = user_input.strip()
-                        if not command:
-                            continue
-
-                        if _is_exit_command(command):
-                            _restore_terminal()
-                            console.print("\nGoodbye!")
-                            break
-
-                        turn_done.clear()
-                        turn_response.clear()
-
-                        await bus.publish_inbound(
-                            InboundMessage(
-                                channel=cli_channel,
-                                sender_id="user",
-                                chat_id=cli_chat_id,
-                                content=user_input,
-                            )
-                        )
-
-                        with _thinking_ctx():
-                            await turn_done.wait()
-
-                        if turn_response:
-                            _print_agent_response(
-                                turn_response[0], render_markdown=markdown
-                            )
-                    except KeyboardInterrupt:
-                        _restore_terminal()
-                        console.print("\nGoodbye!")
-                        break
-                    except EOFError:
-                        _restore_terminal()
-                        console.print("\nGoodbye!")
-                        break
-            finally:
-                await runner.close()
-                outbound_task.cancel()
-                await asyncio.gather(bus_task, outbound_task, return_exceptions=True)
-                await mcp_manager.close()
-
-        asyncio.run(run_interactive())
+    asyncio.run(run_interactive())
 
 
 # ============================================================================

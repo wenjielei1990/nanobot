@@ -27,7 +27,7 @@ bash scripts/dev-up.sh
 
 # CLI
 nanobot onboard                      # init config & workspace
-nanobot agent -m "message"           # single-turn
+nanobot agent                        # interactive chat
 nanobot serve                        # WebSocket server (default port 18790)
 ```
 

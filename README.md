@@ -243,7 +243,7 @@ nanobot provider login openai-codex
 
 **3. Chat:**
 ```bash
-nanobot agent -m "Hello!"
+nanobot agent
 ```
 
 > Docker users: use `docker run -it` for interactive OAuth login.
@@ -520,7 +520,6 @@ Server streams events like:
 | Command | Description |
 |---------|-------------|
 | `nanobot onboard` | Initialize config & workspace |
-| `nanobot agent -m "..."` | Chat with the agent |
 | `nanobot agent` | Interactive chat mode |
 | `nanobot agent --no-markdown` | Show plain-text replies |
 | `nanobot agent --logs` | Show runtime logs during chat |
@@ -565,7 +564,7 @@ docker compose up -d nanobot-gateway           # start gateway
 ```
 
 ```bash
-docker compose run --rm nanobot-cli agent -m "Hello!"   # run CLI
+docker compose run --rm nanobot-cli agent                # interactive CLI
 docker compose logs -f nanobot-gateway                   # view logs
 docker compose down                                      # stop
 ```
@@ -585,8 +584,10 @@ vim ~/.nanobot/config.json
 # Run gateway (connects to enabled channels, e.g. Telegram/Discord/Mochat)
 docker run -v ~/.nanobot:/root/.nanobot -p 18790:18790 nanobot gateway
 
+# Or chat interactively (needs a TTY)
+docker run -v ~/.nanobot:/root/.nanobot -it --rm nanobot agent
+
 # Or run a single command
-docker run -v ~/.nanobot:/root/.nanobot --rm nanobot agent -m "Hello!"
 docker run -v ~/.nanobot:/root/.nanobot --rm nanobot status
 ```
 
