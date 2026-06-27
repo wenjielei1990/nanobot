@@ -37,7 +37,11 @@ from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.session_registry import SessionRegistry
-from nanobot.core.session_router import SessionRouter
+from nanobot.core.session_router import (
+    DEFAULT_SHARED_SESSION,
+    SHARED_SESSION_CHANNELS,
+    SessionRouter,
+)
 from nanobot.core.trace_collector import TraceCollector
 from nanobot.core.trace_manager import TraceManager
 from nanobot.core.turn_trace import TurnTrace
@@ -88,10 +92,14 @@ class AgentRunner:
         self._mcp_manager = mcp_manager
         self._memstore_backend = memstore_backend
         # Source → session routing. The registry (source_id -> current session)
-        # is the write point for /switch; with it empty the router preserves the
-        # legacy ``session_key_override or channel:chat_id`` behavior.
+        # is the write point for /switch. Telegram/voice sources collapse onto a
+        # shared default session; other channels stay isolated by source_id.
         self._session_registry = SessionRegistry()
-        self._session_router = session_router or SessionRouter(self._session_registry)
+        self._session_router = session_router or SessionRouter(
+            self._session_registry,
+            shared_channels=SHARED_SESSION_CHANNELS,
+            default_session=DEFAULT_SHARED_SESSION,
+        )
         self._running = False
         self._stopped = False
 

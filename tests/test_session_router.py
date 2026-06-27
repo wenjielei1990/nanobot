@@ -10,7 +10,11 @@ from __future__ import annotations
 from nanobot.bus.events import InboundMessage
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.core.session_registry import SessionRegistry
-from nanobot.core.session_router import SessionRouter
+from nanobot.core.session_router import (
+    DEFAULT_SHARED_SESSION,
+    SHARED_SESSION_CHANNELS,
+    SessionRouter,
+)
 
 
 def test_resolve_falls_back_to_source_when_no_request() -> None:
@@ -48,6 +52,38 @@ def test_registry_set_overwrites() -> None:
     registry.set("telegram:123", "personal:a")
     registry.set("telegram:123", "personal:b")
     assert registry.get("telegram:123") == "personal:b"
+
+
+def _shared_router(registry: SessionRegistry | None = None) -> SessionRouter:
+    return SessionRouter(
+        registry,
+        shared_channels=SHARED_SESSION_CHANNELS,
+        default_session=DEFAULT_SHARED_SESSION,
+    )
+
+
+def test_shared_channels_default_to_shared_session() -> None:
+    router = _shared_router(SessionRegistry())
+    # telegram / voice collapse onto the shared default session…
+    assert router.resolve("telegram:123") == "personal:main"
+    assert router.resolve("voice:main") == "personal:main"
+    # …while other channels stay isolated by source_id.
+    assert router.resolve("web:browser") == "web:browser"
+    assert router.resolve("cli:direct") == "cli:direct"
+
+
+def test_shared_default_yields_to_explicit_request() -> None:
+    router = _shared_router(SessionRegistry())
+    assert router.resolve("telegram:123", "personal:shopping") == "personal:shopping"
+
+
+def test_registry_wins_over_shared_default() -> None:
+    registry = SessionRegistry()
+    registry.set("telegram:123", "personal:work")
+    router = _shared_router(registry)
+    assert router.resolve("telegram:123") == "personal:work"
+    # An unmapped shared-channel source still gets the shared default.
+    assert router.resolve("telegram:999") == "personal:main"
 
 
 def test_inbound_source_and_requested_ids_default() -> None:
