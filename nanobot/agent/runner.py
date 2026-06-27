@@ -36,6 +36,7 @@ from nanobot.bus.queue import MessageBus
 from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.runtime_request import RuntimeRequest
+from nanobot.core.session_registry import SessionRegistry
 from nanobot.core.session_router import SessionRouter
 from nanobot.core.trace_collector import TraceCollector
 from nanobot.core.trace_manager import TraceManager
@@ -86,9 +87,11 @@ class AgentRunner:
         self._subagents = subagents
         self._mcp_manager = mcp_manager
         self._memstore_backend = memstore_backend
-        # Maps (source_id, requested_session_id) -> effective_session_id. V1 is
-        # identity-preserving; a registry-backed router lands in a later commit.
-        self._session_router = session_router or SessionRouter()
+        # Source → session routing. The registry (source_id -> current session)
+        # is the write point for /switch; with it empty the router preserves the
+        # legacy ``session_key_override or channel:chat_id`` behavior.
+        self._session_registry = SessionRegistry()
+        self._session_router = session_router or SessionRouter(self._session_registry)
         self._running = False
         self._stopped = False
 

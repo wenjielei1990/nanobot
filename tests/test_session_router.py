@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from nanobot.bus.events import InboundMessage
 from nanobot.core.runtime_request import RuntimeRequest
+from nanobot.core.session_registry import SessionRegistry
 from nanobot.core.session_router import SessionRouter
 
 
@@ -22,6 +23,31 @@ def test_resolve_falls_back_to_source_when_no_request() -> None:
 def test_resolve_prefers_explicit_request() -> None:
     router = SessionRouter()
     assert router.resolve("web:browser", "personal:shopping") == "personal:shopping"
+
+
+def test_empty_registry_preserves_source_fallback() -> None:
+    router = SessionRouter(SessionRegistry())
+    assert router.resolve("telegram:123") == "telegram:123"
+
+
+def test_resolve_uses_registry_mapping() -> None:
+    registry = SessionRegistry()
+    registry.set("telegram:123", "personal:shopping")
+    router = SessionRouter(registry)
+    # Registry mapping is used when no explicit session is requested…
+    assert router.resolve("telegram:123") == "personal:shopping"
+    # …but an explicit request still wins over the registry.
+    assert router.resolve("telegram:123", "personal:main") == "personal:main"
+    # Unmapped sources still fall back to their source_id.
+    assert router.resolve("voice:main") == "voice:main"
+
+
+def test_registry_set_overwrites() -> None:
+    registry = SessionRegistry()
+    assert registry.get("telegram:123") is None
+    registry.set("telegram:123", "personal:a")
+    registry.set("telegram:123", "personal:b")
+    assert registry.get("telegram:123") == "personal:b"
 
 
 def test_inbound_source_and_requested_ids_default() -> None:
