@@ -21,6 +21,25 @@ class InboundMessage:
     )
 
     @property
+    def source_id(self) -> str:
+        """Stable identifier for where this message came from.
+
+        Derived from ``channel`` and ``chat_id`` and decoupled from the session
+        the message ultimately joins. The ``SessionRouter`` maps this to an
+        ``effective_session_id``.
+        """
+        return f"{self.channel}:{self.chat_id}"
+
+    @property
+    def requested_session_id(self) -> str | None:
+        """Session the client explicitly asked for, if any.
+
+        Currently carried by ``session_key_override`` (e.g. the Web UI session
+        picker). ``None`` means "let the backend route".
+        """
+        return self.session_key_override
+
+    @property
     def session_key(self) -> str:
         """Unique key for session identification."""
         return self.session_key_override or f"{self.channel}:{self.chat_id}"

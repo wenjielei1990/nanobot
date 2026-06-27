@@ -40,8 +40,15 @@ class RuntimeRequest:
             self.message_id = f"msg-{uuid4().hex}"
 
     @classmethod
-    def from_inbound(cls, msg: InboundMessage) -> "RuntimeRequest":
-        """Normalize a bus envelope into an internal runtime request."""
+    def from_inbound(
+        cls, msg: InboundMessage, effective_session_id: str | None = None
+    ) -> "RuntimeRequest":
+        """Normalize a bus envelope into an internal runtime request.
+
+        ``effective_session_id``, when provided by the runner's
+        ``SessionRouter``, becomes the ``session_key`` for non-system messages.
+        System messages keep their own ``channel:chat_id`` session semantics.
+        """
         metadata: dict[str, Any] = dict(msg.metadata or {})
         raw_message_id = metadata.get("message_id")
         message_id = (
@@ -59,7 +66,7 @@ class RuntimeRequest:
         else:
             channel = msg.channel
             chat_id = msg.chat_id
-            session_key = msg.session_key
+            session_key = effective_session_id or msg.session_key
 
         # Parse debug_mode: accept bool or string
         raw_debug = metadata.get("debug_mode")

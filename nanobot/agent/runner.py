@@ -36,6 +36,7 @@ from nanobot.bus.queue import MessageBus
 from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.runtime_request import RuntimeRequest
+from nanobot.core.session_router import SessionRouter
 from nanobot.core.trace_collector import TraceCollector
 from nanobot.core.trace_manager import TraceManager
 from nanobot.core.turn_trace import TurnTrace
@@ -70,6 +71,7 @@ class AgentRunner:
         mcp_manager: "McpManager | None" = None,
         trace_store: JsonTraceStore | None = None,
         memstore_backend: MemstoreMemoryBackend | None = None,
+        session_router: SessionRouter | None = None,
     ) -> None:
         """Initialize the outer runtime gateway around an ``AgentLoop``.
 
@@ -84,6 +86,9 @@ class AgentRunner:
         self._subagents = subagents
         self._mcp_manager = mcp_manager
         self._memstore_backend = memstore_backend
+        # Maps (source_id, requested_session_id) -> effective_session_id. V1 is
+        # identity-preserving; a registry-backed router lands in a later commit.
+        self._session_router = session_router or SessionRouter()
         self._running = False
         self._stopped = False
 
@@ -325,14 +330,26 @@ class AgentRunner:
             except (RuntimeError, BaseExceptionGroup):
                 pass  # MCP SDK cancel scope cleanup is noisy but harmless
 
+    def _resolve_session(self, msg: InboundMessage) -> str | None:
+        """Resolve the effective session id for a non-system message.
+
+        Returns ``None`` for system messages, which carry their own
+        ``channel:chat_id`` session semantics in ``RuntimeRequest.from_inbound``.
+        """
+        if msg.channel == "system":
+            return None
+        return self._session_router.resolve(msg.source_id, msg.requested_session_id)
+
     async def _dispatch(self, msg: InboundMessage) -> None:
         """Handle one inbound bus message end-to-end.
 
-        Command shortcuts are resolved first. Normal user messages are then
-        translated into ``RuntimeRequest``, traced, executed under the
-        per-session lock, and finally published back to the bus as outbound
-        events.
+        The effective session is resolved first, then command shortcuts.
+        Normal user messages are translated into ``RuntimeRequest``, traced,
+        executed under the per-session lock, and finally published back to the
+        bus as outbound events.
         """
+        effective_session_id = self._resolve_session(msg)
+
         # Fast-path: system commands (/stop, /new, /help …)
         handled, cm_resp = await self.command_dispatcher.dispatch(msg)
         if handled:
@@ -340,7 +357,7 @@ class AgentRunner:
                 await self._bus.publish_outbound(cm_resp)
             return
 
-        request = RuntimeRequest.from_inbound(msg)
+        request = RuntimeRequest.from_inbound(msg, effective_session_id=effective_session_id)
         trace_collector = self.trace_manager.start(request)
 
         try:
@@ -421,11 +438,13 @@ class AgentRunner:
             session_key_override=session_key_override,
         )
 
+        effective_session_id = self._resolve_session(msg)
+
         handled, cm_resp = await self.command_dispatcher.dispatch(msg)
         if handled:
             return cm_resp.content if cm_resp else ""
 
-        request = RuntimeRequest.from_inbound(msg)
+        request = RuntimeRequest.from_inbound(msg, effective_session_id=effective_session_id)
         trace_collector = self.trace_manager.start(request)
         response = await self._invoke_loop_under_session_lock(
             request,
