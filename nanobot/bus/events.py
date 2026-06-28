@@ -55,3 +55,13 @@ class OutboundMessage:
     reply_to: str | None = None
     media: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
+
+    @property
+    def destination_id(self) -> str:
+        """Endpoint this reply is addressed to: ``channel:chat_id``.
+
+        This equals the originating request's ``source_id`` (the reply's
+        destination is the request's source). The WS gateway maps it back to the
+        connection the source is currently on.
+        """
+        return f"{self.channel}:{self.chat_id}"

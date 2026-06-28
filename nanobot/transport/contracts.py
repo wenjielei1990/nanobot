@@ -157,8 +157,6 @@ class TransportOutboundEvent(BaseModel):
         runtime_event = RuntimeEventNormalizer.from_outbound_message(msg)
         event_type: OutboundEventType = runtime_event.event_type
 
-        session_id = runtime_event.chat_id if runtime_event.channel == "ws" else None
-
         payload = {
             "text": runtime_event.content,
             "channel": runtime_event.channel,
@@ -174,7 +172,10 @@ class TransportOutboundEvent(BaseModel):
 
         return cls(
             event_type=event_type,
-            session_id=session_id,
+            # Client-facing session label (which conversation the reply belongs
+            # to — the Web UI uses it to pick the tab). Routing is the gateway's
+            # job via OutboundMessage.destination_id, not this field.
+            session_id=runtime_event.chat_id,
             turn_id=runtime_event.turn_id,
             trace_id=runtime_event.trace_id,
             seq=runtime_event.seq,

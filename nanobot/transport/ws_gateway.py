@@ -40,7 +40,9 @@ class WebSocketGateway:
         self._running = False
 
         self._clients: set[Any] = set()
-        self._session_clients: dict[str, set[Any]] = {}
+        # source_id (channel:chat_id) -> the connection(s) that source is on.
+        # Learned from each inbound message; replies route back by this key.
+        self._connection_clients: dict[str, set[Any]] = {}
 
     async def start(self) -> None:
         """Start accepting client connections and dispatching outbound events."""
@@ -71,7 +73,7 @@ class WebSocketGateway:
                 pass
 
         self._clients.clear()
-        self._session_clients.clear()
+        self._connection_clients.clear()
 
         if self._server:
             self._server.close()
@@ -131,7 +133,8 @@ class WebSocketGateway:
                     message="session_id is required for session.start",
                 )
                 return
-            self._bind_session(websocket, event.session_id)
+            # Reply routing is keyed by source_id learned from inbound
+            # messages, so session.start only needs to acknowledge.
             await self._send_event(
                 websocket,
                 TransportOutboundEvent(
@@ -193,8 +196,9 @@ class WebSocketGateway:
             inbound.metadata,
         )
 
-        if event.session_id:
-            self._bind_session(websocket, event.session_id)
+        # Remember which connection this source is on so its replies route back
+        # here (and only here), instead of broadcasting to every client.
+        self._connection_clients.setdefault(inbound.source_id, set()).add(websocket)
         await self.bus.publish_inbound(inbound)
         await self._send_event(
             websocket,
@@ -208,18 +212,17 @@ class WebSocketGateway:
             ),
         )
 
-    def _bind_session(self, websocket, session_id: str) -> None:
-        self._session_clients.setdefault(session_id, set()).add(websocket)
-
     def _remove_client(self, websocket) -> None:
         self._clients.discard(websocket)
-        for clients in self._session_clients.values():
+        for clients in self._connection_clients.values():
             clients.discard(websocket)
         stale_keys = [
-            sid for sid, clients in self._session_clients.items() if not clients
+            source_id
+            for source_id, clients in self._connection_clients.items()
+            if not clients
         ]
-        for sid in stale_keys:
-            self._session_clients.pop(sid, None)
+        for source_id in stale_keys:
+            self._connection_clients.pop(source_id, None)
 
     async def _dispatch_outbound(self) -> None:
         while self._running:
@@ -230,11 +233,18 @@ class WebSocketGateway:
             except asyncio.CancelledError:
                 break
 
-            event = TransportOutboundEvent.from_bus_message(msg)
-            recipients = self._get_recipients(event.session_id)
+            # Deliver only to the connection(s) the destination source is on.
+            # No match means the source isn't connected right now — drop rather
+            # than broadcast to unrelated clients.
+            recipients = self._connection_clients.get(msg.destination_id)
             if not recipients:
+                logger.debug(
+                    "No connected client for destination {}, dropping outbound",
+                    msg.destination_id,
+                )
                 continue
 
+            event = TransportOutboundEvent.from_bus_message(msg)
             for ws in list(recipients):
                 try:
                     await self._send_event(ws, event)
@@ -243,11 +253,6 @@ class WebSocketGateway:
                 except Exception as e:
                     logger.warning("Failed to send WebSocket frame: {}", e)
                     self._remove_client(ws)
-
-    def _get_recipients(self, session_id: str | None) -> set[Any]:
-        if session_id and session_id in self._session_clients:
-            return set(self._session_clients[session_id])
-        return set(self._clients)
 
     async def _send_error(
         self,

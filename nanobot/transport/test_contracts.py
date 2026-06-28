@@ -95,14 +95,14 @@ def test_outbound_progress_maps_to_progress_event() -> None:
         content="thinking",
         metadata={
             "_runtime_event_type": "progress",
-            "session_id": "ws:chat-1",
             "turn_id": "turn-1",
         },
     )
 
     event = TransportOutboundEvent.from_bus_message(msg)
     assert event.event_type == "progress"
-    assert event.session_id == "ws:chat-1"
+    # session_id is the client-facing session label (= chat_id), not routing.
+    assert event.session_id == "chat-1"
     assert event.turn_id == "turn-1"
     assert event.payload["text"] == "thinking"
 
@@ -122,14 +122,14 @@ def test_outbound_completion_maps_to_turn_complete_event() -> None:
         content="",
         metadata={
             "_runtime_event_type": "turn.complete",
-            "session_id": "ws:chat-1",
             "turn_id": "turn-1",
         },
     )
 
     event = TransportOutboundEvent.from_bus_message(msg)
     assert event.event_type == "turn.complete"
-    assert event.session_id == "ws:chat-1"
+    # session_id is the client-facing session label (= chat_id), not routing.
+    assert event.session_id == "chat-1"
     assert event.turn_id == "turn-1"
 
 

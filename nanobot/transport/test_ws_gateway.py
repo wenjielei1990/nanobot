@@ -47,7 +47,7 @@ async def test_handle_frame_invalid_json_returns_error() -> None:
     assert ws.sent[-1]["payload"]["code"] == "invalid_json"
 
 
-async def test_handle_frame_session_start_binds_client() -> None:
+async def test_handle_frame_session_start_acks_without_binding() -> None:
     gateway = WebSocketGateway(bus=MessageBus())
     ws = _FakeWebSocket()
     gateway._clients.add(ws)
@@ -57,9 +57,31 @@ async def test_handle_frame_session_start_binds_client() -> None:
         json.dumps({"event_type": "session.start", "session_id": "ws:chat-9"}),
     )
 
-    assert ws in gateway._session_clients["ws:chat-9"]
+    # session.start only acknowledges; reply routing binds on inbound messages.
     assert ws.sent[-1]["event_type"] == "session.ack"
     assert ws.sent[-1]["payload"]["message"] == "session_bound"
+    assert gateway._connection_clients == {}
+
+
+async def test_handle_frame_user_message_binds_source_connection() -> None:
+    gateway = WebSocketGateway(bus=MessageBus())
+    ws = _FakeWebSocket()
+    gateway._clients.add(ws)
+
+    await gateway._handle_frame(
+        ws,
+        json.dumps(
+            {
+                "event_type": "user.message",
+                "session_id": "telegram:conn-1",
+                "payload": {"text": "hi", "channel": "telegram", "chat_id": "123"},
+            }
+        ),
+    )
+
+    # The connection is bound to the message's source_id for reply routing.
+    assert ws in gateway._connection_clients["telegram:123"]
+    assert ws.sent[-1]["event_type"] == "message.accepted"
 
 
 async def test_handle_frame_user_message_publishes_to_bus_and_acks() -> None:
@@ -179,25 +201,20 @@ async def test_handle_frame_debug_trace_get_requires_session_id() -> None:
     assert ws.sent[-1]["payload"]["code"] == "missing_session"
 
 
-async def test_dispatch_outbound_routes_by_session() -> None:
+async def test_dispatch_outbound_routes_to_source_connection_only() -> None:
     bus = MessageBus()
     gateway = WebSocketGateway(bus=bus)
     ws_a = _FakeWebSocket()
     ws_b = _FakeWebSocket()
     gateway._clients = {ws_a, ws_b}
-    gateway._bind_session(ws_a, "ws:chat-a")
-    gateway._bind_session(ws_b, "ws:chat-b")
+    # Each connection is bound to the source it handles (learned from inbound).
+    gateway._connection_clients = {"ws:chat-a": {ws_a}, "ws:chat-b": {ws_b}}
     gateway._running = True
 
     task = asyncio.create_task(gateway._dispatch_outbound())
     try:
         await bus.publish_outbound(
-            OutboundMessage(
-                channel="ws",
-                chat_id="chat-a",
-                content="hi-a",
-                metadata={"session_id": "ws:chat-a"},
-            )
+            OutboundMessage(channel="ws", chat_id="chat-a", content="hi-a")
         )
 
         for _ in range(30):
@@ -207,7 +224,40 @@ async def test_dispatch_outbound_routes_by_session() -> None:
 
         assert len(ws_a.sent) == 1
         assert ws_a.sent[0]["payload"]["text"] == "hi-a"
-        assert ws_b.sent == []
+        assert ws_b.sent == []  # not broadcast to the other source's connection
+    finally:
+        gateway._running = False
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+
+
+async def test_dispatch_outbound_does_not_cross_talk_between_channels() -> None:
+    # Telegram and voice connected at once: a telegram reply must reach only the
+    # telegram connection, never leak to the voice daemon (the old broadcast bug).
+    bus = MessageBus()
+    gateway = WebSocketGateway(bus=bus)
+    tg = _FakeWebSocket()
+    voice = _FakeWebSocket()
+    gateway._clients = {tg, voice}
+    gateway._connection_clients = {"telegram:123": {tg}, "voice:main": {voice}}
+    gateway._running = True
+
+    task = asyncio.create_task(gateway._dispatch_outbound())
+    try:
+        await bus.publish_outbound(
+            OutboundMessage(channel="telegram", chat_id="123", content="3pm")
+        )
+
+        for _ in range(30):
+            if tg.sent:
+                break
+            await asyncio.sleep(0.01)
+
+        assert len(tg.sent) == 1
+        assert voice.sent == []  # no cross-talk to the voice connection
     finally:
         gateway._running = False
         task.cancel()
