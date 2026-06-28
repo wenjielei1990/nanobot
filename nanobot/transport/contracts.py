@@ -161,7 +161,6 @@ class TransportOutboundEvent(BaseModel):
             "text": runtime_event.content,
             "channel": runtime_event.channel,
             "chat_id": runtime_event.chat_id,
-            "reply_to": runtime_event.reply_to,
             "media": list(runtime_event.media or []),
         }
 

@@ -9,13 +9,15 @@ from typing import Any
 class InboundMessage:
     """Message received from a chat channel."""
 
-    channel: str  # telegram, discord, slack, whatsapp
-    sender_id: str  # User identifier
-    chat_id: str  # Chat/channel identifier
-    content: str  # Message text
+    channel: str  # integration this came through: telegram, voice, ws, cli, system
+    chat_id: str  # conversation id within the channel (source_id = channel:chat_id)
+    sender_id: str  # user identifier
+
+    content: str  # message text
     timestamp: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
     media: list[str] = field(default_factory=list)  # Media URLs
     metadata: dict[str, Any] = field(default_factory=dict)  # Channel-specific data
+
     # Session the client explicitly asked for (e.g. a Web UI session picker);
     # None means "let the backend route" (Telegram/voice).
     requested_session_id: str | None = None
@@ -38,7 +40,6 @@ class OutboundMessage:
     channel: str
     chat_id: str
     content: str
-    reply_to: str | None = None
     media: list[str] = field(default_factory=list)
     metadata: dict[str, Any] = field(default_factory=dict)
 

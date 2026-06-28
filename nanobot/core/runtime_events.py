@@ -25,7 +25,6 @@ class RuntimeEvent:
     channel: str
     chat_id: str
     content: str = ""
-    reply_to: str | None = None
     media: list[str] = field(default_factory=list)
     turn_id: str | None = None
     trace_id: str | None = None
@@ -55,7 +54,6 @@ class RuntimeEventNormalizer:
             channel=event.channel,
             chat_id=event.chat_id,
             content=event.content,
-            reply_to=event.reply_to,
             media=list(event.media),
             metadata=metadata,
         )
@@ -81,7 +79,6 @@ class RuntimeEventNormalizer:
             channel=message.channel,
             chat_id=message.chat_id,
             content=message.content,
-            reply_to=message.reply_to,
             media=list(message.media or []),
             turn_id=turn_id if isinstance(turn_id, str) else None,
             trace_id=trace_id if isinstance(trace_id, str) else None,
