@@ -44,6 +44,50 @@ def test_inbound_user_message_converts_to_bus_message() -> None:
     assert msg.metadata["client_output_mode"] == "audio"
 
 
+def test_inbound_session_id_no_longer_drives_the_agent_session() -> None:
+    # A Telegram/voice-style client sends only session_id (its connection key).
+    # The agent session must come from source_id (channel:chat_id), not the
+    # connection's session_id, so implicit clients can share / be routed.
+    event = TransportInboundEvent.model_validate(
+        {
+            "event_type": "user.message",
+            "session_id": "telegram:conn-1",
+            "payload": {"text": "hi", "channel": "telegram", "chat_id": "123"},
+        }
+    )
+    msg = event.to_bus_message()
+    assert msg.requested_session_id is None
+    assert msg.source_id == "telegram:123"
+    assert msg.session_key == "telegram:123"
+
+
+def test_inbound_requested_session_id_sets_the_session() -> None:
+    event = TransportInboundEvent.model_validate(
+        {
+            "event_type": "user.message",
+            "session_id": "ws:conn-1",
+            "requested_session_id": "personal:shopping",
+            "payload": {"text": "hi", "channel": "ws", "chat_id": "conn-1"},
+        }
+    )
+    msg = event.to_bus_message()
+    assert msg.requested_session_id == "personal:shopping"
+    assert msg.session_key == "personal:shopping"
+
+
+def test_inbound_explicit_source_id_overrides_channel_chat() -> None:
+    event = TransportInboundEvent.model_validate(
+        {
+            "event_type": "user.message",
+            "session_id": "voice:conn-1",
+            "source_id": "voice:main",
+            "payload": {"text": "hi", "channel": "voice", "chat_id": "device-7"},
+        }
+    )
+    msg = event.to_bus_message()
+    assert msg.source_id == "voice:main"
+
+
 def test_inbound_to_bus_message_requires_user_message_event() -> None:
     event = TransportInboundEvent.model_validate(
         {"event_type": "ping", "session_id": "ws:chat-1", "payload": {}}

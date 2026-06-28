@@ -41,6 +41,10 @@ export function makeUserMessage({
   const event = {
     event_type: "user.message",
     session_id: sessionId,
+    // The Web UI is an explicit-session client: the selected session id is the
+    // session it wants, so send it as requested_session_id (the backend no
+    // longer treats the connection's session_id as a session request).
+    requested_session_id: sessionId,
     turn_id: turnId,
     payload: {
       text,
