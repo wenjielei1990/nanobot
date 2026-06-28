@@ -39,11 +39,6 @@ class InboundMessage:
         """
         return self.session_key_override
 
-    @property
-    def session_key(self) -> str:
-        """Unique key for session identification."""
-        return self.session_key_override or f"{self.channel}:{self.chat_id}"
-
 
 @dataclass
 class OutboundMessage:

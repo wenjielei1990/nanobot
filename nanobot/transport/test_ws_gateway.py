@@ -110,7 +110,7 @@ async def test_handle_frame_user_message_publishes_to_bus_and_acks() -> None:
     inbound = await bus.consume_inbound()
     assert inbound.content == "hello"
     assert inbound.sender_id == "alice"
-    assert inbound.session_key == "ws:chat-1"
+    assert inbound.source_id == "ws:chat-1"
     assert ws.sent[-1]["event_type"] == "message.accepted"
 
 

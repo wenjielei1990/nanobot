@@ -29,7 +29,7 @@ def test_inbound_user_message_converts_to_bus_message() -> None:
     )
 
     msg = event.to_bus_message()
-    assert msg.session_key == "ws:chat-1"
+    assert msg.source_id == "ws:chat-1"
     assert msg.channel == "ws"
     assert msg.chat_id == "chat-1"
     assert msg.sender_id == "u-1"
@@ -58,7 +58,6 @@ def test_inbound_session_id_no_longer_drives_the_agent_session() -> None:
     msg = event.to_bus_message()
     assert msg.requested_session_id is None
     assert msg.source_id == "telegram:123"
-    assert msg.session_key == "telegram:123"
 
 
 def test_inbound_requested_session_id_sets_the_session() -> None:
@@ -72,7 +71,6 @@ def test_inbound_requested_session_id_sets_the_session() -> None:
     )
     msg = event.to_bus_message()
     assert msg.requested_session_id == "personal:shopping"
-    assert msg.session_key == "personal:shopping"
 
 
 def test_inbound_to_bus_message_requires_user_message_event() -> None:

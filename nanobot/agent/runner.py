@@ -35,7 +35,7 @@ from nanobot.bus.events import InboundMessage
 from nanobot.bus.queue import MessageBus
 from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
-from nanobot.core.runtime_request import RuntimeRequest
+from nanobot.core.runtime_request import RuntimeRequest, parse_system_address
 from nanobot.core.session_registry import REGISTRY_FILENAME, SessionRegistry
 from nanobot.core.session_router import (
     DEFAULT_SHARED_SESSION,
@@ -276,11 +276,11 @@ class AgentRunner:
                 logger.warning("Error consuming inbound message: {}, continuing…", exc)
                 continue
 
-            effective = self._resolve_session(msg)
-            task = asyncio.create_task(self._dispatch(msg, effective))
+            session_key = self._resolve_session(msg)
+            task = asyncio.create_task(self._dispatch(msg, session_key))
             # Track under the same key the session lock and commands use so
             # /stop can find the task even when the source maps elsewhere.
-            self._track_task(effective or msg.session_key, task)
+            self._track_task(session_key, task)
 
     def stop(self) -> None:
         """Stop accepting new work and cancel all currently tracked tasks.
@@ -358,27 +358,26 @@ class AgentRunner:
             except (RuntimeError, BaseExceptionGroup):
                 pass  # MCP SDK cancel scope cleanup is noisy but harmless
 
-    def _resolve_session(self, msg: InboundMessage) -> str | None:
-        """Resolve the effective session id for a non-system message.
+    def _resolve_session(self, msg: InboundMessage) -> str:
+        """Resolve the effective session id — the key used for the session lock,
+        history, trace, commands, and task tracking.
 
-        Returns ``None`` for system messages, which carry their own
-        ``channel:chat_id`` session semantics in ``RuntimeRequest.from_inbound``.
+        System/cron messages keep their own ``channel:chat_id`` (encoded in
+        ``chat_id``); everything else is routed by the ``SessionRouter``.
         """
         if msg.channel == "system":
-            return None
+            channel, chat_id = parse_system_address(msg.chat_id)
+            return f"{channel}:{chat_id}"
         return self._session_router.resolve(msg.source_id, msg.requested_session_id)
 
-    async def _dispatch(
-        self, msg: InboundMessage, effective_session_id: str | None
-    ) -> None:
+    async def _dispatch(self, msg: InboundMessage, session_key: str) -> None:
         """Handle one inbound bus message end-to-end.
 
-        The effective session is resolved by the caller. Command shortcuts run
-        first, keyed on that effective session; normal user messages are
+        The effective ``session_key`` is resolved by the caller. Command
+        shortcuts run first, keyed on that session; normal user messages are
         translated into ``RuntimeRequest``, traced, executed under the
         per-session lock, and finally published back to the bus.
         """
-        session_key = effective_session_id or msg.session_key
 
         # Fast-path: system commands (/stop, /new, /help …)
         handled, cm_resp = await self.command_dispatcher.dispatch(msg, session_key)
@@ -387,7 +386,7 @@ class AgentRunner:
                 await self._bus.publish_outbound(cm_resp)
             return
 
-        request = RuntimeRequest.from_inbound(msg, effective_session_id=effective_session_id)
+        request = RuntimeRequest.from_inbound(msg, effective_session_id=session_key)
         trace_collector = self.trace_manager.start(request)
 
         try:
@@ -468,15 +467,13 @@ class AgentRunner:
             session_key_override=session_key_override,
         )
 
-        effective_session_id = self._resolve_session(msg)
+        session_key = self._resolve_session(msg)
 
-        handled, cm_resp = await self.command_dispatcher.dispatch(
-            msg, effective_session_id or msg.session_key
-        )
+        handled, cm_resp = await self.command_dispatcher.dispatch(msg, session_key)
         if handled:
             return cm_resp.content if cm_resp else ""
 
-        request = RuntimeRequest.from_inbound(msg, effective_session_id=effective_session_id)
+        request = RuntimeRequest.from_inbound(msg, effective_session_id=session_key)
         trace_collector = self.trace_manager.start(request)
         response = await self._invoke_loop_under_session_lock(
             request,

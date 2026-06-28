@@ -10,6 +10,18 @@ from uuid import uuid4
 from nanobot.bus.events import InboundMessage
 
 
+def parse_system_address(chat_id: str) -> tuple[str, str]:
+    """Split a system/cron message's encoded address into (channel, chat_id).
+
+    System messages carry their real ``channel:chat_id`` packed into ``chat_id``
+    (e.g. ``cron:job1``); a value without a colon defaults to the ``cli`` channel.
+    """
+    if ":" in chat_id:
+        channel, rest = chat_id.split(":", 1)
+        return channel, rest
+    return "cli", chat_id
+
+
 @dataclass
 class RuntimeRequest:
     """Canonical internal input for AgentLoop and query preflight."""
@@ -57,16 +69,12 @@ class RuntimeRequest:
 
         is_system = msg.channel == "system"
         if is_system:
-            channel, chat_id = (
-                msg.chat_id.split(":", 1)
-                if ":" in msg.chat_id
-                else ("cli", msg.chat_id)
-            )
+            channel, chat_id = parse_system_address(msg.chat_id)
             session_key = f"{channel}:{chat_id}"
         else:
             channel = msg.channel
             chat_id = msg.chat_id
-            session_key = effective_session_id or msg.session_key
+            session_key = effective_session_id or msg.source_id
 
         # Parse debug_mode: accept bool or string
         raw_debug = metadata.get("debug_mode")

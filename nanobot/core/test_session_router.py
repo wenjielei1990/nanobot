@@ -82,10 +82,10 @@ def test_inbound_source_and_requested_ids_default() -> None:
     msg = InboundMessage(channel="telegram", sender_id="u", chat_id="123", content="hi")
     assert msg.source_id == "telegram:123"
     assert msg.requested_session_id is None
-    # Identity: routing the inbound reproduces the legacy session_key.
+    # With no requested session, routing falls back to the source_id.
     assert (
         SessionRouter().resolve(msg.source_id, msg.requested_session_id)
-        == msg.session_key
+        == msg.source_id
     )
 
 

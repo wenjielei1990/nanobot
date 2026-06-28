@@ -61,9 +61,9 @@ class CommandDispatcher:
         """Handle ``msg`` if it is a known command.
 
         ``session_key`` is the effective session the command acts on (resolved
-        by the runner), which may differ from ``msg.session_key`` when a source
-        maps onto a shared session. Replies route back via ``msg.channel`` /
-        ``msg.chat_id``.
+        by the runner), which may differ from the source's own address
+        (``msg.source_id``) when a source maps onto a shared session. Replies
+        route back via ``msg.channel`` / ``msg.chat_id``.
 
         Returns ``(handled, response)``:
             * ``(False, None)`` — not a command; continue to the agent loop.
