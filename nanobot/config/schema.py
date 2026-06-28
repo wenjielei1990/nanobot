@@ -361,7 +361,9 @@ class VoiceConfig(Base):
     tts: VoiceTtsConfig = Field(default_factory=VoiceTtsConfig)
     lookback_seconds: float = 0.5  # pre-wake audio buffer for one-shot commands
     max_listen_seconds: float = 15.0  # max STT wait after wake word
-    session_key: str = "voice:main"
+    # Used as the voice source's chat_id; the "voice:" channel prefix is added
+    # automatically, so this should not include it (source_id becomes voice:<key>).
+    session_key: str = "main"
     location: str = ""  # optional client location, e.g. "San Jose, CA"
     debug_mode: bool = True
     debug_audio_dir: str = ""  # optional directory for saving STT input wavs
