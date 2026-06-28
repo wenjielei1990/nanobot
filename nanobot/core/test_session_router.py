@@ -2,7 +2,7 @@
 
 With an empty registry and no shared channels the router is identity-preserving:
 an explicit requested session wins, otherwise the source_id is used as-is —
-matching the legacy ``session_key_override or f"{channel}:{chat_id}"`` behavior.
+i.e. ``requested_session_id or f"{channel}:{chat_id}"``.
 """
 
 from __future__ import annotations
@@ -89,13 +89,13 @@ def test_inbound_source_and_requested_ids_default() -> None:
     )
 
 
-def test_inbound_requested_from_override() -> None:
+def test_inbound_requested_session_id_is_carried() -> None:
     msg = InboundMessage(
         channel="web",
         sender_id="u",
         chat_id="browser",
         content="hi",
-        session_key_override="personal:shopping",
+        requested_session_id="personal:shopping",
     )
     assert msg.source_id == "web:browser"
     assert msg.requested_session_id == "personal:shopping"

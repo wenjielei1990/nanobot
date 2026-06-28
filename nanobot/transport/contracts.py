@@ -126,7 +126,7 @@ class TransportInboundEvent(BaseModel):
             # the legacy session_id is the transport connection key, not a
             # session request, so implicit clients (Telegram/voice) route by
             # source_id (channel:chat_id) to the shared default.
-            session_key_override=self.requested_session_id,
+            requested_session_id=self.requested_session_id,
         )
         if timestamp is not None:
             kwargs["timestamp"] = timestamp

@@ -63,8 +63,8 @@ class SessionRouter:
            in ``shared_channels``.
         4. Otherwise fall back to ``source_id`` itself (per-source isolation).
 
-        With ``shared_channels`` empty and the registry empty this preserves the
-        legacy ``session_key_override or f"{channel}:{chat_id}"`` behavior.
+        With ``shared_channels`` empty and the registry empty this reduces to
+        ``requested_session_id or f"{channel}:{chat_id}"``.
         """
         if requested_session_id:
             return requested_session_id

@@ -456,7 +456,7 @@ class AgentRunner:
         if self._mcp_manager:
             await self._mcp_manager.connect()
 
-        session_key_override = (
+        requested_session_id = (
             None if session_key == f"{channel}:{chat_id}" else session_key
         )
         msg = InboundMessage(
@@ -464,7 +464,7 @@ class AgentRunner:
             sender_id="user",
             chat_id=chat_id,
             content=content,
-            session_key_override=session_key_override,
+            requested_session_id=requested_session_id,
         )
 
         session_key = self._resolve_session(msg)
