@@ -336,6 +336,14 @@ class AgentRunner:
         del session_key
         return True
 
+    def switch_session(self, source_id: str, session_id: str) -> None:
+        """Point ``source_id`` at ``session_id`` (the write path for /switch)."""
+        self._session_registry.set(source_id, session_id)
+
+    def list_sessions(self) -> list[str]:
+        """Known sessions: the shared default plus any the registry maps to."""
+        return sorted({DEFAULT_SHARED_SESSION} | self._session_registry.sessions())
+
     async def _close_mcp_if_needed(self) -> None:
         """Close MCP connections if they were opened."""
         if self._mcp_manager:

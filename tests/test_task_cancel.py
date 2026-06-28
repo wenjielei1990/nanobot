@@ -417,3 +417,28 @@ class TestMcpClose:
         await runner.close()
 
         runner._mcp_manager.close.assert_awaited_once()
+
+
+class TestSessionSwitching:
+    def test_switch_session_then_resolves_to_it(self):
+        from nanobot.bus.events import InboundMessage
+
+        runner, bus = _make_runner()
+        del bus
+
+        assert runner.list_sessions() == ["personal:main"]
+
+        runner.switch_session("telegram:7", "personal:shopping")
+        assert "personal:shopping" in runner.list_sessions()
+
+        # The switched source now resolves to its mapped session…
+        switched = InboundMessage(
+            channel="telegram", sender_id="u", chat_id="7", content="hi"
+        )
+        assert runner._resolve_session(switched) == "personal:shopping"
+
+        # …while other telegram sources still hit the shared default.
+        other = InboundMessage(
+            channel="telegram", sender_id="u", chat_id="8", content="hi"
+        )
+        assert runner._resolve_session(other) == "personal:main"

@@ -54,6 +54,15 @@ def test_registry_set_overwrites() -> None:
     assert registry.get("telegram:123") == "personal:b"
 
 
+def test_registry_sessions_lists_distinct_values() -> None:
+    registry = SessionRegistry()
+    assert registry.sessions() == set()
+    registry.set("telegram:1", "personal:a")
+    registry.set("voice:main", "personal:a")
+    registry.set("telegram:2", "personal:b")
+    assert registry.sessions() == {"personal:a", "personal:b"}
+
+
 def _shared_router(registry: SessionRegistry | None = None) -> SessionRouter:
     return SessionRouter(
         registry,

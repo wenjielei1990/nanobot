@@ -34,6 +34,9 @@ class CommandDispatcher:
             "/stop": self._cmd_stop,
             "/new": self._cmd_new,
             "/help": self._cmd_help,
+            "/session": self._cmd_session,
+            "/sessions": self._cmd_sessions,
+            "/switch": self._cmd_switch,
         }
 
     @staticmethod
@@ -116,6 +119,38 @@ class CommandDispatcher:
             "🐈 nanobot commands:\n"
             "/new — Start a new conversation\n"
             "/stop — Stop the current task\n"
+            "/session — Show the current session\n"
+            "/sessions — List known sessions\n"
+            "/switch <name> — Point this channel at another session\n"
             "/help — Show available commands"
         )
         return True, self._reply(msg, text)
+
+    async def _cmd_session(self, msg: InboundMessage, session_key: str, args: str) -> _Result:
+        return True, self._reply(msg, f"Current session: {session_key}")
+
+    async def _cmd_sessions(self, msg: InboundMessage, session_key: str, args: str) -> _Result:
+        # Always include the current session, even if no source maps to it yet.
+        sessions = sorted(set(self._runner.list_sessions()) | {session_key})
+        lines = ["Sessions:"]
+        for name in sessions:
+            marker = "  ← current" if name == session_key else ""
+            lines.append(f"• {name}{marker}")
+        return True, self._reply(msg, "\n".join(lines))
+
+    async def _cmd_switch(self, msg: InboundMessage, session_key: str, args: str) -> _Result:
+        if not args.strip():
+            return True, self._reply(msg, "Usage: /switch <session name>")
+        target = self._normalize_session(args)
+        self._runner.switch_session(msg.source_id, target)
+        return True, self._reply(msg, f"Switched to session: {target}")
+
+    @staticmethod
+    def _normalize_session(args: str) -> str:
+        """Resolve a /switch argument to a session id.
+
+        A bare name (``shopping``) is namespaced as ``personal:shopping``; a
+        value that already carries a namespace (``work:project``) is used as-is.
+        """
+        token = args.split()[0]
+        return token if ":" in token else f"personal:{token}"

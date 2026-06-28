@@ -15,6 +15,8 @@ class _FakeRunner:
     def __init__(self) -> None:
         self.cancelled_key: str | None = None
         self.reset_key: str | None = None
+        self.switched: tuple[str, str] | None = None
+        self.sessions_list: list[str] = ["personal:main"]
 
     async def cancel_session(self, session_key: str) -> int:
         self.cancelled_key = session_key
@@ -23,6 +25,12 @@ class _FakeRunner:
     async def reset_session(self, session_key: str) -> bool:
         self.reset_key = session_key
         return True
+
+    def switch_session(self, source_id: str, session_id: str) -> None:
+        self.switched = (source_id, session_id)
+
+    def list_sessions(self) -> list[str]:
+        return list(self.sessions_list)
 
 
 def _msg(content: str, *, channel: str = "telegram", chat_id: str = "1") -> InboundMessage:
@@ -88,3 +96,49 @@ async def test_command_with_trailing_args_still_dispatches() -> None:
     handled, _ = await dispatcher.dispatch(_msg("/stop now please"), "s")
     assert handled is True
     assert runner.cancelled_key == "s"
+
+
+async def test_session_shows_current() -> None:
+    dispatcher = CommandDispatcher(_FakeRunner())
+    handled, out = await dispatcher.dispatch(_msg("/session"), "personal:work")
+    assert handled is True
+    assert out is not None and "personal:work" in out.content
+
+
+async def test_switch_namespaces_bare_name_via_runner() -> None:
+    runner = _FakeRunner()
+    dispatcher = CommandDispatcher(runner)
+    handled, out = await dispatcher.dispatch(
+        _msg("/switch shopping", channel="telegram", chat_id="7"), "personal:main"
+    )
+    assert handled is True
+    assert runner.switched == ("telegram:7", "personal:shopping")
+    assert out is not None and "personal:shopping" in out.content
+
+
+async def test_switch_keeps_explicit_namespace() -> None:
+    runner = _FakeRunner()
+    dispatcher = CommandDispatcher(runner)
+    await dispatcher.dispatch(_msg("/switch work:proj"), "personal:main")
+    assert runner.switched == ("telegram:1", "work:proj")
+
+
+async def test_switch_without_arg_shows_usage() -> None:
+    runner = _FakeRunner()
+    dispatcher = CommandDispatcher(runner)
+    handled, out = await dispatcher.dispatch(_msg("/switch"), "personal:main")
+    assert handled is True
+    assert runner.switched is None
+    assert out is not None and "Usage" in out.content
+
+
+async def test_sessions_lists_and_marks_current() -> None:
+    runner = _FakeRunner()
+    runner.sessions_list = ["personal:main", "personal:shopping"]
+    dispatcher = CommandDispatcher(runner)
+    handled, out = await dispatcher.dispatch(_msg("/sessions"), "personal:shopping")
+    assert handled is True
+    assert out is not None
+    assert "personal:main" in out.content
+    assert "personal:shopping" in out.content
+    assert "← current" in out.content

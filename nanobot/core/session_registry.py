@@ -29,3 +29,7 @@ class SessionRegistry:
     def set(self, source_id: str, session_id: str) -> None:
         """Point ``source_id`` at ``session_id``."""
         self._current[source_id] = session_id
+
+    def sessions(self) -> set[str]:
+        """Return the distinct session ids any source currently points at."""
+        return set(self._current.values())
