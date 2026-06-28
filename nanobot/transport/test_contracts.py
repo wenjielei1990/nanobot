@@ -35,7 +35,9 @@ def test_inbound_user_message_converts_to_bus_message() -> None:
     assert msg.sender_id == "u-1"
     assert msg.content == "hello"
     assert msg.media == ["/tmp/a.png"]
-    assert msg.metadata["source"] == "ui"
+    # Only runtime-consumed keys are carried; arbitrary extras (e.g. "source")
+    # are dropped.
+    assert "source" not in msg.metadata
     assert msg.metadata["turn_id"] == "turn-1"
     assert msg.metadata["trace_id"] == "trace-1"
     assert msg.metadata["seq"] == 3

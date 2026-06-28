@@ -75,7 +75,10 @@ class TransportInboundEvent(BaseModel):
             raise ValueError("payload.media must be a list")
         media_paths = [m for m in media if isinstance(m, str)]
 
-        metadata = dict(self.metadata)
+        # The internal bus metadata carries only what the runtime consumes
+        # (see RuntimeRequest.from_inbound). Arbitrary client-supplied metadata
+        # keys are not propagated — nothing downstream reads them.
+        metadata: dict[str, Any] = {}
         if self.turn_id:
             metadata["turn_id"] = self.turn_id
         if self.trace_id:
@@ -85,33 +88,27 @@ class TransportInboundEvent(BaseModel):
         if self.payload.get("message_id"):
             metadata["message_id"] = self.payload["message_id"]
 
-        # Propagate client timezone for context assembly
-        tz_str = self.metadata.get("timezone")
-        if isinstance(tz_str, str) and tz_str:
-            metadata["client_timezone"] = tz_str
+        # Client context (provided in the wire metadata) for context assembly:
+        # timezone/location, and the voice/audio input/output modes.
+        wire = self.metadata or {}
+        for wire_key, bus_key in (
+            ("timezone", "client_timezone"),
+            ("location", "client_location"),
+            ("input_mode", "client_input_mode"),
+            ("output_mode", "client_output_mode"),
+        ):
+            value = wire.get(wire_key)
+            if isinstance(value, str) and value:
+                metadata[bus_key] = value
+        if "debug_mode" in wire:
+            metadata["debug_mode"] = wire["debug_mode"]
 
-        # Propagate client location (city, region) for context assembly
-        loc_str = self.metadata.get("location")
-        if isinstance(loc_str, str) and loc_str:
-            metadata["client_location"] = loc_str
-
-        # Propagate input mode (e.g. "voice") for context assembly
-        input_mode_str = self.metadata.get("input_mode")
-        if isinstance(input_mode_str, str) and input_mode_str:
-            metadata["client_input_mode"] = input_mode_str
-
-        # Propagate output mode (e.g. "audio") for response-style guidance
-        output_mode_str = self.metadata.get("output_mode")
-        if isinstance(output_mode_str, str) and output_mode_str:
-            metadata["client_output_mode"] = output_mode_str
-
-        # Use client-provided timestamp when available
+        # A client-provided timestamp becomes the message timestamp.
         timestamp = None
-        client_ts_str = self.metadata.get("client_ts")
+        client_ts_str = wire.get("client_ts")
         if isinstance(client_ts_str, str):
             try:
                 timestamp = datetime.fromisoformat(client_ts_str)
-                metadata["client_timestamp"] = client_ts_str
             except ValueError:
                 pass
 
