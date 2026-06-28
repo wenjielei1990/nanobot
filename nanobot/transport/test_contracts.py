@@ -75,19 +75,6 @@ def test_inbound_requested_session_id_sets_the_session() -> None:
     assert msg.session_key == "personal:shopping"
 
 
-def test_inbound_explicit_source_id_overrides_channel_chat() -> None:
-    event = TransportInboundEvent.model_validate(
-        {
-            "event_type": "user.message",
-            "session_id": "voice:conn-1",
-            "source_id": "voice:main",
-            "payload": {"text": "hi", "channel": "voice", "chat_id": "device-7"},
-        }
-    )
-    msg = event.to_bus_message()
-    assert msg.source_id == "voice:main"
-
-
 def test_inbound_to_bus_message_requires_user_message_event() -> None:
     event = TransportInboundEvent.model_validate(
         {"event_type": "ping", "session_id": "ws:chat-1", "payload": {}}

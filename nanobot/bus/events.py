@@ -19,20 +19,16 @@ class InboundMessage:
     session_key_override: str | None = (
         None  # Optional override for thread-scoped sessions
     )
-    source_id_override: str | None = (
-        None  # Optional explicit source id; defaults to channel:chat_id
-    )
 
     @property
     def source_id(self) -> str:
         """Stable identifier for where this message came from.
 
-        Uses an explicit ``source_id_override`` when the client supplies one,
-        otherwise ``channel:chat_id``. Decoupled from the session the message
-        ultimately joins — the ``SessionRouter`` maps this to an
+        Derived from ``channel:chat_id`` and decoupled from the session the
+        message ultimately joins — the ``SessionRouter`` maps this to an
         ``effective_session_id``.
         """
-        return self.source_id_override or f"{self.channel}:{self.chat_id}"
+        return f"{self.channel}:{self.chat_id}"
 
     @property
     def requested_session_id(self) -> str | None:

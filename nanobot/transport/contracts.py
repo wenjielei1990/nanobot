@@ -35,11 +35,9 @@ class TransportInboundEvent(BaseModel):
     protocol_version: str = PROTOCOL_VERSION
     event_type: InboundEventType
     session_id: str | None = None
-    # Explicit source / session routing (preferred over the legacy session_id,
-    # which now identifies the transport connection only). ``source_id`` defaults
-    # to channel:chat_id; ``requested_session_id`` is set by explicit clients
-    # (e.g. a Web UI session picker), left unset by Telegram/voice.
-    source_id: str | None = None
+    # The agent session a client explicitly requests (e.g. a Web UI session
+    # picker); left unset by Telegram/voice, which route by source_id
+    # (channel:chat_id). The legacy session_id identifies the connection only.
     requested_session_id: str | None = None
     turn_id: str | None = None
     trace_id: str | None = None
@@ -129,7 +127,6 @@ class TransportInboundEvent(BaseModel):
             # session request, so implicit clients (Telegram/voice) route by
             # source_id (channel:chat_id) to the shared default.
             session_key_override=self.requested_session_id,
-            source_id_override=self.source_id,
         )
         if timestamp is not None:
             kwargs["timestamp"] = timestamp
