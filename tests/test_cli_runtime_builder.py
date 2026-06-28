@@ -153,4 +153,5 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
         mcp_manager,
         trace_store=trace_store,
         memstore_backend=memory_backend,
+        workspace=config.workspace_path,
     )

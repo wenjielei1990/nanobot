@@ -36,7 +36,7 @@ from nanobot.bus.queue import MessageBus
 from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.runtime_events import RuntimeEvent, RuntimeEventNormalizer
 from nanobot.core.runtime_request import RuntimeRequest
-from nanobot.core.session_registry import SessionRegistry
+from nanobot.core.session_registry import REGISTRY_FILENAME, SessionRegistry
 from nanobot.core.session_router import (
     DEFAULT_SHARED_SESSION,
     SHARED_SESSION_CHANNELS,
@@ -48,6 +48,8 @@ from nanobot.core.turn_trace import TurnTrace
 from nanobot.session.session import Session
 
 if TYPE_CHECKING:
+    from pathlib import Path
+
     from nanobot.agent.memstore_memory_backend import MemstoreMemoryBackend
     from nanobot.agent.subagent import SubagentManager
     from nanobot.agent.tools.mcp import McpManager
@@ -77,6 +79,7 @@ class AgentRunner:
         trace_store: JsonTraceStore | None = None,
         memstore_backend: MemstoreMemoryBackend | None = None,
         session_router: SessionRouter | None = None,
+        workspace: "Path | None" = None,
     ) -> None:
         """Initialize the outer runtime gateway around an ``AgentLoop``.
 
@@ -92,9 +95,12 @@ class AgentRunner:
         self._mcp_manager = mcp_manager
         self._memstore_backend = memstore_backend
         # Source → session routing. The registry (source_id -> current session)
-        # is the write point for /switch. Telegram/voice sources collapse onto a
+        # is the write point for /switch; persisted under the workspace when one
+        # is given, otherwise in-memory. Telegram/voice sources collapse onto a
         # shared default session; other channels stay isolated by source_id.
-        self._session_registry = SessionRegistry()
+        self._session_registry = SessionRegistry(
+            path=(workspace / REGISTRY_FILENAME) if workspace else None
+        )
         self._session_router = session_router or SessionRouter(
             self._session_registry,
             shared_channels=SHARED_SESSION_CHANNELS,

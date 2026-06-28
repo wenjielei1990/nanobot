@@ -441,6 +441,7 @@ def _build_agent_runtime(
         mcp_manager,
         trace_store=trace_store,
         memstore_backend=memstore_backend,
+        workspace=config.workspace_path,
     )
 
     return _AgentRuntimeBundle(

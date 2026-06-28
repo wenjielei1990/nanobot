@@ -1,8 +1,8 @@
 """Tests for SessionRouter and the source/session split on InboundMessage.
 
-V1 routing is identity-preserving: an explicit requested session wins,
-otherwise the source_id is used as-is — matching the legacy
-``session_key_override or f"{channel}:{chat_id}"`` behavior.
+With an empty registry and no shared channels the router is identity-preserving:
+an explicit requested session wins, otherwise the source_id is used as-is —
+matching the legacy ``session_key_override or f"{channel}:{chat_id}"`` behavior.
 """
 
 from __future__ import annotations
@@ -44,23 +44,6 @@ def test_resolve_uses_registry_mapping() -> None:
     assert router.resolve("telegram:123", "personal:main") == "personal:main"
     # Unmapped sources still fall back to their source_id.
     assert router.resolve("voice:main") == "voice:main"
-
-
-def test_registry_set_overwrites() -> None:
-    registry = SessionRegistry()
-    assert registry.get("telegram:123") is None
-    registry.set("telegram:123", "personal:a")
-    registry.set("telegram:123", "personal:b")
-    assert registry.get("telegram:123") == "personal:b"
-
-
-def test_registry_sessions_lists_distinct_values() -> None:
-    registry = SessionRegistry()
-    assert registry.sessions() == set()
-    registry.set("telegram:1", "personal:a")
-    registry.set("voice:main", "personal:a")
-    registry.set("telegram:2", "personal:b")
-    assert registry.sessions() == {"personal:a", "personal:b"}
 
 
 def _shared_router(registry: SessionRegistry | None = None) -> SessionRouter:

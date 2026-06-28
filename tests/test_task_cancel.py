@@ -34,7 +34,7 @@ class _FakeMemoryBackend:
         return TurnIngestStats(0, 0, 0, False)
 
 
-def _make_runner():
+def _make_runner(workspace: Path | None = None):
     """Create a minimal AgentRunner wrapping a mocked AgentLoop."""
     from nanobot.agent.loop import AgentLoop
     from nanobot.agent.runner import AgentRunner
@@ -44,7 +44,7 @@ def _make_runner():
     bus = MessageBus()
     provider = MagicMock()
     provider.get_default_model.return_value = "test-model"
-    workspace = Path(tempfile.mkdtemp(prefix="nanobot-runner-test-"))
+    ctx_workspace = workspace or Path(tempfile.mkdtemp(prefix="nanobot-runner-test-"))
 
     class _NoopSubagents:
         async def cancel_by_session(self, session_key: str) -> int:
@@ -52,7 +52,7 @@ def _make_runner():
             return 0
 
     llm_options = LLMOptions(model="test-model")
-    context_assembler = DefaultContextAssembler(workspace)
+    context_assembler = DefaultContextAssembler(ctx_workspace)
     memory_backend = _FakeMemoryBackend()
     memory_retrieval_planner = DefaultMemoryRetrievalPlanner()
     query_preflight_pipeline = QueryPreflightPipeline(
@@ -78,6 +78,7 @@ def _make_runner():
         loop,
         bus,
         subagents=_NoopSubagents(),
+        workspace=workspace,
     )
     return runner, bus
 
@@ -442,3 +443,18 @@ class TestSessionSwitching:
             channel="telegram", sender_id="u", chat_id="8", content="hi"
         )
         assert runner._resolve_session(other) == "personal:main"
+
+    def test_switch_persists_to_workspace(self, tmp_path):
+        from nanobot.core.session_registry import REGISTRY_FILENAME, SessionRegistry
+
+        runner, bus = _make_runner(workspace=tmp_path)
+        del bus
+
+        runner.switch_session("telegram:7", "personal:shopping")
+
+        registry_file = tmp_path / REGISTRY_FILENAME
+        assert registry_file.exists()
+        # A registry reloaded from the file sees the switch — it survives restart.
+        assert (
+            SessionRegistry(path=registry_file).get("telegram:7") == "personal:shopping"
+        )
