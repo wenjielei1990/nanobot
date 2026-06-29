@@ -14,6 +14,8 @@ surfaced explicitly rather than smeared back into the components.
 
 from __future__ import annotations
 
+import json
+from collections import defaultdict
 from dataclasses import dataclass, field
 from math import ceil
 from typing import Any, Iterable
@@ -137,3 +139,129 @@ class PromptBudgetProfile:
             self.unattributed_tokens = prompt_tokens - self.estimated_prompt_tokens
             for c in self.components:
                 c.percent = c.estimated_tokens / prompt_tokens
+
+    def rollup(self) -> dict[str, dict[str, int]]:
+        """Aggregate the flat components by dotted-path level (a derived tree view).
+
+        Each leaf contributes to every prefix of its name, so e.g.
+        ``rollup()["system"]`` is the sum of all ``system.*`` components and
+        ``rollup()["system.skills"]`` the sum of ``system.skills.*``. Storage stays
+        flat; the tree is computed on demand (no parent/child invariant to keep).
+        """
+        levels: dict[str, dict[str, int]] = {}
+        for component in self.components:
+            parts = component.name.split(".")
+            for depth in range(1, len(parts) + 1):
+                prefix = ".".join(parts[:depth])
+                agg = levels.setdefault(prefix, {"estimated_tokens": 0, "chars": 0})
+                agg["estimated_tokens"] += component.estimated_tokens
+                agg["chars"] += component.chars
+        return levels
+
+
+def _text_and_media(content: Any) -> tuple[str, int]:
+    """Estimable text + count of non-text (media) blocks from message content.
+
+    Content may be a plain string or a multimodal list of blocks.
+    """
+    if isinstance(content, str):
+        return content, 0
+    if isinstance(content, list):
+        texts: list[str] = []
+        media = 0
+        for item in content:
+            if isinstance(item, dict):
+                if item.get("type") == "text" and isinstance(item.get("text"), str):
+                    texts.append(item["text"])
+                else:
+                    media += 1
+            elif isinstance(item, str):
+                texts.append(item)
+        return "\n".join(texts), media
+    return ("" if content is None else str(content)), 0
+
+
+def _history_component(message: dict[str, Any]) -> tuple[str, list[str], str]:
+    """Classify one raw L1 history message into (component, text pieces, kind)."""
+    role = message.get("role")
+    text, _ = _text_and_media(message.get("content", ""))
+    tool_calls = message.get("tool_calls") or []
+    if role == "user":
+        return "history.l1.user", [text], "text"
+    if role == "assistant" and tool_calls:
+        pieces = [json.dumps(tool_calls, ensure_ascii=False)]
+        if text:
+            pieces.append(text)
+        return "history.l1.tool_calls", pieces, "json"
+    if role == "assistant":
+        return "history.l1.assistant", [text], "text"
+    if role == "tool":
+        return "history.l1.tool_results", [text], "text"
+    return f"history.l1.{role}", [text], "text"
+
+
+def profile_assembly(
+    system_sections: list[tuple[str, str]],
+    history: list[dict[str, Any]],
+    runtime_context: str,
+    user_content: Any,
+    *,
+    top_n: int = 5,
+) -> PromptBudgetProfile:
+    """Build a prompt budget profile from the assembler's known pieces.
+
+    The assembler passes the structured pieces it built — the system prompt's
+    already-split sections, the raw L1 history, and the current runtime context
+    and user content — so attribution is exact (no reverse-engineering of the
+    concatenated prompt). Tool schemas are added later at the provider-call site.
+    """
+    components: list[PromptBudgetComponent] = []
+    records: list[tuple[str, str | None, str]] = []  # (component, message_id, text)
+
+    # System prompt: one component per section the assembler built.
+    for name, text in system_sections:
+        components.append(make_component(name, text, message_count=1))
+        records.append((name, None, text))
+
+    # L1 history: classify each raw message by role.
+    grouped: dict[str, list[str]] = defaultdict(list)
+    counts: dict[str, int] = defaultdict(int)
+    kinds: dict[str, str] = {}
+    for message in history:
+        name, pieces, kind = _history_component(message)
+        grouped[name].extend(pieces)
+        counts[name] += 1
+        kinds[name] = kind
+        records.append((name, message.get("message_id"), "\n".join(pieces)))
+    for name, pieces in grouped.items():
+        components.append(
+            make_component(name, pieces, kind=kinds[name], message_count=counts[name])
+        )
+
+    # Current turn: runtime context + user content (+ media block count).
+    components.append(
+        make_component("current.runtime_context", runtime_context, message_count=1)
+    )
+    records.append(("current.runtime_context", None, runtime_context))
+    user_text, media = _text_and_media(user_content)
+    if user_text.strip():
+        components.append(make_component("current.user", user_text, message_count=1))
+        records.append(("current.user", None, user_text))
+    if media:
+        components.append(
+            PromptBudgetComponent(
+                name="current.media",
+                chars=0,
+                estimated_tokens=0,
+                message_count=media,
+                metadata={"note": "image tokens not char-estimable; in unattributed"},
+            )
+        )
+
+    top = sorted(records, key=lambda r: len(r[2]), reverse=True)[:top_n]
+    top_messages = [
+        {"component": comp, "message_id": mid, "chars": len(text), "preview": text[:80]}
+        for comp, mid, text in top
+        if text
+    ]
+    return PromptBudgetProfile(components=components, top_messages=top_messages)

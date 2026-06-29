@@ -19,6 +19,7 @@ from nanobot.core.contracts import (
     ReferenceSnippet,
     UserContext,
 )
+from nanobot.core.prompt_budget import PromptBudgetProfile, profile_assembly
 from nanobot.core.runtime_messages import RuntimeMessage, create_message_uuid
 from nanobot.utils.helpers import detect_image_mime
 
@@ -82,46 +83,64 @@ class DefaultContextAssembler:
     ) -> str:
         """Build the system prompt from identity, bootstrap files, memory, and skills."""
         del skill_names
-        parts = [self._get_identity()]
+        sections = self._build_system_sections(
+            external_memory, reference_search_plan, reference_snippets
+        )
+        return "\n\n---\n\n".join(text for _, text in sections)
+
+    def _build_system_sections(
+        self,
+        external_memory: list[MemoryItem] | None = None,
+        reference_search_plan: ReferenceSearchPlan | None = None,
+        reference_snippets: list[ReferenceSnippet] | None = None,
+    ) -> list[tuple[str, str]]:
+        """Return the ``(component_name, text)`` sections of the system prompt.
+
+        Exposing the sections lets the prompt budget profiler attribute system
+        tokens to ``system.*`` components without reverse-engineering the joined
+        string. ``build_system_prompt`` joins the texts.
+        """
+        sections: list[tuple[str, str]] = [("system.base", self._get_identity())]
 
         bootstrap = self._load_bootstrap_files()
         if bootstrap:
-            parts.append(bootstrap)
+            sections.append(("system.profile", bootstrap))
 
         memory = self._format_external_memory(external_memory)
         if memory:
-            parts.append(f"# Abstract Memory\n\n{memory}")
+            sections.append(("system.memory.l2", f"# Abstract Memory\n\n{memory}"))
 
         reference = self._format_reference_snippets(reference_snippets)
         if reference:
-            parts.append(f"# Reference\n\n{reference}")
+            sections.append(("system.reference.snippets", f"# Reference\n\n{reference}"))
         elif (
             reference_search_plan is not None and reference_search_plan.level == "hard"
         ):
-            parts.append(
+            sections.append((
+                "system.reference.status",
                 "# Reference Status\n\n"
                 "Exact grounding appears required for this turn, but no preflight reference was found. "
-                "Do not present uncertain facts as confirmed."
-            )
+                "Do not present uncertain facts as confirmed.",
+            ))
 
         always_skills = self.skills.get_always_skills()
         if always_skills:
             always_content = self.skills.load_skills_for_context(always_skills)
             if always_content:
-                parts.append(f"# Active Skills\n\n{always_content}")
+                sections.append(("system.skills.active", f"# Active Skills\n\n{always_content}"))
 
         skills_summary = self.skills.build_skills_summary()
         if skills_summary:
-            parts.append(f"""# Skills
+            sections.append(("system.skills.list", f"""# Skills
 
 The following skills extend your capabilities. To use a skill, call read_skill with the skill name before acting.
 Do not construct SKILL.md paths yourself; skills may be custom workspace skills or built-in skills.
 If read_skill is unavailable, read the exact <location> shown below with read_file.
 Skills with available="false" need dependencies installed first - you can try installing them with apt/brew.
 
-{skills_summary}""")
+{skills_summary}"""))
 
-        return "\n\n---\n\n".join(parts)
+        return sections
 
     def _get_identity(self) -> str:
         """Get the core identity section."""
@@ -224,26 +243,61 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         user_context: UserContext | None = None,
     ) -> list[RuntimeMessage]:
         """Build runtime messages for an LLM call."""
+        messages, _ = self.build_runtime_messages_profiled(
+            history,
+            current_message,
+            current_message_id=current_message_id,
+            skill_names=skill_names,
+            media=media,
+            channel=channel,
+            chat_id=chat_id,
+            external_memory=external_memory,
+            reference_search_plan=reference_search_plan,
+            reference_snippets=reference_snippets,
+            user_context=user_context,
+        )
+        return messages
+
+    def build_runtime_messages_profiled(
+        self,
+        history: list[dict[str, Any]],
+        current_message: str,
+        current_message_id: str | None = None,
+        skill_names: list[str] | None = None,
+        media: list[str] | None = None,
+        channel: str | None = None,
+        chat_id: str | None = None,
+        external_memory: list[MemoryItem] | None = None,
+        reference_search_plan: ReferenceSearchPlan | None = None,
+        reference_snippets: list[ReferenceSnippet] | None = None,
+        user_context: UserContext | None = None,
+    ) -> tuple[list[RuntimeMessage], PromptBudgetProfile]:
+        """Build runtime messages and a prompt budget profile in one pass.
+
+        Counting happens as each piece is assembled (system sections, history,
+        current), so ``system.*`` is attributed accurately. The profile is a
+        per-call value (not stored on the shared assembler).
+        """
+        del skill_names
+        sections = self._build_system_sections(
+            external_memory, reference_search_plan, reference_snippets
+        )
+        system_content = "\n\n---\n\n".join(text for _, text in sections)
         runtime_ctx = self._build_runtime_context(channel, chat_id, user_context)
         user_content = self._build_user_content(current_message, media)
 
         # Merge runtime context and user content into a single user message
         # to avoid consecutive same-role messages that some providers reject.
         if isinstance(user_content, str):
-            merged = f"{runtime_ctx}\n\n{user_content}"
+            merged: Any = f"{runtime_ctx}\n\n{user_content}"
         else:
             merged = [{"type": "text", "text": runtime_ctx}] + user_content
 
-        return [
+        messages = [
             RuntimeMessage(
                 role="system",
                 message_id=create_message_uuid(),
-                content=self.build_system_prompt(
-                    skill_names,
-                    external_memory,
-                    reference_search_plan,
-                    reference_snippets,
-                ),
+                content=system_content,
             ),
             *[RuntimeMessage.from_dict(message) for message in history],
             RuntimeMessage(
@@ -252,6 +306,8 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
                 content=merged,
             ),
         ]
+        profile = profile_assembly(sections, history, runtime_ctx, user_content)
+        return messages, profile
 
     def _build_user_content(
         self, text: str, media: list[str] | None
