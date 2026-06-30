@@ -1137,6 +1137,356 @@ body {
   text-transform: uppercase;
 }
 
+.provider-call-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.provider-call-card {
+  border: 1px solid rgba(62, 48, 31, 0.1);
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.5);
+  overflow: hidden;
+}
+
+.provider-call-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 12px;
+  cursor: pointer;
+  list-style: none;
+  user-select: none;
+}
+
+.provider-call-summary::-webkit-details-marker {
+  display: none;
+}
+
+.provider-call-summary::before {
+  content: "▶";
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 0.65rem;
+  transition: transform 150ms ease;
+}
+
+.provider-call-card[open] > .provider-call-summary::before {
+  transform: rotate(90deg);
+}
+
+.provider-call-title {
+  flex: 0 0 auto;
+  font-family: "Iowan Old Style", "Palatino Linotype", serif;
+  font-size: 1rem;
+  font-weight: 700;
+}
+
+.provider-call-meta {
+  min-width: 0;
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.72rem;
+  line-height: 1.35;
+  overflow-wrap: anywhere;
+}
+
+.provider-call-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 0 12px 12px;
+}
+
+.provider-call-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(96px, 1fr));
+  gap: 8px;
+}
+
+.provider-call-tool-names,
+.provider-call-content-preview {
+  padding: 9px 10px;
+  border: 1px solid rgba(62, 48, 31, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.38);
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
+.provider-call-subtitle {
+  margin: 2px 0 -2px;
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.provider-call-payload,
+.provider-call-raw {
+  padding: 9px 10px;
+  border: 1px solid rgba(62, 48, 31, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.38);
+}
+
+.provider-call-payload summary,
+.provider-call-raw summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+}
+
+.provider-call-payload-note {
+  margin: 8px 0 10px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.provider-call-raw .debug-json {
+  margin-top: 10px;
+}
+
+.prompt-budget-metrics {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(110px, 1fr));
+  gap: 8px;
+}
+
+.prompt-budget-metric {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 9px 10px;
+  border: 1px solid rgba(62, 48, 31, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 251, 244, 0.76);
+}
+
+.prompt-budget-metric-label {
+  position: relative;
+  width: fit-content;
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+/* Shared hover/focus tooltip, used by budget metrics and component names. */
+.ui-tooltip[data-tooltip] {
+  position: relative;
+  cursor: help;
+}
+
+.prompt-budget-metric-label[data-tooltip] {
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 3px;
+}
+
+.ui-tooltip[data-tooltip]::after,
+.ui-tooltip[data-tooltip]::before {
+  position: absolute;
+  left: 0;
+  opacity: 0;
+  pointer-events: none;
+  transform: translateY(4px);
+  transition:
+    opacity 120ms ease,
+    transform 120ms ease;
+}
+
+.ui-tooltip[data-tooltip]::after {
+  content: attr(data-tooltip);
+  bottom: calc(100% + 8px);
+  z-index: 20;
+  width: max-content;
+  max-width: min(280px, 70vw);
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: #2f261d;
+  color: #fffaf2;
+  box-shadow: 0 8px 24px rgba(44, 33, 21, 0.22);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 0.76rem;
+  font-weight: 500;
+  line-height: 1.45;
+  letter-spacing: 0;
+  text-transform: none;
+  white-space: normal;
+}
+
+.ui-tooltip[data-tooltip]::before {
+  content: "";
+  bottom: calc(100% + 3px);
+  z-index: 21;
+  border-width: 5px 5px 0;
+  border-style: solid;
+  border-color: #2f261d transparent transparent;
+}
+
+.ui-tooltip[data-tooltip]:hover::after,
+.ui-tooltip[data-tooltip]:hover::before,
+.ui-tooltip[data-tooltip]:focus::after,
+.ui-tooltip[data-tooltip]:focus::before {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.ui-tooltip[data-tooltip]:focus {
+  outline: 2px solid rgba(181, 77, 22, 0.35);
+  outline-offset: 3px;
+  border-radius: 4px;
+}
+
+.prompt-budget-metric-value {
+  color: var(--ink);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.94rem;
+  overflow-wrap: anywhere;
+}
+
+.prompt-budget-contents {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.prompt-budget-table-wrap {
+  overflow-x: auto;
+  border: 1px solid rgba(62, 48, 31, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.42);
+}
+
+/* Component table: let row tooltips escape instead of being clipped by the
+   scroll container. The component table is narrow, so it needs no x-scroll. */
+.prompt-budget-table-wrap--flush {
+  overflow: visible;
+}
+
+.prompt-budget-table {
+  width: 100%;
+  min-width: 520px;
+  border-collapse: collapse;
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.72rem;
+}
+
+.prompt-budget-table th,
+.prompt-budget-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(62, 48, 31, 0.08);
+  text-align: right;
+  white-space: nowrap;
+}
+
+.prompt-budget-table thead th {
+  color: var(--muted);
+  background: rgba(62, 48, 31, 0.04);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.prompt-budget-table th:first-child,
+.prompt-budget-table td:first-child {
+  text-align: left;
+}
+
+.prompt-budget-table tbody tr:last-child th,
+.prompt-budget-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.prompt-component-name {
+  cursor: help;
+  text-decoration: underline;
+  text-decoration-style: dotted;
+  text-underline-offset: 3px;
+}
+
+.prompt-budget-tool-schemas,
+.prompt-budget-top {
+  padding: 9px 10px;
+  border: 1px solid rgba(62, 48, 31, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.38);
+}
+
+.prompt-budget-tool-schemas summary,
+.prompt-budget-top summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.72rem;
+  text-transform: uppercase;
+}
+
+.prompt-budget-tool-schemas .prompt-budget-table-wrap {
+  margin-top: 10px;
+}
+
+.prompt-budget-tool-table {
+  min-width: 760px;
+}
+
+.prompt-budget-tool-table th:last-child,
+.prompt-budget-tool-table td:last-child {
+  min-width: 220px;
+  text-align: left;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+.prompt-budget-top-list,
+.prompt-budget-warnings {
+  margin: 10px 0 0;
+  padding-left: 20px;
+}
+
+.prompt-budget-top-list li,
+.prompt-budget-warnings li {
+  margin-top: 8px;
+  line-height: 1.45;
+}
+
+.prompt-budget-top-message {
+  min-width: 0;
+}
+
+.prompt-budget-top-message summary {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  align-items: center;
+  max-width: 100%;
+  color: var(--ink);
+  text-transform: none;
+  overflow-wrap: anywhere;
+}
+
+.prompt-budget-preview {
+  margin-top: 6px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.prompt-budget-warnings {
+  color: var(--accent-strong);
+}
+
 .message {
   max-width: 860px;
   padding: 14px 16px;
