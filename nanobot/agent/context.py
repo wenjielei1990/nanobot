@@ -110,23 +110,6 @@ class DefaultContextAssembler:
         if bootstrap:
             sections.append(("system.profile", bootstrap))
 
-        memory = self._format_external_memory(external_memory)
-        if memory:
-            sections.append(("system.memory.l2", f"# Abstract Memory\n\n{memory}"))
-
-        reference = self._format_reference_snippets(reference_snippets)
-        if reference:
-            sections.append(("system.reference.snippets", f"# Reference\n\n{reference}"))
-        elif (
-            reference_search_plan is not None and reference_search_plan.level == "hard"
-        ):
-            sections.append((
-                "system.reference.status",
-                "# Reference Status\n\n"
-                "Exact grounding appears required for this turn, but no preflight reference was found. "
-                "Do not present uncertain facts as confirmed.",
-            ))
-
         always_skills = self.skills.get_always_skills()
         if always_skills:
             always_content = self.skills.load_skills_for_context(always_skills)
@@ -143,6 +126,23 @@ If read_skill is unavailable, read the exact <location> shown below with read_fi
 Skills with available="false" need dependencies installed first - you can try installing them with apt/brew.
 
 {skills_summary}"""))
+
+        memory = self._format_external_memory(external_memory)
+        if memory:
+            sections.append(("system.memory.l2", f"# Abstract Memory\n\n{memory}"))
+
+        reference = self._format_reference_snippets(reference_snippets)
+        if reference:
+            sections.append(("system.reference.snippets", f"# Reference\n\n{reference}"))
+        elif (
+            reference_search_plan is not None and reference_search_plan.level == "hard"
+        ):
+            sections.append((
+                "system.reference.status",
+                "# Reference Status\n\n"
+                "Exact grounding appears required for this turn, but no preflight reference was found. "
+                "Do not present uncertain facts as confirmed.",
+            ))
 
         return sections
 

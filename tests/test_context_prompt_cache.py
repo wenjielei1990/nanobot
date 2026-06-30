@@ -7,7 +7,12 @@ from datetime import datetime as real_datetime
 from pathlib import Path
 
 from nanobot.agent.context import DefaultContextAssembler
-from nanobot.core.contracts import UserContext
+from nanobot.core.contracts import (
+    MemoryItem,
+    ReferenceSearchPlan,
+    ReferenceSnippet,
+    UserContext,
+)
 
 
 class _FakeDatetime(real_datetime):
@@ -92,6 +97,33 @@ def test_system_prompt_has_audio_output_guidelines_without_ack_rule(tmp_path) ->
     assert "answer directly in one short sentence" in system_prompt
     assert "give only the local clock time" in system_prompt
     assert "acknowledge briefly" not in system_prompt
+
+
+def test_system_sections_put_stable_skills_before_dynamic_memory_and_reference(
+    tmp_path, monkeypatch
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    builder = DefaultContextAssembler(workspace)
+    monkeypatch.setattr(builder.skills, "get_always_skills", lambda: [])
+    monkeypatch.setattr(
+        builder.skills,
+        "build_skills_summary",
+        lambda: "<skills><skill><name>weather</name></skill></skills>",
+    )
+
+    sections = builder._build_system_sections(
+        external_memory=[MemoryItem(text="Remembered preference")],
+        reference_search_plan=ReferenceSearchPlan(level="hard"),
+        reference_snippets=[
+            ReferenceSnippet(
+                text="Grounded source", source_type="transcript", source_ref="trace-1"
+            )
+        ],
+    )
+    names = [name for name, _ in sections]
+
+    assert names.index("system.skills.list") < names.index("system.memory.l2")
+    assert names.index("system.memory.l2") < names.index("system.reference.snippets")
 
 
 def test_runtime_context_includes_output_mode_when_audio(tmp_path) -> None:
