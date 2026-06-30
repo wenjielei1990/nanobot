@@ -22,6 +22,7 @@ from nanobot.core.contracts import (
     ReferenceSnippet,
     UserContext,
 )
+from nanobot.core.prompt_budget import PromptBudgetProfile
 from nanobot.core.runtime_messages import RuntimeMessage
 from nanobot.core.runtime_request import RuntimeRequest
 from nanobot.voice.utils import is_audio_path
@@ -80,6 +81,7 @@ class QueryPreflightState:
     reference_search_plan: ReferenceSearchPlan | None = None
     reference_snippets: list[ReferenceSnippet] = field(default_factory=list)
     runtime_messages: list[RuntimeMessage] = field(default_factory=list)
+    prompt_budget: PromptBudgetProfile | None = None
     trace: PreflightTrace = field(default_factory=PreflightTrace)
     transcribed_content: str | None = None
     memory_search_enabled: bool = True
@@ -97,6 +99,7 @@ class PreparedQueryTurn:
     reference_search_plan: ReferenceSearchPlan | None
     reference_snippets: list[ReferenceSnippet]
     runtime_messages: list[RuntimeMessage]
+    prompt_budget: PromptBudgetProfile | None = None
     transcription: str | None = None
     trace: PreflightTrace = field(default_factory=PreflightTrace)
 
@@ -231,6 +234,7 @@ class QueryPreflightPipeline:
             reference_search_plan=state.reference_search_plan,
             reference_snippets=list(state.reference_snippets),
             runtime_messages=list(state.runtime_messages),
+            prompt_budget=state.prompt_budget,
             transcription=state.transcribed_content,
             trace=state.trace,
         )
@@ -420,16 +424,20 @@ class QueryPreflightPipeline:
             if state.transcribed_content
             else raw_media
         ) or None
-        state.runtime_messages = self.context_assembler.build_runtime_messages(
-            history=state.history,
-            current_message=current_message,
-            current_message_id=preflight_input.request.message_id,
-            media=media_for_llm,
-            channel=preflight_input.request.channel,
-            chat_id=preflight_input.request.chat_id,
-            external_memory=state.external_memory,
-            reference_search_plan=state.reference_search_plan,
-            reference_snippets=state.reference_snippets,
-            user_context=user_ctx,
+        runtime_messages, prompt_budget = (
+            self.context_assembler.build_runtime_messages_profiled(
+                history=state.history,
+                current_message=current_message,
+                current_message_id=preflight_input.request.message_id,
+                media=media_for_llm,
+                channel=preflight_input.request.channel,
+                chat_id=preflight_input.request.chat_id,
+                external_memory=state.external_memory,
+                reference_search_plan=state.reference_search_plan,
+                reference_snippets=state.reference_snippets,
+                user_context=user_ctx,
+            )
         )
+        state.runtime_messages = runtime_messages
+        state.prompt_budget = prompt_budget
         state.trace.runtime_message_count = len(state.runtime_messages)

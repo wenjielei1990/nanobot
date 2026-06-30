@@ -41,6 +41,11 @@ def _preview_value(value: Any, *, limit: int = 240) -> str:
     return _preview_text(rendered, limit=limit)
 
 
+def _json_safe(value: Any) -> Any:
+    """Return a JSON-friendly copy, stringifying unusual provider payload values."""
+    return json.loads(json.dumps(value, ensure_ascii=False, default=str))
+
+
 def _serialize_memory_retrieval_plan(
     plan: MemoryRetrievalPlan | None,
 ) -> dict[str, Any] | None:
@@ -231,29 +236,37 @@ class TraceCollector:
         tool_count: int,
         response: LLMResponse,
         latency_ms: float,
+        new_messages: list[dict[str, Any]] | None = None,
+        prompt_budget: dict[str, Any] | None = None,
     ) -> None:
         """Record a provider call summary for one loop iteration."""
         if not self.enabled:
             return
-        self._trace.provider_calls.append(
-            {
-                "iteration": iteration,
-                "provider": provider_name,
-                "model": model,
-                "max_tokens": max_tokens,
-                "temperature": temperature,
-                "reasoning_effort": reasoning_effort,
-                "tool_count": tool_count,
-                "latency_ms": round(latency_ms, 2),
-                "finish_reason": response.finish_reason,
-                "usage": dict(response.usage),
-                "tool_call_count": len(response.tool_calls),
-                "tool_call_names": [
-                    tool_call.name for tool_call in response.tool_calls
-                ],
-                "content_preview": _preview_text(response.content or ""),
+        entry: dict[str, Any] = {
+            "iteration": iteration,
+            "provider": provider_name,
+            "model": model,
+            "max_tokens": max_tokens,
+            "temperature": temperature,
+            "reasoning_effort": reasoning_effort,
+            "tool_count": tool_count,
+            "latency_ms": round(latency_ms, 2),
+            "finish_reason": response.finish_reason,
+            "usage": dict(response.usage),
+            "tool_call_count": len(response.tool_calls),
+            "tool_call_names": [tool_call.name for tool_call in response.tool_calls],
+            "content_preview": _preview_text(response.content or ""),
+        }
+        if new_messages is not None:
+            # Only the tool steps appended this turn — the assembled prefix is
+            # stored once under ``assembled_context``, not repeated per call.
+            entry["provider_payload"] = {
+                "new_message_count": len(new_messages),
+                "new_messages": _json_safe(new_messages),
             }
-        )
+        if prompt_budget is not None:
+            entry["prompt_budget"] = prompt_budget
+        self._trace.provider_calls.append(entry)
 
     def record_tool_step(
         self,

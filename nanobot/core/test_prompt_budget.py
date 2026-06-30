@@ -9,6 +9,8 @@ from nanobot.core.prompt_budget import (
     estimate_tokens,
     make_component,
     profile_assembly,
+    profile_provider_call,
+    tool_schemas_component,
 )
 
 
@@ -96,9 +98,15 @@ def test_reconcile_handles_estimate_overshoot() -> None:
 def test_rollup_aggregates_by_path_level() -> None:
     profile = PromptBudgetProfile(
         components=[
-            PromptBudgetComponent(name="system.skills.list", chars=200, estimated_tokens=60),
-            PromptBudgetComponent(name="system.profile.soul", chars=100, estimated_tokens=30),
-            PromptBudgetComponent(name="history.l1.tool_results", chars=80, estimated_tokens=20),
+            PromptBudgetComponent(
+                name="system.skills.list", chars=200, estimated_tokens=60
+            ),
+            PromptBudgetComponent(
+                name="system.profile.soul", chars=100, estimated_tokens=30
+            ),
+            PromptBudgetComponent(
+                name="history.l1.tool_results", chars=80, estimated_tokens=20
+            ),
         ]
     )
     levels = profile.rollup()
@@ -119,7 +127,12 @@ def test_profile_assembly_system_and_current() -> None:
         user_content="hi",
     )
     comps = _by_name(profile)
-    assert {"system.base", "system.skills.list", "current.runtime_context", "current.user"} <= set(comps)
+    assert {
+        "system.base",
+        "system.skills.list",
+        "current.runtime_context",
+        "current.user",
+    } <= set(comps)
     assert comps["current.user"].chars == 2
 
 
@@ -161,4 +174,108 @@ def test_profile_assembly_top_messages_reference_ids() -> None:
     assert top["component"] == "history.l1.tool_results"
     assert top["message_id"] == "big"
     assert top["chars"] == 300
+    assert top["text"] == "X" * 300
     assert len(top["preview"]) <= 80
+
+
+def test_tool_schemas_component_estimates_as_dense_json() -> None:
+    comp = tool_schemas_component(
+        [
+            {"type": "function", "function": {"name": "exec", "parameters": {}}},
+            {"type": "function", "function": {"name": "search", "parameters": {}}},
+        ]
+    )
+    assert comp.name == "tool_schemas"
+    assert comp.message_count == 2
+    assert comp.chars > 0
+    assert comp.estimated_tokens > 0
+    tools = comp.metadata["tools"]
+    assert {tool["name"] for tool in tools} == {"search", "exec"}
+    assert all(tool["chars"] > 0 for tool in tools)
+    assert all(tool["estimated_tokens"] > 0 for tool in tools)
+
+
+def test_tool_schemas_component_empty_is_zero() -> None:
+    comp = tool_schemas_component([])
+    assert comp.chars == 0
+    assert comp.estimated_tokens == 0
+    assert comp.message_count == 0
+
+
+def test_profile_provider_call_adds_tool_schemas_without_mutating_base() -> None:
+    base = profile_assembly([("system.base", "You are nanobot.")], [], "ctx", "hi")
+    base_total = base.estimated_prompt_tokens
+    tools = [{"type": "function", "function": {"name": "exec", "parameters": {}}}]
+
+    full = profile_provider_call(base, tools)
+
+    names = {c.name for c in full.components}
+    assert "tool_schemas" in names
+    assert "system.base" in names
+    assert full.estimated_prompt_tokens > base_total
+    # base profile is untouched (no tool_schemas, total unchanged).
+    assert base.estimated_prompt_tokens == base_total
+    assert "tool_schemas" not in {c.name for c in base.components}
+
+
+def test_profile_provider_call_counts_current_turn_tool_messages() -> None:
+    base = profile_assembly([("system.base", "You are nanobot.")], [], "ctx", "hi")
+    tools = [{"type": "function", "function": {"name": "exec", "parameters": {}}}]
+
+    full = profile_provider_call(
+        base,
+        tools,
+        extra_messages=[
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "call-1",
+                        "type": "function",
+                        "function": {"name": "exec", "arguments": '{"command":"pwd"}'},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "content": "/tmp/project",
+                "tool_call_id": "call-1",
+                "name": "exec",
+            },
+        ],
+    )
+
+    comps = _by_name(full)
+    assert comps["current.tool_calls"].estimated_tokens > 0
+    assert comps["current.tool_results"].chars == len("/tmp/project")
+
+
+def test_as_trace_dict_serializes_reconciled_profile() -> None:
+    profile = PromptBudgetProfile(
+        components=[
+            PromptBudgetComponent(name="system.base", chars=400, estimated_tokens=100),
+            PromptBudgetComponent(
+                name="tool_schemas",
+                chars=300,
+                estimated_tokens=80,
+                metadata={"tools": [{"name": "exec", "estimated_tokens": 80}]},
+            ),
+        ]
+    )
+    profile.reconcile_with_provider_usage(
+        prompt_tokens=220, completion_tokens=15, total_tokens=235
+    )
+    payload = profile.as_trace_dict()
+
+    assert payload["estimated_prompt_tokens"] == 180
+    assert payload["provider_prompt_tokens"] == 220
+    assert payload["unattributed_tokens"] == 40
+    assert {c["name"] for c in payload["components"]} == {"system.base", "tool_schemas"}
+    tool_component = next(
+        component
+        for component in payload["components"]
+        if component["name"] == "tool_schemas"
+    )
+    assert tool_component["metadata"]["tools"][0]["name"] == "exec"
+    assert payload["rollup"]["system"]["estimated_tokens"] == 100

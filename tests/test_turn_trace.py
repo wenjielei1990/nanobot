@@ -142,7 +142,9 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
         message_id="",
         content="hello trace",
         timestamp=datetime.now(timezone.utc),
-        debug_mode=True, turn_id="turn-1", trace_id="trace-1",
+        debug_mode=True,
+        turn_id="turn-1",
+        trace_id="trace-1",
     )
     collector = TraceCollector(request, enabled=True)
 
@@ -377,7 +379,9 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
         message_id=create_message_uuid(),
         content="hello",
         timestamp=datetime.now(timezone.utc),
-        debug_mode=True, turn_id="turn-2", trace_id="trace-2",
+        debug_mode=True,
+        turn_id="turn-2",
+        trace_id="trace-2",
     )
     collector = TraceCollector(request, enabled=True)
     loop = AgentLoop(
@@ -421,3 +425,135 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
     assert trace.tool_steps[0]["tool_call_id"] == "call-1"
     assert trace.tool_steps[0]["ok"] is True
     assert "echo:hello" in trace.tool_steps[0]["result_preview"]
+
+
+@pytest.mark.asyncio
+async def test_agent_loop_records_prompt_budget_on_each_provider_call(
+    tmp_path: Path,
+) -> None:
+    from nanobot.agent.loop import AgentLoop
+    from nanobot.core.prompt_budget import profile_assembly
+
+    workspace = _make_workspace(tmp_path)
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+    provider.chat_with_retry = AsyncMock(
+        side_effect=[
+            LLMResponse(
+                content=None,
+                tool_calls=[
+                    ToolCallRequest(
+                        id="call-1", name="echo", arguments={"text": "hello"}
+                    )
+                ],
+                finish_reason="tool_calls",
+                usage={
+                    "prompt_tokens": 200,
+                    "completion_tokens": 10,
+                    "total_tokens": 210,
+                },
+            ),
+            LLMResponse(
+                content="done",
+                finish_reason="stop",
+                usage={"input_tokens": 260, "output_tokens": 12},
+            ),
+        ]
+    )
+    tools = ToolRegistry()
+    tools.register(_EchoTool())
+    context_assembler = DefaultContextAssembler(workspace)
+    memory_backend = _FakeMemoryBackend()
+    planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan())
+    request = RuntimeRequest(
+        session_key="cli:direct",
+        channel="cli",
+        sender_id="user",
+        chat_id="direct",
+        message_id=create_message_uuid(),
+        content="hello",
+        timestamp=datetime.now(timezone.utc),
+        debug_mode=True,
+        turn_id="turn-3",
+        trace_id="trace-3",
+    )
+    collector = TraceCollector(request, enabled=True)
+    loop = AgentLoop(
+        provider=provider,
+        llm_options=LLMOptions(model="test-model"),
+        max_iterations=40,
+        context_assembler=context_assembler,
+        query_preflight_pipeline=QueryPreflightPipeline(
+            memory_retrieval_planner=planner,
+            memory_backend=memory_backend,
+            reference_search_planner=DefaultReferenceSearchPlanner(),
+            reference_searcher=DefaultReferenceSearcher(),
+            context_assembler=context_assembler,
+            memory_window=100,
+        ),
+        tools=tools,
+        turn_persistence_pipeline=TurnPersistencePipeline(
+            memory_backend=memory_backend,
+        ),
+    )
+
+    base = profile_assembly([("system.base", "You are nanobot.")], [], "ctx", "hello")
+    await loop._run_agent_loop(
+        [
+            RuntimeMessage(role="system", content="sys"),
+            RuntimeMessage(role="user", message_id=request.message_id, content="hello"),
+        ],
+        trace_collector=collector,
+        base_profile=base,
+    )
+    trace = collector.build()
+
+    assert len(trace.provider_calls) == 2
+    first_budget = trace.provider_calls[0]["prompt_budget"]
+    first_names = {c["name"] for c in first_budget["components"]}
+    second_budget = trace.provider_calls[1]["prompt_budget"]
+    second_names = {c["name"] for c in second_budget["components"]}
+
+    assert "system.base" in first_names
+    assert "current.tool_calls" not in first_names
+    assert "current.tool_results" not in first_names
+
+    assert "current.tool_calls" in second_names
+    assert "current.tool_results" in second_names
+    assert (
+        second_budget["estimated_prompt_tokens"]
+        > first_budget["estimated_prompt_tokens"]
+    )
+    assert second_budget["provider_prompt_tokens"] == 260
+    tool_result = next(
+        c for c in second_budget["components"] if c["name"] == "current.tool_results"
+    )
+    assert tool_result["chars"] > 0
+
+    names = first_names
+    assert "system.base" in names
+    # Tool schemas are added at the provider-call site, not by the assembler.
+    assert "tool_schemas" in names
+    assert (
+        next(c for c in first_budget["components"] if c["name"] == "tool_schemas")[
+            "estimated_tokens"
+        ]
+        > 0
+    )
+    assert first_budget["provider_prompt_tokens"] == 200
+    assert first_budget["unattributed_tokens"] is not None
+
+    # The payload stores only the tool steps appended this turn; the assembled
+    # prefix lives once under assembled_context, not repeated per call.
+    first_payload = trace.provider_calls[0]["provider_payload"]
+    second_payload = trace.provider_calls[1]["provider_payload"]
+    assert first_payload["new_message_count"] == 0
+    assert first_payload["new_messages"] == []
+    assert [message["role"] for message in second_payload["new_messages"]] == [
+        "assistant",
+        "tool",
+    ]
+    assert (
+        second_payload["new_messages"][0]["tool_calls"][0]["function"]["name"] == "echo"
+    )
+    assert second_payload["new_messages"][1]["content"] == "echo:hello"

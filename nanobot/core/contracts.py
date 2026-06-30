@@ -4,9 +4,12 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from nanobot.core.runtime_messages import RuntimeMessage
+
+if TYPE_CHECKING:
+    from nanobot.core.prompt_budget import PromptBudgetProfile
 
 
 class InputMode:
@@ -267,6 +270,21 @@ class ContextAssembler(Protocol):
         reference_snippets: list[ReferenceSnippet] | None = None,
         user_context: UserContext | None = None,
     ) -> list[RuntimeMessage]: ...
+
+    def build_runtime_messages_profiled(
+        self,
+        history: list[dict[str, Any]],
+        current_message: str,
+        current_message_id: str | None = None,
+        skill_names: list[str] | None = None,
+        media: list[str] | None = None,
+        channel: str | None = None,
+        chat_id: str | None = None,
+        external_memory: list[MemoryItem] | None = None,
+        reference_search_plan: ReferenceSearchPlan | None = None,
+        reference_snippets: list[ReferenceSnippet] | None = None,
+        user_context: UserContext | None = None,
+    ) -> tuple[list[RuntimeMessage], "PromptBudgetProfile"]: ...
 
     def add_runtime_tool_result(
         self,

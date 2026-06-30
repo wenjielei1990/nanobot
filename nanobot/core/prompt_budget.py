@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import json
 from collections import defaultdict
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from math import ceil
 from typing import Any, Iterable
 
@@ -93,6 +93,68 @@ def make_component(
     )
 
 
+def _tool_schema_name(tool: dict[str, Any]) -> str:
+    function = tool.get("function")
+    if isinstance(function, dict):
+        name = function.get("name")
+        if isinstance(name, str) and name:
+            return name
+    return "unknown"
+
+
+def _tool_schema_summaries(
+    tool_definitions: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    summaries: list[dict[str, Any]] = []
+    for tool in tool_definitions:
+        serialized = json.dumps(tool, ensure_ascii=False)
+        function = tool.get("function") if isinstance(tool, dict) else None
+        description = ""
+        parameters: Any = None
+        if isinstance(function, dict):
+            description = function.get("description") or ""
+            parameters = function.get("parameters")
+        parameter_chars = (
+            len(json.dumps(parameters, ensure_ascii=False)) if parameters else 0
+        )
+        summaries.append(
+            {
+                "name": _tool_schema_name(tool),
+                "chars": len(serialized),
+                "estimated_tokens": estimate_tokens(serialized, kind="tool_schema"),
+                "description_chars": len(description),
+                "parameter_chars": parameter_chars,
+                "description_preview": description[:120],
+            }
+        )
+    return sorted(summaries, key=lambda item: item["estimated_tokens"], reverse=True)
+
+
+def tool_schemas_component(
+    tool_definitions: list[dict[str, Any]],
+    *,
+    name: str = "tool_schemas",
+) -> PromptBudgetComponent:
+    """Build the tool-schemas component from the provider tool definitions.
+
+    Tool schemas ride along on *every* provider call (the model conditions on
+    them), so they belong in the budget even though the assembler never sees
+    them. They serialize as JSON and pack denser than prose, hence the
+    ``tool_schema`` kind. ``message_count`` is the number of tools advertised.
+    """
+    if not tool_definitions:
+        return PromptBudgetComponent(name=name, chars=0, estimated_tokens=0)
+    serialized = json.dumps(tool_definitions, ensure_ascii=False)
+    tool_summaries = _tool_schema_summaries(tool_definitions)
+    return make_component(
+        name,
+        serialized,
+        kind="tool_schema",
+        message_count=len(tool_definitions),
+        metadata={"tools": tool_summaries},
+    )
+
+
 @dataclass
 class PromptBudgetProfile:
     """Component breakdown of one provider call's prompt.
@@ -108,7 +170,7 @@ class PromptBudgetProfile:
     # provider_prompt_tokens - sum(component estimates): framing overhead +
     # estimation residual. None until reconciled.
     unattributed_tokens: int | None = None
-    # message_id + short preview references; never full message content.
+    # message_id + text references for the largest prompt inputs.
     top_messages: list[dict[str, Any]] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
     estimated_prompt_tokens: int = field(init=False, default=0)
@@ -158,6 +220,31 @@ class PromptBudgetProfile:
                 agg["chars"] += component.chars
         return levels
 
+    def as_trace_dict(self) -> dict[str, Any]:
+        """Serialize the profile for the debug trace (JSON-friendly)."""
+        return {
+            "estimated_prompt_tokens": self.estimated_prompt_tokens,
+            "provider_prompt_tokens": self.provider_prompt_tokens,
+            "provider_completion_tokens": self.provider_completion_tokens,
+            "provider_total_tokens": self.provider_total_tokens,
+            "unattributed_tokens": self.unattributed_tokens,
+            "components": [
+                {
+                    "name": c.name,
+                    "chars": c.chars,
+                    "estimated_tokens": c.estimated_tokens,
+                    "message_count": c.message_count,
+                    "percent_estimated": c.percent_estimated,
+                    "percent": c.percent,
+                    "metadata": c.metadata,
+                }
+                for c in self.components
+            ],
+            "rollup": self.rollup(),
+            "top_messages": self.top_messages,
+            "warnings": self.warnings,
+        }
+
 
 def _text_and_media(content: Any) -> tuple[str, int]:
     """Estimable text + count of non-text (media) blocks from message content.
@@ -198,6 +285,56 @@ def _history_component(message: dict[str, Any]) -> tuple[str, list[str], str]:
     if role == "tool":
         return "history.l1.tool_results", [text], "text"
     return f"history.l1.{role}", [text], "text"
+
+
+def _current_turn_component(message: dict[str, Any]) -> tuple[str, list[str], str]:
+    """Classify one in-flight ReAct message into (component, text pieces, kind)."""
+    role = message.get("role")
+    text, _ = _text_and_media(message.get("content", ""))
+    tool_calls = message.get("tool_calls") or []
+    if role == "assistant" and tool_calls:
+        pieces = [json.dumps(tool_calls, ensure_ascii=False)]
+        if text:
+            pieces.append(text)
+        return "current.tool_calls", pieces, "json"
+    if role == "assistant":
+        return "current.assistant", [text], "text"
+    if role == "tool":
+        return "current.tool_results", [text], "text"
+    if role == "user":
+        return "current.user", [text], "text"
+    return f"current.{role}", [text], "text"
+
+
+def _add_grouped_message_components(
+    components: list[PromptBudgetComponent],
+    records: list[dict[str, Any]],
+    messages: list[dict[str, Any]],
+    classifier: Any,
+) -> None:
+    grouped: dict[str, list[str]] = defaultdict(list)
+    counts: dict[str, int] = defaultdict(int)
+    kinds: dict[str, str] = {}
+    for message in messages:
+        name, pieces, kind = classifier(message)
+        grouped[name].extend(pieces)
+        counts[name] += 1
+        kinds[name] = kind
+        text = "\n".join(pieces)
+        if text:
+            records.append(
+                {
+                    "component": name,
+                    "message_id": message.get("message_id"),
+                    "chars": len(text),
+                    "text": text,
+                    "preview": text[:80],
+                }
+            )
+    for name, pieces in grouped.items():
+        components.append(
+            make_component(name, pieces, kind=kinds[name], message_count=counts[name])
+        )
 
 
 def profile_assembly(
@@ -260,8 +397,48 @@ def profile_assembly(
 
     top = sorted(records, key=lambda r: len(r[2]), reverse=True)[:top_n]
     top_messages = [
-        {"component": comp, "message_id": mid, "chars": len(text), "preview": text[:80]}
+        {
+            "component": comp,
+            "message_id": mid,
+            "chars": len(text),
+            "text": text,
+            "preview": text[:80],
+        }
         for comp, mid, text in top
         if text
     ]
     return PromptBudgetProfile(components=components, top_messages=top_messages)
+
+
+def profile_provider_call(
+    base: PromptBudgetProfile,
+    tool_definitions: list[dict[str, Any]],
+    *,
+    extra_messages: list[dict[str, Any]] | None = None,
+    top_n: int = 5,
+) -> PromptBudgetProfile:
+    """Extend an assembly profile with the tool schemas sent on the call.
+
+    The assembler profiles the prompt it built (system + history + current); the
+    provider call adds the tool schemas. Later ReAct iterations can also pass
+    ``extra_messages`` for assistant tool-call messages and tool results appended
+    during the current turn.
+
+    This returns a fresh profile so the base (per-turn) profile stays a clean
+    record of the assembled context. Reconcile the result with provider usage to
+    surface ``unattributed_tokens``.
+    """
+    components = [replace(c) for c in base.components]
+    top_messages = [dict(message) for message in base.top_messages]
+    if extra_messages:
+        _add_grouped_message_components(
+            components, top_messages, extra_messages, _current_turn_component
+        )
+    components.append(tool_schemas_component(tool_definitions))
+    top_messages = sorted(
+        top_messages, key=lambda message: message.get("chars", 0), reverse=True
+    )[:top_n]
+    return PromptBudgetProfile(
+        components=components,
+        top_messages=top_messages,
+    )

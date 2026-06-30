@@ -29,6 +29,7 @@ from nanobot.core.contracts import (
     ContextAssembler,
     LLMOptions,
 )
+from nanobot.core.prompt_budget import PromptBudgetProfile, profile_provider_call
 from nanobot.core.runtime_events import RuntimeEvent
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.core.runtime_request import RuntimeRequest
@@ -89,6 +90,7 @@ class AgentLoop:
         initial_messages: list[RuntimeMessage],
         on_progress: Callable[..., Awaitable[None]] | None = None,
         trace_collector: "TraceCollector | None" = None,
+        base_profile: PromptBudgetProfile | None = None,
     ) -> tuple[str | None, list[str], list[RuntimeMessage]]:
         """Run the internal ReAct loop until completion or iteration cap.
 
@@ -101,6 +103,7 @@ class AgentLoop:
         final_content = None
         tools_used: list[str] = []
         tool_definitions = self.tools.get_definitions()
+        initial_message_count = len(initial_messages)
 
         while iteration < self.max_iterations:
             iteration += 1
@@ -109,12 +112,34 @@ class AgentLoop:
                 messages, tool_definitions
             )
             if trace_collector is not None:
+                # Only the tool steps appended this turn are new for the trace;
+                # the assembled prefix is already stored once in preflight.
+                new_messages = MessageNormalizer.to_message_dicts(
+                    messages[initial_message_count:]
+                )
+                prompt_budget = None
+                if base_profile is not None:
+                    prompt_budget = profile_provider_call(
+                        base_profile,
+                        tool_definitions,
+                        extra_messages=new_messages,
+                    )
+                    usage = dict(getattr(response, "usage", None) or {})
+                    prompt_budget.reconcile_with_provider_usage(
+                        prompt_tokens=usage.get("prompt_tokens")
+                        or usage.get("input_tokens"),
+                        completion_tokens=usage.get("completion_tokens")
+                        or usage.get("output_tokens"),
+                        total_tokens=usage.get("total_tokens"),
+                    )
                 self._record_provider_trace(
                     trace_collector,
                     iteration,
                     tool_definitions,
                     response,
                     provider_latency_ms,
+                    new_messages,
+                    prompt_budget,
                 )
 
             if response.has_tool_calls:
@@ -180,6 +205,8 @@ class AgentLoop:
         tool_definitions: list[dict[str, object]],
         response: Any,
         latency_ms: float,
+        new_messages: list[dict[str, Any]],
+        prompt_budget: PromptBudgetProfile | None = None,
     ) -> None:
         trace_collector.record_provider_call(
             iteration=iteration,
@@ -191,6 +218,8 @@ class AgentLoop:
             tool_count=len(tool_definitions),
             response=response,
             latency_ms=latency_ms,
+            new_messages=new_messages,
+            prompt_budget=prompt_budget.as_trace_dict() if prompt_budget else None,
         )
 
     @staticmethod
@@ -368,6 +397,7 @@ class AgentLoop:
             prepared_turn.runtime_messages,
             on_progress=on_progress,
             trace_collector=trace_collector,
+            base_profile=prepared_turn.prompt_budget,
         )
 
         if final_content is None and not is_system:
