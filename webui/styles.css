@@ -1227,6 +1227,7 @@ body {
 }
 
 .provider-call-payload,
+.provider-call-usage,
 .provider-call-raw {
   padding: 9px 10px;
   border: 1px solid rgba(62, 48, 31, 0.08);
@@ -1235,6 +1236,7 @@ body {
 }
 
 .provider-call-payload summary,
+.provider-call-usage summary,
 .provider-call-raw summary {
   cursor: pointer;
   color: var(--muted);
@@ -1250,6 +1252,7 @@ body {
   line-height: 1.45;
 }
 
+.provider-call-usage .debug-json,
 .provider-call-raw .debug-json {
   margin-top: 10px;
 }

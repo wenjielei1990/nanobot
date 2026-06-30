@@ -253,6 +253,7 @@ class TraceCollector:
             "latency_ms": round(latency_ms, 2),
             "finish_reason": response.finish_reason,
             "usage": dict(response.usage),
+            "usage_normalized": dict(response.usage_normalized),
             "tool_call_count": len(response.tool_calls),
             "tool_call_names": [tool_call.name for tool_call in response.tool_calls],
             "content_preview": _preview_text(response.content or ""),

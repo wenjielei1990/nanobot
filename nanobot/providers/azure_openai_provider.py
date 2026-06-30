@@ -9,7 +9,13 @@ from urllib.parse import urljoin
 import httpx
 import json_repair
 
-from nanobot.providers.base import LLMProvider, LLMResponse, ToolCallRequest
+from nanobot.providers.base import (
+    LLMProvider,
+    LLMResponse,
+    ToolCallRequest,
+    normalize_usage,
+    usage_to_dict,
+)
 
 _AZURE_MSG_KEYS = frozenset({"role", "content", "tool_calls", "tool_call_id", "name"})
 
@@ -190,14 +196,7 @@ class AzureOpenAIProvider(LLMProvider):
                         )
                     )
 
-            usage = {}
-            if response.get("usage"):
-                usage_data = response["usage"]
-                usage = {
-                    "prompt_tokens": usage_data.get("prompt_tokens", 0),
-                    "completion_tokens": usage_data.get("completion_tokens", 0),
-                    "total_tokens": usage_data.get("total_tokens", 0),
-                }
+            usage = usage_to_dict(response.get("usage"))
 
             reasoning_content = message.get("reasoning_content") or None
 
@@ -206,6 +205,7 @@ class AzureOpenAIProvider(LLMProvider):
                 tool_calls=tool_calls,
                 finish_reason=choice.get("finish_reason", "stop"),
                 usage=usage,
+                usage_normalized=normalize_usage(usage),
                 reasoning_content=reasoning_content,
             )
 

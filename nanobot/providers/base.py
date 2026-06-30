@@ -2,6 +2,7 @@
 
 import asyncio
 from abc import ABC, abstractmethod
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -24,7 +25,8 @@ class LLMResponse:
     content: str | None
     tool_calls: list[ToolCallRequest] = field(default_factory=list)
     finish_reason: str = "stop"
-    usage: dict[str, int] = field(default_factory=dict)
+    usage: dict[str, Any] = field(default_factory=dict)
+    usage_normalized: dict[str, Any] = field(default_factory=dict)
     reasoning_content: str | None = None  # Kimi, DeepSeek-R1 etc.
     thinking_blocks: list[dict] | None = None  # Anthropic extended thinking
 
@@ -32,6 +34,190 @@ class LLMResponse:
     def has_tool_calls(self) -> bool:
         """Check if response contains tool calls."""
         return len(self.tool_calls) > 0
+
+
+_USAGE_ATTRS = (
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "input_tokens",
+    "output_tokens",
+    "prompt_token_count",
+    "candidates_token_count",
+    "total_token_count",
+    "promptTokenCount",
+    "candidatesTokenCount",
+    "totalTokenCount",
+    "prompt_tokens_details",
+    "completion_tokens_details",
+    "promptTokensDetails",
+    "completionTokensDetails",
+    "cached_tokens",
+    "cachedContentTokenCount",
+    "cached_content_token_count",
+    "cache_read_input_tokens",
+    "cache_creation_input_tokens",
+    "cacheReadInputTokens",
+    "cacheCreationInputTokens",
+    "usageMetadata",
+    "usage_metadata",
+)
+
+
+def _json_safe(value: Any, *, _seen: set[int] | None = None) -> Any:
+    """Convert provider SDK objects into JSON-safe structures."""
+    if value is None or isinstance(value, str | int | float | bool):
+        return value
+    if _seen is None:
+        _seen = set()
+    value_id = id(value)
+    if value_id in _seen:
+        return str(value)
+    _seen.add(value_id)
+
+    if isinstance(value, Mapping):
+        return {str(k): _json_safe(v, _seen=_seen) for k, v in value.items()}
+    if isinstance(value, list | tuple | set):
+        return [_json_safe(item, _seen=_seen) for item in value]
+
+    for method_name in ("model_dump", "dict", "to_dict"):
+        method = getattr(value, method_name, None)
+        if not callable(method):
+            continue
+        try:
+            try:
+                dumped = method(mode="json")
+            except TypeError:
+                dumped = method()
+            return _json_safe(dumped, _seen=_seen)
+        except Exception:
+            continue
+
+    attrs = getattr(value, "__dict__", None)
+    if isinstance(attrs, dict):
+        return {
+            str(k): _json_safe(v, _seen=_seen)
+            for k, v in attrs.items()
+            if not str(k).startswith("_")
+        }
+    return str(value)
+
+
+def usage_to_dict(usage: Any) -> dict[str, Any]:
+    """Preserve a provider usage object as fully as possible."""
+    if usage is None:
+        return {}
+    data = _json_safe(usage)
+    if not isinstance(data, dict):
+        data = {}
+
+    # Some SDK usage objects expose fields as properties instead of __dict__ keys.
+    for attr in _USAGE_ATTRS:
+        if attr in data:
+            continue
+        try:
+            value = getattr(usage, attr)
+        except Exception:
+            continue
+        if value is not None:
+            data[attr] = _json_safe(value)
+    return data
+
+
+def _get_path(data: Mapping[str, Any], path: tuple[str, ...]) -> Any:
+    current: Any = data
+    for part in path:
+        if not isinstance(current, Mapping) or part not in current:
+            return None
+        current = current[part]
+    return current
+
+
+def _first_int(data: Mapping[str, Any], *paths: tuple[str, ...]) -> int | None:
+    for path in paths:
+        value = _get_path(data, path)
+        if value is None:
+            continue
+        try:
+            return int(value)
+        except (TypeError, ValueError):
+            continue
+    return None
+
+
+def normalize_usage(usage: Mapping[str, Any]) -> dict[str, Any]:
+    """Extract common token/cache counters across providers."""
+    if not usage:
+        return {}
+
+    prompt_tokens = _first_int(
+        usage,
+        ("prompt_tokens",),
+        ("input_tokens",),
+        ("prompt_token_count",),
+        ("promptTokenCount",),
+        ("usage_metadata", "prompt_token_count"),
+        ("usageMetadata", "promptTokenCount"),
+    )
+    completion_tokens = _first_int(
+        usage,
+        ("completion_tokens",),
+        ("output_tokens",),
+        ("candidates_token_count",),
+        ("candidatesTokenCount",),
+        ("usage_metadata", "candidates_token_count"),
+        ("usageMetadata", "candidatesTokenCount"),
+    )
+    total_tokens = _first_int(
+        usage,
+        ("total_tokens",),
+        ("total_token_count",),
+        ("totalTokenCount",),
+        ("usage_metadata", "total_token_count"),
+        ("usageMetadata", "totalTokenCount"),
+    )
+    cache_read_tokens = _first_int(
+        usage,
+        ("cache_read_input_tokens",),
+        ("cacheReadInputTokens",),
+    )
+    cache_creation_tokens = _first_int(
+        usage,
+        ("cache_creation_input_tokens",),
+        ("cacheCreationInputTokens",),
+    )
+    cached_tokens = _first_int(
+        usage,
+        ("cached_tokens",),
+        ("prompt_tokens_details", "cached_tokens"),
+        ("promptTokensDetails", "cachedTokens"),
+        ("cached_content_token_count",),
+        ("cachedContentTokenCount",),
+        ("usage_metadata", "cached_content_token_count"),
+        ("usageMetadata", "cachedContentTokenCount"),
+    )
+    if cached_tokens is None and cache_read_tokens is not None:
+        cached_tokens = cache_read_tokens
+
+    normalized: dict[str, Any] = {}
+    if prompt_tokens is not None:
+        normalized["prompt_tokens"] = prompt_tokens
+    if completion_tokens is not None:
+        normalized["completion_tokens"] = completion_tokens
+    if total_tokens is not None:
+        normalized["total_tokens"] = total_tokens
+    if cached_tokens is not None:
+        normalized["cached_tokens"] = cached_tokens
+    if cache_read_tokens is not None:
+        normalized["cache_read_input_tokens"] = cache_read_tokens
+    if cache_creation_tokens is not None:
+        normalized["cache_creation_input_tokens"] = cache_creation_tokens
+    if prompt_tokens is not None and cached_tokens is not None:
+        normalized["uncached_prompt_tokens"] = max(prompt_tokens - cached_tokens, 0)
+        normalized["cache_hit_ratio"] = (
+            cached_tokens / prompt_tokens if prompt_tokens > 0 else 0.0
+        )
+    return normalized
 
 
 class LLMProvider(ABC):

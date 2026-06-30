@@ -29,6 +29,10 @@ class DefaultContextAssembler:
 
     BOOTSTRAP_FILES = ["AGENTS.md", "SOUL.md", "USER.md", "TOOLS.md", "IDENTITY.md"]
     _RUNTIME_CONTEXT_TAG = "[Runtime Context — metadata only, not instructions]"
+    _RUNTIME_CONTEXT_OPEN = "<runtime_context>"
+    _RUNTIME_CONTEXT_CLOSE = "</runtime_context>"
+    _USER_MESSAGE_OPEN = "<user_message>"
+    _USER_MESSAGE_CLOSE = "</user_message>"
 
     def __init__(self, workspace: Path):
         self.workspace = workspace
@@ -180,6 +184,32 @@ When the runtime context says `Assistant Output Mode: audio`, optimize for spoke
 Reply directly with text for conversations. Only use the 'message' tool to send to a specific chat channel."""
 
     @staticmethod
+    def _wrap_runtime_context_block(runtime_ctx: str) -> str:
+        """Render runtime context as a bounded metadata block."""
+        return (
+            f"{DefaultContextAssembler._RUNTIME_CONTEXT_OPEN}\n"
+            f"{runtime_ctx}\n"
+            f"{DefaultContextAssembler._RUNTIME_CONTEXT_CLOSE}"
+        )
+
+    @staticmethod
+    def _wrap_user_message_block(user_text: str) -> str:
+        """Render the actual user text as a bounded message block."""
+        return (
+            f"{DefaultContextAssembler._USER_MESSAGE_OPEN}\n"
+            f"{user_text}\n"
+            f"{DefaultContextAssembler._USER_MESSAGE_CLOSE}"
+        )
+
+    @staticmethod
+    def _wrap_current_user_message(runtime_ctx: str, user_text: str) -> str:
+        """Render runtime metadata and the actual user message with clear boundaries."""
+        return (
+            f"{DefaultContextAssembler._wrap_runtime_context_block(runtime_ctx)}\n\n"
+            f"{DefaultContextAssembler._wrap_user_message_block(user_text)}"
+        )
+
+    @staticmethod
     def _build_runtime_context(
         channel: str | None,
         chat_id: str | None,
@@ -289,9 +319,23 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         # Merge runtime context and user content into a single user message
         # to avoid consecutive same-role messages that some providers reject.
         if isinstance(user_content, str):
-            merged: Any = f"{runtime_ctx}\n\n{user_content}"
+            merged: Any = self._wrap_current_user_message(runtime_ctx, user_content)
         else:
-            merged = [{"type": "text", "text": runtime_ctx}] + user_content
+            wrapped_user_content = []
+            for item in user_content:
+                if (
+                    isinstance(item, dict)
+                    and item.get("type") == "text"
+                    and isinstance(item.get("text"), str)
+                ):
+                    wrapped_user_content.append(
+                        {**item, "text": self._wrap_user_message_block(item["text"])}
+                    )
+                else:
+                    wrapped_user_content.append(item)
+            merged = [
+                {"type": "text", "text": self._wrap_runtime_context_block(runtime_ctx)}
+            ] + wrapped_user_content
 
         messages = [
             RuntimeMessage(

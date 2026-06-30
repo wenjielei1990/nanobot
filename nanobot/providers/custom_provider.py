@@ -8,7 +8,13 @@ from typing import Any
 import json_repair
 from openai import AsyncOpenAI
 
-from nanobot.providers.base import LLMProvider, LLMResponse, ToolCallRequest
+from nanobot.providers.base import (
+    LLMProvider,
+    LLMResponse,
+    ToolCallRequest,
+    normalize_usage,
+    usage_to_dict,
+)
 
 
 class CustomProvider(LLMProvider):
@@ -69,18 +75,13 @@ class CustomProvider(LLMProvider):
             )
             for tc in (msg.tool_calls or [])
         ]
-        u = response.usage
+        usage = usage_to_dict(response.usage)
         return LLMResponse(
             content=msg.content,
             tool_calls=tool_calls,
             finish_reason=choice.finish_reason or "stop",
-            usage={
-                "prompt_tokens": u.prompt_tokens,
-                "completion_tokens": u.completion_tokens,
-                "total_tokens": u.total_tokens,
-            }
-            if u
-            else {},
+            usage=usage,
+            usage_normalized=normalize_usage(usage),
             reasoning_content=getattr(msg, "reasoning_content", None) or None,
         )
 

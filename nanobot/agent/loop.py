@@ -125,6 +125,7 @@ class AgentLoop:
                         extra_messages=new_messages,
                     )
                     usage = dict(getattr(response, "usage", None) or {})
+                    usage.update(dict(getattr(response, "usage_normalized", None) or {}))
                     prompt_budget.reconcile_with_provider_usage(
                         prompt_tokens=usage.get("prompt_tokens")
                         or usage.get("input_tokens"),

@@ -20,6 +20,11 @@ _RUNTIME_MESSAGE_KNOWN_KEYS = {
     "thinking_blocks",
 }
 
+_RUNTIME_CONTEXT_OPEN = "<runtime_context>"
+_RUNTIME_CONTEXT_CLOSE = "</runtime_context>"
+_USER_MESSAGE_OPEN = "<user_message>"
+_USER_MESSAGE_CLOSE = "</user_message>"
+
 
 @dataclass
 class RuntimeMessage:
@@ -210,6 +215,40 @@ class MessageNormalizer:
         return entry
 
     @classmethod
+    def _extract_between_tags(
+        cls,
+        content: str,
+        *,
+        open_tag: str,
+        close_tag: str,
+    ) -> str | None:
+        start = content.find(open_tag)
+        if start < 0:
+            return None
+        body_start = start + len(open_tag)
+        end = content.find(close_tag, body_start)
+        if end < 0:
+            return None
+        return content[body_start:end].strip()
+
+    @classmethod
+    def _extract_structured_user_message(cls, content: str) -> str | None:
+        return cls._extract_between_tags(
+            content,
+            open_tag=_USER_MESSAGE_OPEN,
+            close_tag=_USER_MESSAGE_CLOSE,
+        )
+
+    @classmethod
+    def _is_structured_runtime_context(cls, content: str, runtime_context_tag: str) -> bool:
+        runtime_context = cls._extract_between_tags(
+            content,
+            open_tag=_RUNTIME_CONTEXT_OPEN,
+            close_tag=_RUNTIME_CONTEXT_CLOSE,
+        )
+        return bool(runtime_context and runtime_context.startswith(runtime_context_tag))
+
+    @classmethod
     def _normalize_content_for_session(
         cls,
         message: RuntimeMessage,
@@ -227,6 +266,9 @@ class MessageNormalizer:
         if message.role != "user":
             return content
         if isinstance(content, str):
+            structured_user_message = cls._extract_structured_user_message(content)
+            if structured_user_message is not None:
+                return structured_user_message or _SKIP_ENTRY
             if content.startswith(runtime_context_tag):
                 parts = content.split("\n\n", 1)
                 if len(parts) > 1 and parts[1].strip():
@@ -241,9 +283,23 @@ class MessageNormalizer:
                     if (
                         item_type == "text"
                         and isinstance(item.get("text"), str)
-                        and item["text"].startswith(runtime_context_tag)
+                        and (
+                            item["text"].startswith(runtime_context_tag)
+                            or cls._is_structured_runtime_context(
+                                item["text"], runtime_context_tag
+                            )
+                        )
                     ):
                         continue
+                    if item_type == "text" and isinstance(item.get("text"), str):
+                        structured_user_message = cls._extract_structured_user_message(
+                            item["text"]
+                        )
+                        if structured_user_message is not None:
+                            filtered.append(
+                                {**item, "text": structured_user_message}
+                            )
+                            continue
                     image_url = item.get("image_url")
                     if (
                         item_type == "image_url"

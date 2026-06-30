@@ -59,11 +59,15 @@ def test_runtime_context_is_separate_untrusted_user_message(tmp_path) -> None:
     assert messages[-1].role == "user"
     user_content = messages[-1].content
     assert isinstance(user_content, str)
+    assert "<runtime_context>" in user_content
+    assert "</runtime_context>" in user_content
+    assert "<user_message>" in user_content
+    assert "</user_message>" in user_content
     assert DefaultContextAssembler._RUNTIME_CONTEXT_TAG in user_content
     assert "Current Time:" in user_content
     assert "Channel: cli" in user_content
     assert "Chat ID: direct" in user_content
-    assert "Return exactly: OK" in user_content
+    assert "<user_message>\nReturn exactly: OK\n</user_message>" in user_content
 
 
 def test_default_context_assembler_runtime_context_format_is_stable(tmp_path) -> None:
