@@ -44,6 +44,8 @@ class TurnCompressionTrace:
     raw_llm_output: str = ""
     # Memory items parsed from raw_llm_output and written to the store.
     produced_items: list[dict[str, Any]] = field(default_factory=list)
+    # Candidate items parsed from raw_llm_output but dropped by write filters.
+    filtered_items: list[dict[str, Any]] = field(default_factory=list)
 
     # Metadata --------------------------------------------------------------
 

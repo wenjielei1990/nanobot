@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import re
 import time
-from dataclasses import dataclass
+import unicodedata
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 import json_repair
@@ -31,6 +33,16 @@ Within each section, items are in chronological order (earliest first).
 - Each fact must be a standalone sentence or two — no pronouns without referents.
 - Focus on decisions, preferences, facts, and important context.
 - Skip small talk and transient details.
+- Do not extract current-state facts that quickly become stale, such as:
+  current weather, current temperature, current traffic, current time/date, or
+  "the user asked about the weather/time".
+- Do not extract tool/process notes such as "the assistant can use the weather
+  skill" or "the assistant called a tool".
+- Good examples to keep: user preferences, durable personal facts, decisions,
+  project plans, recurring routines, and stable requirements.
+- Bad examples to skip: "Santa Clara is currently sunny and 66°F", "It is now
+  2:50 PM", "The user requested the weather for Santa Clara", "The assistant
+  can use the weather skill".
 - USER (voice/STT) means the user's message was transcribed from speech and \
 may contain recognition errors; infer intent from context when extracting facts.
 - If [Subsequent turns] are present, check them before finalising each fact: \
@@ -99,6 +111,96 @@ def _parse_memory_items(content: str) -> list[tuple[str, list[str]]]:
         return result
     except Exception:
         return []
+
+
+def _normalize_memory_text(text: str) -> str:
+    """Normalize candidate text for conservative rule-based filtering."""
+    normalized = unicodedata.normalize("NFKC", text).strip().lower()
+    return re.sub(r"\s+", " ", normalized)
+
+
+def _classify_memory_candidate(text: str) -> str | None:
+    """Return a drop reason if a candidate is not worth long-term memory.
+
+    This guardrail intentionally catches only high-confidence low-value memories.
+    False negatives are acceptable because retrieval filters can still down-rank
+    weak items; false positives are riskier because they prevent durable memory
+    from being written at all.
+    """
+    t = _normalize_memory_text(text)
+    if not t:
+        return "empty"
+
+    # Durability override: standing preferences / routines are durable even when
+    # they mention weather/time/etc. Keep them regardless of the drop rules below
+    # (biases toward keeping, per this function's contract).
+    if re.search(
+        r"\b(always|never|every|each|daily|usually|prefers?|default)\b"
+        r"|每天|每次|总是|从不|默认|偏好|习惯",
+        t,
+    ):
+        return None
+
+    if re.search(r"\bassistant\b.*\b(can|could|will|should|called|used)\b.*\b(skill|tool)\b", t):
+        return "assistant_tool_process"
+    if re.search(r"(助手|agent).*(可以|能够|会|需要|调用|使用).*(skill|工具|天气技能)", t):
+        return "assistant_tool_process"
+
+    if re.search(
+        r"\buser\b.*\b(asked|requested|queried)\b.*"
+        r"\b(weather|forecast|temperature|current time|time|date)\b",
+        t,
+    ):
+        return "low_value_request_meta"
+    if re.search(r"(用户|user).*(问|询问|请求|查询).*(天气|气温|温度|几点|当前时间|现在时间|日期|星期)", t):
+        return "low_value_request_meta"
+
+    current_cue = re.search(r"(现在|当前|目前|今天|此刻|\bcurrent\b|\bcurrently\b|\bnow\b|\btoday\b)", t)
+
+    time_fact = re.search(
+        r"(几点|时间|日期|星期|上午|下午|晚上|凌晨|\bpdt\b|\butc\b"
+        r"|\b\d{1,2}(?::\d{2})?\s*[ap]m\b)",  # am/pm only as a clock marker (digit-adjacent)
+        t,
+    )
+    if current_cue and time_fact:
+        return "current_time_or_date"
+
+    weather_fact = re.search(
+        r"(天气|气温|温度|晴|多云|阴天|下雨|降雨|降水|华氏|摄氏|"
+        r"°f|°c|weather|forecast|temperature|rain|sunny|cloudy)",
+        t,
+    )
+    temperature_value = re.search(
+        r"\b\d+(?:\.\d+)?\s*(?:°f|°c|f\b|c\b|华氏|摄氏)", t
+    )
+    if weather_fact and (current_cue or temperature_value):
+        return "current_weather"
+
+    if current_cue and re.search(r"(交通|堵车|路况|通勤|traffic|commute)", t):
+        return "current_traffic"
+
+    return None
+
+
+def _filter_memory_candidates(
+    memory_items: list[tuple[str, list[str]]],
+) -> tuple[list[tuple[str, list[str]]], list[dict[str, Any]]]:
+    """Split parsed memory candidates into kept and filtered items."""
+    kept: list[tuple[str, list[str]]] = []
+    filtered: list[dict[str, Any]] = []
+    for text, citations in memory_items:
+        drop_reason = _classify_memory_candidate(text)
+        if drop_reason:
+            filtered.append(
+                {
+                    "text": text,
+                    "citations": citations,
+                    "drop_reason": drop_reason,
+                }
+            )
+            continue
+        kept.append((text, citations))
+    return kept, filtered
 
 
 def _dedup_refs(refs: list[LineageRef]) -> list[LineageRef]:
@@ -204,6 +306,7 @@ class CompressResult:
     raw_llm_output: str
     produced_items: list[dict[str, Any]]  # [{"text": ..., "citations": [...]}]
     latency_ms: float
+    filtered_items: list[dict[str, Any]] = field(default_factory=list)
     error: str | None = None
 
 
@@ -268,6 +371,7 @@ class MemstoreCompressor:
                 prompt_messages=prompt_messages,
                 raw_llm_output="",
                 produced_items=[],
+                filtered_items=[],
                 latency_ms=latency_ms,
                 error=str(exc),
             )
@@ -283,6 +387,8 @@ class MemstoreCompressor:
             memory_items = [
                 (text, citations) for text, citations in memory_items if citations
             ]
+
+        memory_items, filtered_items = _filter_memory_candidates(memory_items)
 
         produced = [
             {"text": text, "citations": citations} for text, citations in memory_items
@@ -316,6 +422,7 @@ class MemstoreCompressor:
                     prompt_messages=prompt_messages,
                     raw_llm_output=raw_output,
                     produced_items=produced,
+                    filtered_items=filtered_items,
                     latency_ms=latency_ms,
                     error=str(exc),
                 )
@@ -331,5 +438,6 @@ class MemstoreCompressor:
             prompt_messages=prompt_messages,
             raw_llm_output=raw_output,
             produced_items=produced,
+            filtered_items=filtered_items,
             latency_ms=latency_ms,
         )

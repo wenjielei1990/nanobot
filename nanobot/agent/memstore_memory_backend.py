@@ -409,6 +409,7 @@ class MemstoreMemoryBackend:
         trace.prompt_messages = result.prompt_messages
         trace.raw_llm_output = result.raw_llm_output
         trace.produced_items = result.produced_items
+        trace.filtered_items = result.filtered_items
         trace.latency_ms = result.latency_ms
         trace.success = result.success
         trace.error = result.error
