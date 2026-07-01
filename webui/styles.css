@@ -1205,6 +1205,44 @@ body {
   gap: 8px;
 }
 
+.routing-decision {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.routing-detail-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border: 1px solid rgba(62, 48, 31, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.38);
+}
+
+.routing-detail-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 0.28fr) minmax(0, 1fr);
+  gap: 10px;
+  align-items: start;
+}
+
+.routing-detail-label {
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.68rem;
+  text-transform: uppercase;
+}
+
+.routing-detail-value {
+  min-width: 0;
+  color: var(--ink);
+  font-size: 0.8rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .provider-call-tool-names,
 .provider-call-content-preview {
   padding: 9px 10px;

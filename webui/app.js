@@ -75,6 +75,7 @@ const compressionTracesBySession = {};
 const compressionTraceDetailById = {};
 const debugSectionViewModes = {
   Request: "raw",
+  Routing: "rendered",
   Preflight: "raw",
   "Assembled Context": "raw",
   "Provider Calls": "rendered",
@@ -84,9 +85,10 @@ const debugSectionViewModes = {
 };
 const debugSectionOpenStates = {
   Request: false,
+  Routing: false,
   Preflight: false,
   "Assembled Context": false,
-  "Provider Calls": true,
+  "Provider Calls": false,
   "Tool Steps": false,
   "Final Event": false,
   Errors: false,
@@ -94,6 +96,8 @@ const debugSectionOpenStates = {
 const debugSectionDescriptions = {
   Request:
     "The normalized inbound request for this turn, before preflight planning and model context assembly.",
+  Routing:
+    "Stage-0 runtime router decision. Direct-local turns may execute here and skip preflight, provider calls, and tools.",
   Preflight:
     "The query-preflight stage output: history snapshot, memory planning, external memory fetches, and timing metadata.",
   "Assembled Context":
@@ -2049,7 +2053,102 @@ function renderProviderCalls(providerCalls) {
   return wrapper;
 }
 
+function renderRoutingDecision(payload) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "routing-decision";
+
+  const routing = payload?.routing || null;
+  const finalEvent = payload?.final_event || null;
+  if (!routing) {
+    const empty = document.createElement("p");
+    empty.className = "debug-panel-note";
+    empty.textContent =
+      "No Stage-0 routing decision was recorded for this trace.";
+    wrapper.appendChild(empty);
+    return wrapper;
+  }
+
+  const metrics = document.createElement("div");
+  metrics.className = "provider-call-metrics";
+  metrics.appendChild(
+    renderPromptBudgetMetric("Path", routing.path || "-", "Selected runtime path."),
+  );
+  metrics.appendChild(
+    renderPromptBudgetMetric("Mode", routing.mode || "-", "Router execution mode."),
+  );
+  metrics.appendChild(
+    renderPromptBudgetMetric(
+      "Executed",
+      routing.executed ? "yes" : "no",
+      "Whether this route produced the final answer without falling through.",
+    ),
+  );
+  metrics.appendChild(
+    renderPromptBudgetMetric(
+      "Latency",
+      formatLatencyMs(routing.latency_ms),
+      "Time spent making the routing decision.",
+    ),
+  );
+  metrics.appendChild(
+    renderPromptBudgetMetric(
+      "Intents",
+      Array.isArray(routing.intents) && routing.intents.length
+        ? routing.intents.join(", ")
+        : "-",
+      "Intent labels matched by the router.",
+    ),
+  );
+  metrics.appendChild(
+    renderPromptBudgetMetric(
+      "Version",
+      routing.rule_engine_version ?? "-",
+      "Rule engine version that produced this decision.",
+    ),
+  );
+  wrapper.appendChild(metrics);
+
+  const detailRows = [
+    ["Normalized text", routing.normalized_text],
+    ["Matched rules", routing.matched_rules],
+    ["Reasons", routing.reasons],
+    ["Blocked reasons", routing.blocked_reasons],
+    ["Route ID", routing.route_id],
+  ];
+  if (finalEvent?.content) {
+    detailRows.unshift(["Final answer", finalEvent.content]);
+  }
+
+  const details = document.createElement("div");
+  details.className = "routing-detail-list";
+  for (const [label, value] of detailRows) {
+    const row = document.createElement("div");
+    row.className = "routing-detail-row";
+
+    const labelNode = document.createElement("span");
+    labelNode.className = "routing-detail-label";
+    labelNode.textContent = label;
+    row.appendChild(labelNode);
+
+    const valueNode = document.createElement("span");
+    valueNode.className = "routing-detail-value";
+    if (Array.isArray(value)) {
+      valueNode.textContent = value.length ? value.join(", ") : "-";
+    } else {
+      valueNode.textContent = value || "-";
+    }
+    row.appendChild(valueNode);
+    details.appendChild(row);
+  }
+  wrapper.appendChild(details);
+
+  return wrapper;
+}
+
 function renderDebugSectionBody(title, payload) {
+  if (title === "Routing") {
+    return renderRoutingDecision(payload);
+  }
   if (title === "Provider Calls") {
     return renderProviderCalls(payload);
   }
@@ -2176,6 +2275,10 @@ function renderDebugPanel() {
   );
   const sections = [
     ["Request", trace.request || {}],
+    [
+      "Routing",
+      { routing: trace.routing || null, final_event: trace.final_event || null },
+    ],
     ["Preflight", trace.preflight || {}],
     ["Assembled Context", trace.assembled_context || {}],
     ["Provider Calls", trace.provider_calls || []],
