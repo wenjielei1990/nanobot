@@ -291,6 +291,82 @@ def test_query_preflight_pipeline_auto_skips_memory_for_voice_turn(
     ]
 
 
+def test_query_preflight_pipeline_auto_skips_memory_for_current_weather(
+    tmp_path: Path,
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_l3", top_k=3))
+    backend = _FakeMemoryBackend(items=[MemoryItem(text="old weather should not load")])
+    pipeline = QueryPreflightPipeline(
+        memory_retrieval_planner=planner,
+        memory_backend=backend,
+        reference_search_planner=DefaultReferenceSearchPlanner(),
+        reference_searcher=_FakeReferenceSearcher(),
+        context_assembler=DefaultContextAssembler(workspace),
+        memory_window=20,
+        memory_search="auto",
+    )
+    request = RuntimeRequest(
+        session_key="web:main",
+        channel="ws",
+        sender_id="user",
+        chat_id="main",
+        message_id="",
+        content="天气怎么样？",
+        timestamp=datetime.now(timezone.utc),
+    )
+
+    prepared = pipeline.prepare(request=request)
+
+    assert planner.calls == []
+    assert backend.calls == []
+    assert prepared.query_sketch is not None
+    assert prepared.query_sketch.knowledge_scope == "external"
+    assert prepared.query_sketch.view_hint == "current"
+    assert prepared.query_sketch.external_fact_kind == "weather"
+    assert prepared.memory_retrieval_plan is None
+    assert prepared.external_memory == []
+    assert "old weather should not load" not in prepared.runtime_messages[0].content
+    assert prepared.trace.memory_search_mode == "auto"
+    assert prepared.trace.memory_search_skipped_reason == "external_current_fact"
+    assert prepared.trace.external_memory_count == 0
+
+
+def test_query_preflight_pipeline_always_runs_memory_for_current_weather(
+    tmp_path: Path,
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_l3", top_k=3))
+    backend = _FakeMemoryBackend(items=[MemoryItem(text="weather preference")])
+    pipeline = QueryPreflightPipeline(
+        memory_retrieval_planner=planner,
+        memory_backend=backend,
+        reference_search_planner=DefaultReferenceSearchPlanner(),
+        reference_searcher=_FakeReferenceSearcher(),
+        context_assembler=DefaultContextAssembler(workspace),
+        memory_window=20,
+        memory_search="always",
+    )
+    request = RuntimeRequest(
+        session_key="web:main",
+        channel="ws",
+        sender_id="user",
+        chat_id="main",
+        message_id="",
+        content="天气怎么样？",
+        timestamp=datetime.now(timezone.utc),
+    )
+
+    prepared = pipeline.prepare(request=request)
+
+    assert len(planner.calls) == 1
+    assert len(backend.calls) == 1
+    assert prepared.external_memory == backend.items
+    assert "weather preference" in prepared.runtime_messages[0].content
+    assert prepared.trace.memory_search_mode == "always"
+    assert prepared.trace.memory_search_skipped_reason is None
+
+
 def test_query_preflight_pipeline_always_runs_memory_for_voice_turn(
     tmp_path: Path,
 ) -> None:

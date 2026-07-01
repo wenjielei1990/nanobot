@@ -110,6 +110,8 @@ class PreparedQueryTurn:
 class QueryPreflightPipeline:
     """Explicit query-time context preparation pipeline."""
 
+    _AUTO_SKIP_EXTERNAL_CURRENT_FACT_KINDS = frozenset({"weather"})
+
     def __init__(
         self,
         *,
@@ -315,7 +317,26 @@ class QueryPreflightPipeline:
             state.memory_search_enabled = False
             state.trace.memory_search_skipped_reason = "voice_auto_skip"
             return
+        if self._should_skip_memory_for_external_current_fact(state.query_sketch):
+            state.memory_search_enabled = False
+            state.trace.memory_search_skipped_reason = "external_current_fact"
+            return
         state.memory_search_enabled = True
+
+    @classmethod
+    def _should_skip_memory_for_external_current_fact(
+        cls, query_sketch: QuerySketch | None
+    ) -> bool:
+        """Return True when preflight memory is unlikely to help a fresh fact query."""
+        if query_sketch is None:
+            return False
+        return (
+            query_sketch.knowledge_scope == "external"
+            and query_sketch.view_hint == "current"
+            and not query_sketch.internal_resolution_required
+            and query_sketch.external_fact_kind
+            in cls._AUTO_SKIP_EXTERNAL_CURRENT_FACT_KINDS
+        )
 
     def _run_memory_retrieval_planning_stage(
         self,
