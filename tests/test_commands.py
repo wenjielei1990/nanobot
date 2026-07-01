@@ -101,7 +101,9 @@ def test_preflight_config_defaults_to_auto_memory_search():
     config = Config()
 
     assert config.preflight.memory_search == "auto"
+    assert config.preflight.memory_min_score == 0.05
     assert config.model_dump(by_alias=True)["preflight"]["memorySearch"] == "auto"
+    assert config.model_dump(by_alias=True)["preflight"]["memoryMinScore"] == 0.05
 
 
 def test_config_matches_github_copilot_codex_with_hyphen_prefix():

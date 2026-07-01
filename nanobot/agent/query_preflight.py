@@ -52,6 +52,9 @@ class PreflightTrace:
     memory_search_skipped_reason: str | None = None
     memory_retrieval_plan_mode: str | None = None
     memory_retrieval_plan_top_k: int | None = None
+    memory_min_score: float = 0.0
+    external_memory_count_before_filter: int = 0
+    external_memory_filtered_count: int = 0
     external_memory_count: int = 0
     reference_search_level: str | None = None
     reference_search_knowledge_scope: str | None = None
@@ -117,6 +120,7 @@ class QueryPreflightPipeline:
         context_assembler: ContextAssembler,
         memory_window: int,
         memory_search: Literal["auto", "always", "never"] = "auto",
+        memory_min_score: float = 0.05,
         query_sketcher: DefaultQuerySketcher | None = None,
     ) -> None:
         self.memory_retrieval_planner = memory_retrieval_planner
@@ -126,6 +130,7 @@ class QueryPreflightPipeline:
         self.context_assembler = context_assembler
         self.memory_window = memory_window
         self.memory_search = memory_search
+        self.memory_min_score = max(memory_min_score, 0.0)
         self.query_sketcher = query_sketcher or DefaultQuerySketcher()
 
     def _run_voice_transcription_stage(
@@ -337,13 +342,29 @@ class QueryPreflightPipeline:
     ) -> None:
         if not state.memory_search_enabled:
             state.external_memory = []
+            state.trace.memory_min_score = self.memory_min_score
+            state.trace.external_memory_count_before_filter = 0
+            state.trace.external_memory_filtered_count = 0
             state.trace.external_memory_count = 0
             return
-        state.external_memory = self.memory_backend.get_context_memory(
+        items = self.memory_backend.get_context_memory(
             session_key=preflight_input.request.session_key,
             user_text=preflight_input.request.content,
             l1_history=state.history,
             plan=state.memory_retrieval_plan,
+        )
+        state.trace.memory_min_score = self.memory_min_score
+        state.trace.external_memory_count_before_filter = len(items)
+        if self.memory_min_score > 0:
+            state.external_memory = [
+                item
+                for item in items
+                if item.score is None or item.score >= self.memory_min_score
+            ]
+        else:
+            state.external_memory = list(items)
+        state.trace.external_memory_filtered_count = (
+            state.trace.external_memory_count_before_filter - len(state.external_memory)
         )
         state.trace.external_memory_count = len(state.external_memory)
 

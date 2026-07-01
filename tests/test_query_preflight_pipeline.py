@@ -203,6 +203,44 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
     assert prepared.trace.reference_plan_enriched is True
 
 
+def test_query_preflight_pipeline_filters_low_score_memory(tmp_path: Path) -> None:
+    workspace = _make_workspace(tmp_path)
+    planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_only", top_k=3))
+    low_score = MemoryItem(text="old weather", score=0.015)
+    high_score = MemoryItem(text="strong preference", score=0.2)
+    unscored = MemoryItem(text="legacy memory", score=None)
+    backend = _FakeMemoryBackend(items=[low_score, high_score, unscored])
+    pipeline = QueryPreflightPipeline(
+        memory_retrieval_planner=planner,
+        memory_backend=backend,
+        reference_search_planner=DefaultReferenceSearchPlanner(),
+        reference_searcher=_FakeReferenceSearcher(),
+        context_assembler=DefaultContextAssembler(workspace),
+        memory_window=20,
+        memory_min_score=0.05,
+    )
+    request = RuntimeRequest(
+        session_key="cli:direct",
+        channel="cli",
+        sender_id="user",
+        chat_id="direct",
+        message_id="",
+        content="hello",
+        timestamp=datetime.now(timezone.utc),
+    )
+
+    prepared = pipeline.prepare(request=request)
+
+    assert prepared.external_memory == [high_score, unscored]
+    assert "old weather" not in prepared.runtime_messages[0].content
+    assert "strong preference" in prepared.runtime_messages[0].content
+    assert "legacy memory" in prepared.runtime_messages[0].content
+    assert prepared.trace.memory_min_score == 0.05
+    assert prepared.trace.external_memory_count_before_filter == 3
+    assert prepared.trace.external_memory_filtered_count == 1
+    assert prepared.trace.external_memory_count == 2
+
+
 def test_query_preflight_pipeline_auto_skips_memory_for_voice_turn(
     tmp_path: Path,
 ) -> None:

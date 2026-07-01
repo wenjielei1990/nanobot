@@ -32,7 +32,7 @@ def _make_config(tmp_path: Path):
     return SimpleNamespace(
         workspace_path=tmp_path,
         agents=SimpleNamespace(defaults=defaults, dual_thinking=dual_thinking),
-        preflight=SimpleNamespace(memory_search="auto"),
+        preflight=SimpleNamespace(memory_search="auto", memory_min_score=0.05),
         tools=tools,
         channels=SimpleNamespace(),
         memstore=SimpleNamespace(
@@ -144,6 +144,7 @@ def test_build_agent_runtime_wires_shared_components(tmp_path: Path) -> None:
     assert preflight_kwargs["reference_search_planner"] is reference_search_planner
     assert preflight_kwargs["reference_searcher"] is reference_searcher
     assert preflight_kwargs["memory_search"] == "auto"
+    assert preflight_kwargs["memory_min_score"] == 0.05
 
     mock_runner.assert_called_once_with(
         agent_loop,

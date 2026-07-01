@@ -46,6 +46,10 @@ class PreflightConfig(Base):
     # - "never": never search memory during preflight; the agent can still call
     #   the search_memory tool later if it needs more context.
     memory_search: Literal["auto", "always", "never"] = "auto"
+    # Drop scored preflight memory results below this threshold before injecting
+    # them into the prompt. Results without a score are kept for compatibility
+    # with backends that do not expose a comparable relevance score.
+    memory_min_score: float = Field(default=0.05, ge=0.0)
 
 
 class DirectLocalConfig(Base):
