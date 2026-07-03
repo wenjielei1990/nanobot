@@ -1,0 +1,136 @@
+"""Curated predicate registry + slot-key derivation + predicate resolution.
+
+``predicate`` is the single canonical semantic key. ``slot_key`` is derived from
+a predicate's ``cardinality`` and controls the at-most-one-active uniqueness:
+single-valued facts supersede, multi-valued edges coexist (one slot per object).
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Callable
+
+# Cardinality: how many active facts a (subject, predicate) may hold at once.
+# single_* → only one (a new value supersedes the old); multi_* → many coexist.
+SINGLE_PROPERTY = "single_property"  # e.g. address.city — one active, updates supersede
+SINGLE_EDGE = "single_edge"  # e.g. work.place — one active target, updates supersede
+MULTI_EDGE = "multi_edge"  # e.g. family.child — several active edges coexist
+MULTI_LITERAL = "multi_literal"  # several active literal values coexist (future)
+
+
+@dataclass(frozen=True)
+class PredicateSpec:
+    """A curated predicate's fixed rules (value type / cardinality / sensitivity)."""
+
+    predicate: str
+    value_type: str
+    cardinality: str
+    sensitivity: str
+    values: tuple[str, ...] | None = None  # enum of allowed values, if any
+    normalize: Callable[[str], str | None] = lambda v: v.strip()
+
+
+def _norm_temp_unit(raw: str) -> str | None:
+    t = raw.strip().lower()
+    if t in {"celsius", "c", "°c", "摄氏", "摄氏度", "metric"}:
+        return "celsius"
+    if t in {"fahrenheit", "f", "°f", "华氏", "华氏度", "imperial"}:
+        return "fahrenheit"
+    return None
+
+
+def _norm_strip(raw: str) -> str | None:
+    v = raw.strip()
+    return v or None
+
+
+def _norm_passthrough(raw: str) -> str | None:
+    # Edge predicates carry the target in object_entity_id; value is unused.
+    return raw.strip() if isinstance(raw, str) else raw
+
+
+def _spec(predicate, value_type, cardinality, sensitivity, values=None, normalize=_norm_strip):
+    return PredicateSpec(predicate, value_type, cardinality, sensitivity, values, normalize)
+
+
+CURATED_PREDICATES: dict[str, PredicateSpec] = {
+    "profile.name": _spec("profile.name", "string", SINGLE_PROPERTY, "normal"),
+    "profile.birth_date": _spec("profile.birth_date", "date", SINGLE_PROPERTY, "private"),
+    "profile.timezone": _spec("profile.timezone", "string", SINGLE_PROPERTY, "normal"),
+    "account.user_id": _spec("account.user_id", "string", SINGLE_PROPERTY, "private"),
+    "address.street": _spec("address.street", "address", SINGLE_PROPERTY, "private"),
+    "address.city": _spec("address.city", "address", SINGLE_PROPERTY, "normal"),
+    "address.state": _spec("address.state", "address", SINGLE_PROPERTY, "normal"),
+    "address.zip": _spec("address.zip", "address", SINGLE_PROPERTY, "private"),
+    "place.since": _spec("place.since", "date", SINGLE_PROPERTY, "normal"),
+    "residence.place": _spec("residence.place", "entity_ref", SINGLE_EDGE, "normal", normalize=_norm_passthrough),
+    "work.organization": _spec("work.organization", "entity_ref", SINGLE_EDGE, "normal", normalize=_norm_passthrough),
+    "work.place": _spec("work.place", "entity_ref", SINGLE_EDGE, "normal", normalize=_norm_passthrough),
+    "family.spouse": _spec("family.spouse", "entity_ref", SINGLE_EDGE, "normal", normalize=_norm_passthrough),
+    "family.parent": _spec("family.parent", "entity_ref", MULTI_EDGE, "normal", normalize=_norm_passthrough),
+    "family.child": _spec("family.child", "entity_ref", MULTI_EDGE, "normal", normalize=_norm_passthrough),
+    "relationship.person": _spec("relationship.person", "entity_ref", MULTI_EDGE, "normal", normalize=_norm_passthrough),
+    "preferences.temperature_unit": _spec(
+        "preferences.temperature_unit", "string", SINGLE_PROPERTY, "normal",
+        values=("celsius", "fahrenheit"), normalize=_norm_temp_unit,
+    ),
+}
+
+# A few non-dotted phrasings the agent might use, mapped to canonical predicates.
+_PREDICATE_ALIASES = {
+    "name": "profile.name",
+    "birthday": "profile.birth_date",
+    "birth date": "profile.birth_date",
+    "timezone": "profile.timezone",
+    "city": "address.city",
+    "state": "address.state",
+    "zip": "address.zip",
+    "zipcode": "address.zip",
+    "street": "address.street",
+    "temperature unit": "preferences.temperature_unit",
+    "units": "preferences.temperature_unit",
+    "temperature_unit": "preferences.temperature_unit",
+}
+
+
+def _normalize_key(key: str) -> str:
+    """Lowercase, trim, collapse whitespace — a cheap canonicalization."""
+    return re.sub(r"\s+", " ", key.strip().lower())
+
+
+def resolve_predicate(key: str) -> tuple[str, PredicateSpec | None]:
+    """Map an LLM-supplied key to a canonical predicate + its curated spec (or None).
+
+    Curated exact match wins; a small alias map covers common non-dotted phrasings.
+    Anything else is returned as-is (a learned-predicate candidate, spec None) for
+    the write path to register.
+    """
+    norm = _normalize_key(key)
+    if norm in CURATED_PREDICATES:
+        return norm, CURATED_PREDICATES[norm]
+    aliased = _PREDICATE_ALIASES.get(norm)
+    if aliased:
+        return aliased, CURATED_PREDICATES[aliased]
+    # Learned candidate: keep a dotted, space-free canonical form.
+    return norm.replace(" ", "_"), None
+
+
+def cardinality_of(predicate: str) -> str:
+    """Whether a (subject, predicate) holds one active fact (new value supersedes
+    the old) or many (values coexist). Learned/unknown predicates default to single."""
+    spec = CURATED_PREDICATES.get(predicate)
+    return spec.cardinality if spec else SINGLE_PROPERTY
+
+
+def derive_slot_key(predicate: str, object_entity_id: str | None) -> str:
+    """Derive the uniqueness slot from the predicate's cardinality.
+
+    single_* → one active per (subject, predicate); multi_edge → one active per
+    (subject, predicate, object) so multiple edges coexist.
+    """
+    cardinality = cardinality_of(predicate)
+    if cardinality == MULTI_EDGE and object_entity_id is not None:
+        return f"{predicate}:{object_entity_id}"
+    # multi_literal is future work; treat as single for V1.
+    return predicate
