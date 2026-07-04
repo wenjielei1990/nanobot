@@ -24,13 +24,19 @@ class EntityResolver:
         self._store = store
         self._ns = namespace  # entities live in the household namespace
 
-    def resolve_self(self, request_user_id: str) -> str:
-        """The person for the current request user; created (with account.user_id) if new."""
+    def resolve_self(self, request_user_id: str, *, create: bool = True) -> str | None:
+        """The person for the current request user.
+
+        Created (with its account.user_id) if new — unless ``create=False`` (reads),
+        in which case a missing self returns None.
+        """
         for fact in self._store.search_facts(
             predicates=["account.user_id"], include_sensitive=True, namespace_ids=[self._ns]
         ):
             if fact.value == request_user_id:
                 return fact.subject_entity_id
+        if not create:
+            return None
         person = self._store.upsert_entity(
             Entity(id="", entity_type="person", namespace_id=self._ns, aliases=["self", "我"])
         )
@@ -55,7 +61,7 @@ class EntityResolver:
         text = (hint or "").strip()
         low = text.lower()
         if not text or low in _SELF_ALIASES:
-            return self.resolve_self(request_user_id)
+            return self.resolve_self(request_user_id, create=create)
         if ":" in text and self._store.get_entity(text):  # an entity id was passed
             return text
         match = self._match(low, expected_type)

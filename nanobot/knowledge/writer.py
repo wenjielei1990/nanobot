@@ -11,10 +11,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from nanobot.knowledge.models import DEFAULT_NAMESPACE, DEFAULT_USER, Fact
+from nanobot.knowledge.models import DEFAULT_USER, Fact
 from nanobot.knowledge.pending import PendingFact, PendingStore
 from nanobot.knowledge.policy import classify_sensitivity, decide
-from nanobot.knowledge.predicates import PredicateSpec, resolve_predicate
+from nanobot.knowledge.predicates import PredicateSpec, namespace_for, resolve_predicate
 from nanobot.knowledge.resolver import EntityResolver
 from nanobot.knowledge.store import KnowledgeStore
 
@@ -38,13 +38,6 @@ class KnowledgeWriter:
         self._store = store
         self._resolver = EntityResolver(store)
         self._pending = pending or PendingStore()
-
-    @staticmethod
-    def _namespace_for(predicate: str, request_user_id: str) -> str:
-        # Personal preferences are private to one person; the rest is household.
-        if predicate.startswith("preferences."):
-            return f"personal:{request_user_id}"
-        return DEFAULT_NAMESPACE
 
     @staticmethod
     def _expected_subject_type(spec: PredicateSpec | None) -> str | None:
@@ -96,7 +89,7 @@ class KnowledgeWriter:
         source_item_id: str | None = None,
     ) -> WriteResult:
         predicate, spec = resolve_predicate(key)
-        namespace = self._namespace_for(predicate, request_user_id)
+        namespace = namespace_for(predicate, request_user_id)
         subject_id = self._resolver.resolve(
             subject,
             request_user_id=request_user_id,

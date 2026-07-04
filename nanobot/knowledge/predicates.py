@@ -163,6 +163,17 @@ def resolve_predicate(key: str) -> tuple[str, PredicateSpec | None]:
     return norm.replace(" ", "_"), None
 
 
+def namespace_for(predicate: str, request_user_id: str) -> str:
+    """Which namespace a predicate's facts live in.
+
+    Personal preferences are private to one person; everything else is shared
+    household knowledge. Kept here so the writer and the reader agree.
+    """
+    if predicate.startswith("preferences."):
+        return f"personal:{request_user_id}"
+    return "household:default"
+
+
 def cardinality_of(predicate: str) -> str:
     """Whether a (subject, predicate) holds one active fact (new value supersedes
     the old) or many (values coexist). Learned/unknown predicates default to single."""
