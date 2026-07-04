@@ -20,16 +20,21 @@ from nanobot.knowledge.predicates import (
     derive_slot_key,
     resolve_predicate,
 )
+from nanobot.knowledge.resolver import EntityResolver
 from nanobot.knowledge.store import KnowledgeStore
+from nanobot.knowledge.writer import KnowledgeWriter, WriteResult
 
 __all__ = [
     "CURATED_PREDICATES",
     "DEFAULT_NAMESPACE",
     "DEFAULT_USER",
     "Entity",
+    "EntityResolver",
     "Fact",
     "KnowledgeStore",
+    "KnowledgeWriter",
     "PredicateSpec",
+    "WriteResult",
     "derive_slot_key",
     "new_entity_id",
     "new_fact_id",

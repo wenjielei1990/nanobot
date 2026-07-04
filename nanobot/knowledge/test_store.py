@@ -43,6 +43,21 @@ def test_search_entities_by_type_and_alias(store):
     assert by_alias and by_alias[0].canonical_name == "Home"
 
 
+def test_search_entities_defaults_to_namespace_visibility_not_owner(store):
+    store.upsert_entity(
+        Entity(
+            id="person:p1",
+            entity_type="person",
+            canonical_name="Wenjie",
+            owner_user_id="user_a",
+        )
+    )
+
+    assert store.search_entities(text="Wenjie")
+    assert store.search_entities(text="Wenjie", owner_user_id="user_a")
+    assert not store.search_entities(text="Wenjie", owner_user_id="user_b")
+
+
 # --- facts: single-valued + supersede ---------------------------------------
 
 
@@ -121,6 +136,33 @@ def test_search_excludes_sensitive_by_default(store):
     assert {f.predicate for f in public} == {"address.city"}
     full = store.search_facts(subject_entity_id="place:home", include_sensitive=True)
     assert {f.predicate for f in full} == {"address.city", "address.street"}
+
+
+def test_search_facts_defaults_to_namespace_visibility_not_owner(store):
+    store.upsert_fact(
+        _fact(
+            "person:p1",
+            "account.user_id",
+            "user_a",
+            sensitivity="private",
+            owner_user_id="user_a",
+        )
+    )
+
+    facts = store.search_facts(
+        predicates=["account.user_id"],
+        namespace_ids=["household:default"],
+        include_sensitive=True,
+    )
+    assert [(f.subject_entity_id, f.value, f.owner_user_id) for f in facts] == [
+        ("person:p1", "user_a", "user_a")
+    ]
+    assert not store.search_facts(
+        predicates=["account.user_id"],
+        namespace_ids=["household:default"],
+        include_sensitive=True,
+        owner_user_id="user_b",
+    )
 
 
 def test_list_value_roundtrips(store):

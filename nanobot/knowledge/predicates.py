@@ -29,6 +29,11 @@ class PredicateSpec:
     sensitivity: str
     values: tuple[str, ...] | None = None  # enum of allowed values, if any
     normalize: Callable[[str], str | None] = lambda v: v.strip()
+    # For entity_ref (edge) predicates: the entity_type the object should be
+    # (e.g. residence.place → "place"). None for property predicates.
+    object_type: str | None = None
+    # Entity types allowed as the fact subject. Empty means unconstrained.
+    subject_types: tuple[str, ...] = ()
 
 
 def _norm_temp_unit(raw: str) -> str | None:
@@ -50,30 +55,72 @@ def _norm_passthrough(raw: str) -> str | None:
     return raw.strip() if isinstance(raw, str) else raw
 
 
-def _spec(predicate, value_type, cardinality, sensitivity, values=None, normalize=_norm_strip):
-    return PredicateSpec(predicate, value_type, cardinality, sensitivity, values, normalize)
+def _spec(
+    predicate, value_type, cardinality, sensitivity,
+    values=None, normalize=_norm_strip, object_type=None, subject_types=(),
+):
+    return PredicateSpec(
+        predicate, value_type, cardinality, sensitivity, values, normalize,
+        object_type, subject_types,
+    )
+
+
+def _edge(predicate, cardinality, object_type, sensitivity="normal", subject_types=("person",)):
+    return _spec(
+        predicate, "entity_ref", cardinality, sensitivity,
+        normalize=_norm_passthrough, object_type=object_type,
+        subject_types=subject_types,
+    )
 
 
 CURATED_PREDICATES: dict[str, PredicateSpec] = {
-    "profile.name": _spec("profile.name", "string", SINGLE_PROPERTY, "normal"),
-    "profile.birth_date": _spec("profile.birth_date", "date", SINGLE_PROPERTY, "private"),
-    "profile.timezone": _spec("profile.timezone", "string", SINGLE_PROPERTY, "normal"),
-    "account.user_id": _spec("account.user_id", "string", SINGLE_PROPERTY, "private"),
-    "address.street": _spec("address.street", "address", SINGLE_PROPERTY, "private"),
-    "address.city": _spec("address.city", "address", SINGLE_PROPERTY, "normal"),
-    "address.state": _spec("address.state", "address", SINGLE_PROPERTY, "normal"),
-    "address.zip": _spec("address.zip", "address", SINGLE_PROPERTY, "private"),
-    "place.since": _spec("place.since", "date", SINGLE_PROPERTY, "normal"),
-    "residence.place": _spec("residence.place", "entity_ref", SINGLE_EDGE, "normal", normalize=_norm_passthrough),
-    "work.organization": _spec("work.organization", "entity_ref", SINGLE_EDGE, "normal", normalize=_norm_passthrough),
-    "work.place": _spec("work.place", "entity_ref", SINGLE_EDGE, "normal", normalize=_norm_passthrough),
-    "family.spouse": _spec("family.spouse", "entity_ref", SINGLE_EDGE, "normal", normalize=_norm_passthrough),
-    "family.parent": _spec("family.parent", "entity_ref", MULTI_EDGE, "normal", normalize=_norm_passthrough),
-    "family.child": _spec("family.child", "entity_ref", MULTI_EDGE, "normal", normalize=_norm_passthrough),
-    "relationship.person": _spec("relationship.person", "entity_ref", MULTI_EDGE, "normal", normalize=_norm_passthrough),
+    "profile.name": _spec(
+        "profile.name", "string", SINGLE_PROPERTY, "normal",
+        subject_types=("person", "organization"),
+    ),
+    "profile.birth_date": _spec(
+        "profile.birth_date", "date", SINGLE_PROPERTY, "private",
+        subject_types=("person",),
+    ),
+    "profile.timezone": _spec(
+        "profile.timezone", "string", SINGLE_PROPERTY, "normal",
+        subject_types=("person", "place"),
+    ),
+    "account.user_id": _spec(
+        "account.user_id", "string", SINGLE_PROPERTY, "private",
+        subject_types=("person",),
+    ),
+    "address.street": _spec(
+        "address.street", "address", SINGLE_PROPERTY, "private",
+        subject_types=("place",),
+    ),
+    "address.city": _spec(
+        "address.city", "address", SINGLE_PROPERTY, "normal",
+        subject_types=("place",),
+    ),
+    "address.state": _spec(
+        "address.state", "address", SINGLE_PROPERTY, "normal",
+        subject_types=("place",),
+    ),
+    "address.zip": _spec(
+        "address.zip", "address", SINGLE_PROPERTY, "private",
+        subject_types=("place",),
+    ),
+    "place.since": _spec(
+        "place.since", "date", SINGLE_PROPERTY, "normal",
+        subject_types=("place",),
+    ),
+    "residence.place": _edge("residence.place", SINGLE_EDGE, "place"),
+    "work.organization": _edge("work.organization", SINGLE_EDGE, "organization"),
+    "work.place": _edge("work.place", SINGLE_EDGE, "place"),
+    "family.spouse": _edge("family.spouse", SINGLE_EDGE, "person"),
+    "family.parent": _edge("family.parent", MULTI_EDGE, "person"),
+    "family.child": _edge("family.child", MULTI_EDGE, "person"),
+    "relationship.person": _edge("relationship.person", MULTI_EDGE, "person"),
     "preferences.temperature_unit": _spec(
         "preferences.temperature_unit", "string", SINGLE_PROPERTY, "normal",
         values=("celsius", "fahrenheit"), normalize=_norm_temp_unit,
+        subject_types=("person",),
     ),
 }
 

@@ -12,7 +12,7 @@ DEFAULT_USER = "default"
 DEFAULT_NAMESPACE = "household:default"
 
 # Entity types V1 recognizes (brief §3).
-ENTITY_TYPES = ("person", "place", "organization", "household", "custom")
+ENTITY_TYPES = ("person", "place", "organization", "custom")
 
 # Fact status lifecycle.
 STATUS_ACTIVE = "active"
@@ -39,7 +39,7 @@ def new_fact_id() -> str:
 
 @dataclass
 class Entity:
-    """A stable node in the graph — a person, place, organization, or household.
+    """A stable node in the graph — a person, place, organization, or custom entity.
 
     Facts hang off entities (as subject or object). The id is generated and
     opaque (e.g. ``person:ab12…``); human labels like "dad" / "妈妈" / "home"
@@ -47,7 +47,7 @@ class Entity:
     """
 
     id: str
-    entity_type: str  # person | place | organization | household | custom
+    entity_type: str  # person | place | organization | custom
     canonical_name: str = ""  # display name, e.g. "Wenjie Lei", "Home"
     aliases: list[str] = field(default_factory=list)  # match keys: ["dad", "爸爸"]
     description: str = ""
@@ -78,16 +78,16 @@ class Fact:
     Property fact (``object_entity_id`` is None) — a literal attribute::
 
         subject . predicate = value
-        place:home . address.city = "Santa Clara"
+        place:abc123 . address.city = "Santa Clara"
 
     Edge fact (``object_entity_id`` set) — a link to another entity::
 
         subject --predicate--> object
-        person:dad --residence.place--> place:home
+        person:def456 --residence.place--> place:abc123
     """
 
-    # The entity this fact is ABOUT — the node it hangs off (e.g. place:home,
-    # person:dad). Always an entity id, never a raw label.
+    # The entity this fact is ABOUT — the node it hangs off (e.g. place:abc123,
+    # person:def456). Always an entity id, never a raw label.
     subject_entity_id: str
     # Canonical semantic key (e.g. "address.city", "residence.place"). The single
     # source of truth for matching; the LLM-supplied key is resolved to this.
@@ -96,7 +96,7 @@ class Fact:
     # Left None for an edge fact (the payload is the object instead).
     value: Any = None
     value_type: str = "string"  # string | number | address | date | entity_ref | json | ...
-    # For an EDGE fact, the target entity the subject points to (e.g. place:home).
+    # For an EDGE fact, the target entity the subject points to (e.g. place:abc123).
     # None means this is a property fact.
     object_entity_id: str | None = None
     # Server-derived uniqueness slot (single-valued → the predicate; multi-edge →

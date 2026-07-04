@@ -14,7 +14,6 @@ from typing import Any
 
 from nanobot.knowledge.models import (
     DEFAULT_NAMESPACE,
-    DEFAULT_USER,
     STATUS_ACTIVE,
     STATUS_DELETED,
     STATUS_SUPERSEDED,
@@ -147,11 +146,14 @@ class KnowledgeStore:
         entity_type: str | None = None,
         text: str | None = None,
         namespace_id: str | None = None,
-        owner_user_id: str = DEFAULT_USER,
+        owner_user_id: str | None = None,
         limit: int = 50,
     ) -> list[Entity]:
-        sql = ["SELECT * FROM knowledge_entities WHERE owner_user_id = ? AND status = ?"]
-        params: list[Any] = [owner_user_id, STATUS_ACTIVE]
+        sql = ["SELECT * FROM knowledge_entities WHERE status = ?"]
+        params: list[Any] = [STATUS_ACTIVE]
+        if owner_user_id is not None:
+            sql.append("AND owner_user_id = ?")
+            params.append(owner_user_id)
         if namespace_id is not None:
             sql.append("AND namespace_id = ?")
             params.append(namespace_id)
@@ -220,14 +222,21 @@ class KnowledgeStore:
         subject_entity_id: str,
         predicate: str,
         namespace_id: str = DEFAULT_NAMESPACE,
-        owner_user_id: str = DEFAULT_USER,
+        owner_user_id: str | None = None,
     ) -> Fact | None:
         """The single active fact for a single-valued predicate (else the first)."""
-        row = self._conn.execute(
+        sql = [
             "SELECT * FROM knowledge_facts WHERE namespace_id = ? AND "
-            "subject_entity_id = ? AND predicate = ? AND status = ? "
-            "ORDER BY updated_at DESC LIMIT 1",
-            (namespace_id, subject_entity_id, predicate, STATUS_ACTIVE),
+            "subject_entity_id = ? AND predicate = ? AND status = ?"
+        ]
+        params: list[Any] = [namespace_id, subject_entity_id, predicate, STATUS_ACTIVE]
+        if owner_user_id is not None:
+            sql.append("AND owner_user_id = ?")
+            params.append(owner_user_id)
+        sql.append("ORDER BY updated_at DESC LIMIT 1")
+        row = self._conn.execute(
+            " ".join(sql),
+            params,
         ).fetchone()
         return self._row_to_fact(row) if row else None
 
@@ -238,11 +247,14 @@ class KnowledgeStore:
         predicates: list[str] | None = None,
         namespace_ids: list[str] | None = None,
         include_sensitive: bool = False,
-        owner_user_id: str = DEFAULT_USER,
+        owner_user_id: str | None = None,
         limit: int = 50,
     ) -> list[Fact]:
-        sql = ["SELECT * FROM knowledge_facts WHERE owner_user_id = ? AND status = ?"]
-        params: list[Any] = [owner_user_id, STATUS_ACTIVE]
+        sql = ["SELECT * FROM knowledge_facts WHERE status = ?"]
+        params: list[Any] = [STATUS_ACTIVE]
+        if owner_user_id is not None:
+            sql.append("AND owner_user_id = ?")
+            params.append(owner_user_id)
         if namespace_ids:
             sql.append(f"AND namespace_id IN ({','.join('?' for _ in namespace_ids)})")
             params.extend(namespace_ids)

@@ -1,0 +1,188 @@
+"""remember_fact write path: resolve → normalize/classify → policy → store.
+
+This is the explicit-write upper entry (brief §7–9). The LLM supplies only
+``subject`` / ``key`` / ``value``; everything else (entity ids, canonical
+predicate, value normalization, value_type, sensitivity, namespace) is derived
+server-side.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from nanobot.knowledge.models import DEFAULT_NAMESPACE, DEFAULT_USER, Fact
+from nanobot.knowledge.pending import PendingFact, PendingStore
+from nanobot.knowledge.policy import classify_sensitivity, decide
+from nanobot.knowledge.predicates import PredicateSpec, resolve_predicate
+from nanobot.knowledge.resolver import EntityResolver
+from nanobot.knowledge.store import KnowledgeStore
+
+
+@dataclass
+class WriteResult:
+    """Outcome of a write attempt."""
+
+    status: str  # written | needs_confirmation | needs_clarification | noop
+    fact: Fact | None = None
+    pending_id: str | None = None
+    predicate: str = ""
+    value: Any = None
+    message: str = ""
+
+
+class KnowledgeWriter:
+    """Turn an LLM ``remember_fact(subject, key, value)`` into a stored fact."""
+
+    def __init__(self, store: KnowledgeStore, *, pending: PendingStore | None = None) -> None:
+        self._store = store
+        self._resolver = EntityResolver(store)
+        self._pending = pending or PendingStore()
+
+    @staticmethod
+    def _namespace_for(predicate: str, request_user_id: str) -> str:
+        # Personal preferences are private to one person; the rest is household.
+        if predicate.startswith("preferences."):
+            return f"personal:{request_user_id}"
+        return DEFAULT_NAMESPACE
+
+    @staticmethod
+    def _expected_subject_type(spec: PredicateSpec | None) -> str | None:
+        if spec is not None and len(spec.subject_types) == 1:
+            return spec.subject_types[0]
+        return None
+
+    def _validate_subject_type(
+        self, subject_id: str, predicate: str, spec: PredicateSpec | None
+    ) -> WriteResult | None:
+        if spec is None or not spec.subject_types:
+            return None
+        entity = self._store.get_entity(subject_id)
+        if entity is not None and entity.entity_type in spec.subject_types:
+            return None
+        got = entity.entity_type if entity is not None else "missing"
+        return WriteResult(
+            status="needs_clarification",
+            predicate=predicate,
+            message=(
+                f"{predicate} expects subject type {spec.subject_types}, "
+                f"got {got}"
+            ),
+        )
+
+    def _validate_object_type(
+        self, object_id: str, predicate: str, spec: PredicateSpec
+    ) -> WriteResult | None:
+        if spec.object_type is None:
+            return None
+        entity = self._store.get_entity(object_id)
+        if entity is not None and entity.entity_type == spec.object_type:
+            return None
+        got = entity.entity_type if entity is not None else "missing"
+        return WriteResult(
+            status="needs_clarification",
+            predicate=predicate,
+            message=f"{predicate} expects object type {spec.object_type}, got {got}",
+        )
+
+    def remember_fact(
+        self,
+        *,
+        subject: str,
+        key: str,
+        value: Any,
+        request_user_id: str = DEFAULT_USER,
+        source_turn_id: str | None = None,
+        source_item_id: str | None = None,
+    ) -> WriteResult:
+        predicate, spec = resolve_predicate(key)
+        namespace = self._namespace_for(predicate, request_user_id)
+        subject_id = self._resolver.resolve(
+            subject,
+            request_user_id=request_user_id,
+            expected_type=self._expected_subject_type(spec),
+        )
+        if subject_id is None:
+            return WriteResult(
+                status="needs_clarification", predicate=predicate,
+                message=f"could not resolve subject {subject!r} for {predicate}",
+            )
+        subject_error = self._validate_subject_type(subject_id, predicate, spec)
+        if subject_error is not None:
+            return subject_error
+
+        object_id: str | None = None
+        if spec is not None and spec.value_type == "entity_ref":
+            # Edge fact: the value names the target entity → resolve/create it.
+            object_id = self._resolver.resolve(
+                str(value), request_user_id=request_user_id, expected_type=spec.object_type
+            )
+            if object_id is None:
+                return WriteResult(
+                    status="needs_clarification", predicate=predicate,
+                    message=f"could not resolve object {value!r} for {predicate}",
+                )
+            object_error = self._validate_object_type(object_id, predicate, spec)
+            if object_error is not None:
+                return object_error
+            store_value, value_type, sensitivity = None, "entity_ref", spec.sensitivity
+        elif spec is not None:
+            # Curated property: normalize + validate against the spec.
+            canonical = spec.normalize(str(value))
+            if canonical is None or (spec.values and canonical not in spec.values):
+                return WriteResult(
+                    status="needs_clarification", predicate=predicate, value=value,
+                    message=f"could not interpret {value!r} for {predicate}",
+                )
+            store_value, value_type, sensitivity = canonical, spec.value_type, spec.sensitivity
+        else:
+            # Learned property: keep the value, classify sensitivity conservatively.
+            store_value, value_type = value, "string"
+            sensitivity = classify_sensitivity(predicate, value)
+
+        prior = self._store.get_fact(
+            subject_entity_id=subject_id, predicate=predicate, namespace_id=namespace
+        )
+        if decide(sensitivity, prior) == "needs_confirmation":
+            pending_id = self._pending.put(
+                PendingFact(
+                    subject_entity_id=subject_id, predicate=predicate, value=store_value,
+                    value_type=value_type, sensitivity=sensitivity, object_entity_id=object_id,
+                    namespace_id=namespace, owner_user_id=request_user_id,
+                    source_turn_id=source_turn_id, source_item_id=source_item_id,
+                ),
+                actor_user_id=request_user_id,
+            )
+            return WriteResult(
+                status="needs_confirmation", pending_id=pending_id,
+                predicate=predicate, value=store_value,
+            )
+
+        fact = self._store.upsert_fact(
+            Fact(
+                subject_entity_id=subject_id, predicate=predicate, value=store_value,
+                value_type=value_type, object_entity_id=object_id, sensitivity=sensitivity,
+                namespace_id=namespace, owner_user_id=request_user_id,
+                source_turn_id=source_turn_id, source_item_id=source_item_id,
+            )
+        )
+        return WriteResult(status="written", fact=fact, predicate=predicate, value=store_value)
+
+    def confirm_pending_fact(
+        self, pending_id: str, *, request_user_id: str = DEFAULT_USER
+    ) -> WriteResult:
+        candidate = self._pending.pop(pending_id, actor_user_id=request_user_id)
+        if candidate is None:
+            return WriteResult(status="noop", message="pending not found or not yours")
+        fact = self._store.upsert_fact(
+            Fact(
+                subject_entity_id=candidate.subject_entity_id, predicate=candidate.predicate,
+                value=candidate.value, value_type=candidate.value_type,
+                object_entity_id=candidate.object_entity_id, sensitivity=candidate.sensitivity,
+                namespace_id=candidate.namespace_id, owner_user_id=candidate.owner_user_id,
+                source_turn_id=candidate.source_turn_id, source_item_id=candidate.source_item_id,
+            )
+        )
+        return WriteResult(
+            status="written", fact=fact, predicate=candidate.predicate, value=candidate.value
+        )
