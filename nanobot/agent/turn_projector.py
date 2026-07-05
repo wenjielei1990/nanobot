@@ -1,0 +1,250 @@
+"""Deterministic projections of raw turns for prompt/history consumers."""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+
+@dataclass(frozen=True)
+class TurnProjection:
+    """Projected views of one raw chat turn.
+
+    ``prompt_messages`` is intentionally terse and should not contain raw tool
+    protocol messages. ``compression_messages`` can retain a little more
+    evidence for memory extraction, while still omitting stable resource blobs
+    such as SKILL.md content.
+    """
+
+    prompt_messages: list[dict[str, Any]]
+    compression_messages: list[dict[str, Any]]
+
+
+@dataclass(frozen=True)
+class _ToolCallInfo:
+    name: str
+    arguments: dict[str, Any]
+
+
+class DeterministicTurnProjector:
+    """Project a raw turn into compact, provider-safe history messages."""
+
+    _SKILL_SCRIPT_RE = re.compile(r"(?:^|/)nanobot/skills/([^/\s]+)/scripts/")
+
+    def project(self, turn_messages: list[dict[str, Any]]) -> TurnProjection:
+        return TurnProjection(
+            prompt_messages=self._project_messages(turn_messages, profile="prompt"),
+            compression_messages=self._project_messages(
+                turn_messages, profile="compression"
+            ),
+        )
+
+    def _project_messages(
+        self, messages: list[dict[str, Any]], *, profile: str
+    ) -> list[dict[str, Any]]:
+        projected: list[dict[str, Any]] = []
+        tool_calls_by_id: dict[str, _ToolCallInfo] = {}
+        pending_tool_summaries: list[str] = []
+
+        for message in messages:
+            role = message.get("role")
+            if role == "assistant" and message.get("tool_calls"):
+                self._record_tool_calls(message, tool_calls_by_id)
+                if message.get("content"):
+                    self._append_message(projected, self._plain_message(message))
+                continue
+
+            if role == "tool":
+                pending_tool_summaries.append(
+                    self._summarize_tool_result(
+                        message, tool_calls_by_id=tool_calls_by_id, profile=profile
+                    )
+                )
+                continue
+
+            plain = self._plain_message(message)
+            if pending_tool_summaries and role == "assistant" and message.get("content"):
+                plain = self._prefix_tool_summary(plain, pending_tool_summaries)
+                pending_tool_summaries = []
+            self._append_message(projected, plain)
+
+        if pending_tool_summaries:
+            self._append_message(
+                projected,
+                {
+                    "role": "assistant",
+                    "content": self._format_tool_summary(pending_tool_summaries),
+                },
+            )
+
+        return projected
+
+    def _record_tool_calls(
+        self,
+        message: dict[str, Any],
+        tool_calls_by_id: dict[str, _ToolCallInfo],
+    ) -> None:
+        raw_tool_calls = message.get("tool_calls")
+        if not isinstance(raw_tool_calls, list):
+            return
+        for raw_call in raw_tool_calls:
+            if not isinstance(raw_call, dict):
+                continue
+            call_id = raw_call.get("id")
+            function = raw_call.get("function")
+            if not isinstance(call_id, str) or not isinstance(function, dict):
+                continue
+            name = function.get("name")
+            if not isinstance(name, str):
+                continue
+            tool_calls_by_id[call_id] = _ToolCallInfo(
+                name=name,
+                arguments=self._parse_arguments(function.get("arguments")),
+            )
+
+    @staticmethod
+    def _parse_arguments(raw_arguments: Any) -> dict[str, Any]:
+        if isinstance(raw_arguments, dict):
+            return dict(raw_arguments)
+        if not isinstance(raw_arguments, str) or not raw_arguments.strip():
+            return {}
+        try:
+            parsed = json.loads(raw_arguments)
+        except json.JSONDecodeError:
+            return {}
+        return dict(parsed) if isinstance(parsed, dict) else {}
+
+    def _summarize_tool_result(
+        self,
+        message: dict[str, Any],
+        *,
+        tool_calls_by_id: dict[str, _ToolCallInfo],
+        profile: str,
+    ) -> str:
+        call = tool_calls_by_id.get(str(message.get("tool_call_id", "")))
+        tool_name = (
+            message.get("name")
+            if isinstance(message.get("name"), str)
+            else call.name
+            if call
+            else "tool"
+        )
+        content = message.get("content")
+        content_text = content if isinstance(content, str) else ""
+        status = "failed" if self._looks_like_failure(content_text) else "succeeded"
+        arguments = call.arguments if call else {}
+
+        if tool_name == "read_skill":
+            skill_name = self._skill_name_from_read_skill(arguments, content_text)
+            return (
+                f"read_skill({skill_name}) {status}; SKILL.md content omitted from "
+                "history. Re-read the skill before relying on exact usage."
+            )
+
+        if tool_name == "exec":
+            command = arguments.get("command")
+            command_text = command if isinstance(command, str) else ""
+            skill_name = self._skill_name_from_command(command_text)
+            if skill_name:
+                if profile == "prompt":
+                    return (
+                        f"exec ran {skill_name} skill script and {status}; command "
+                        "and result omitted from history. Re-read the skill before "
+                        "running it again."
+                    )
+                return (
+                    f"exec ran {skill_name} skill script and {status}; "
+                    f"command={self._shorten(command_text, 240)!r}; "
+                    f"result_preview={self._shorten(content_text, 500)!r}."
+                )
+            if profile == "prompt":
+                return (
+                    f"exec {status}; result omitted from history. Re-run the command "
+                    "if the exact output is needed."
+                )
+            return (
+                f"exec {status}; command={self._shorten(command_text, 240)!r}; "
+                f"result_preview={self._shorten(content_text, 500)!r}."
+            )
+
+        if profile == "prompt":
+            return (
+                f"{tool_name} {status}; tool result omitted from history. Re-run "
+                "the tool if exact output is needed."
+            )
+        return (
+            f"{tool_name} {status}; "
+            f"result_preview={self._shorten(content_text, 500)!r}."
+        )
+
+    @staticmethod
+    def _skill_name_from_read_skill(
+        arguments: dict[str, Any], content_text: str
+    ) -> str:
+        name = arguments.get("name")
+        if isinstance(name, str) and name.strip():
+            return name.strip()
+        first_line = content_text.splitlines()[0].strip() if content_text else ""
+        prefix = "Skill:"
+        if first_line.startswith(prefix):
+            parsed = first_line[len(prefix) :].strip()
+            if parsed:
+                return parsed
+        return "unknown"
+
+    def _skill_name_from_command(self, command: str) -> str | None:
+        match = self._SKILL_SCRIPT_RE.search(command)
+        return match.group(1) if match else None
+
+    @staticmethod
+    def _looks_like_failure(content: str) -> bool:
+        text = content.lstrip()
+        return text.startswith("COMMAND FAILED") or text.startswith("ERROR:")
+
+    @staticmethod
+    def _shorten(text: str, limit: int) -> str:
+        if len(text) <= limit:
+            return text
+        return text[:limit].rstrip() + "..."
+
+    @staticmethod
+    def _plain_message(message: dict[str, Any]) -> dict[str, Any]:
+        plain = dict(message)
+        plain.pop("tool_calls", None)
+        plain.pop("tool_call_id", None)
+        plain.pop("name", None)
+        return plain
+
+    def _prefix_tool_summary(
+        self, message: dict[str, Any], summaries: list[str]
+    ) -> dict[str, Any]:
+        content = message.get("content")
+        if not isinstance(content, str):
+            return message
+        return {
+            **message,
+            "content": f"{self._format_tool_summary(summaries)}\n\n{content}",
+        }
+
+    @staticmethod
+    def _format_tool_summary(summaries: list[str]) -> str:
+        return f"[Tool summary: {'; '.join(summaries)}]"
+
+    @staticmethod
+    def _append_message(
+        messages: list[dict[str, Any]], message: dict[str, Any]
+    ) -> None:
+        content = message.get("content")
+        if message.get("role") == "assistant" and not content:
+            return
+        if (
+            messages
+            and messages[-1].get("role") == message.get("role") == "assistant"
+            and isinstance(messages[-1].get("content"), str)
+            and isinstance(content, str)
+        ):
+            messages[-1]["content"] = f"{messages[-1]['content']}\n\n{content}"
+            return
+        messages.append(message)

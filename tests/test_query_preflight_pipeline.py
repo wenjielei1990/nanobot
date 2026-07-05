@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
@@ -201,6 +202,72 @@ def test_query_preflight_pipeline_prepares_runtime_turn(tmp_path: Path) -> None:
     assert prepared.trace.reference_search_knowledge_scope == "internal"
     assert prepared.trace.reference_snippet_count == 1
     assert prepared.trace.reference_plan_enriched is True
+
+
+def test_query_preflight_projects_history_only_for_context_assembly(
+    tmp_path: Path,
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    raw_history = [
+        {"role": "user", "content": "weather?"},
+        {
+            "role": "assistant",
+            "content": None,
+            "tool_calls": [
+                {
+                    "id": "call-1",
+                    "type": "function",
+                    "function": {
+                        "name": "read_skill",
+                        "arguments": json.dumps({"name": "weather"}),
+                    },
+                }
+            ],
+        },
+        {
+            "role": "tool",
+            "content": "Skill: weather\n\n# Weather\n\n--units metric|imperial\n",
+            "tool_call_id": "call-1",
+            "name": "read_skill",
+        },
+        {"role": "assistant", "content": "I checked the weather."},
+    ]
+    planner = _FakeMemoryRetrievalPlanner(MemoryRetrievalPlan(mode="l2_only", top_k=3))
+    reference_planner = _FakeReferenceSearchPlanner(ReferenceSearchPlan(level="none"))
+    backend = _FakeMemoryBackend(history=raw_history)
+    pipeline = QueryPreflightPipeline(
+        memory_retrieval_planner=planner,
+        memory_backend=backend,
+        reference_search_planner=reference_planner,
+        reference_searcher=_FakeReferenceSearcher(),
+        context_assembler=DefaultContextAssembler(workspace),
+        memory_window=20,
+        memory_search="always",
+    )
+    request = RuntimeRequest(
+        session_key="cli:direct",
+        channel="cli",
+        sender_id="user",
+        chat_id="direct",
+        message_id="",
+        content="again?",
+        timestamp=datetime.now(timezone.utc),
+    )
+
+    prepared = pipeline.prepare(request=request)
+
+    assert prepared.history == raw_history
+    assert planner.calls[0]["l1_history"] == raw_history
+    assert reference_planner.calls[0]["l1_history"] == raw_history
+
+    prompt_history = prepared.runtime_messages[1:-1]
+    assert [message.role for message in prompt_history] == ["user", "assistant"]
+    prompt_text = "\n".join(str(message.content) for message in prompt_history)
+    assert "read_skill(weather) succeeded" in prompt_text
+    assert "SKILL.md content omitted" in prompt_text
+    assert "--units metric|imperial" not in prompt_text
+    assert all(not message.tool_calls for message in prompt_history)
+    assert all(message.role != "tool" for message in prompt_history)
 
 
 def test_query_preflight_pipeline_filters_low_score_memory(tmp_path: Path) -> None:

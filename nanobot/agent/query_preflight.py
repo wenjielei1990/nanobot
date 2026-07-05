@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from nanobot.agent.query_sketch import DefaultQuerySketcher
 from nanobot.agent.reference_search import enrich_reference_search_plan_from_memory
+from nanobot.agent.turn_projector import DeterministicTurnProjector
 from nanobot.core.contracts import (
     ContextAssembler,
     MemoryBackend,
@@ -138,6 +139,7 @@ class QueryPreflightPipeline:
         self.memory_min_score = max(memory_min_score, 0.0)
         self.query_sketcher = query_sketcher or DefaultQuerySketcher()
         self.knowledge_provider = knowledge_provider
+        self.turn_projector = DeterministicTurnProjector()
 
     def _run_voice_transcription_stage(
         self,
@@ -475,9 +477,10 @@ class QueryPreflightPipeline:
                 user_text=current_message, request_user_id=req.request_user_id
             )
             state.knowledge_block = knowledge.render()
+        prompt_history = self.turn_projector.project(state.history).prompt_messages
         runtime_messages, prompt_budget = (
             self.context_assembler.build_runtime_messages_profiled(
-                history=state.history,
+                history=prompt_history,
                 current_message=current_message,
                 current_message_id=preflight_input.request.message_id,
                 media=media_for_llm,
