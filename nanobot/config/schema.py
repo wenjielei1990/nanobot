@@ -200,6 +200,13 @@ class ToolsConfig(Base):
     mcp_servers: dict[str, MCPServerConfig] = Field(default_factory=dict)
 
 
+class KnowledgeConfig(Base):
+    """Personal knowledge store: typed entities + property/edge facts."""
+
+    enabled: bool = True
+    db_path: str = "~/.nanobot/workspace/knowledge.db"
+
+
 class MemstoreConfig(Base):
     """Configuration for the memstore-based memory backend."""
 
@@ -473,6 +480,7 @@ class Config(BaseSettings):
     tools: ToolsConfig = Field(default_factory=ToolsConfig)
     preflight: PreflightConfig = Field(default_factory=PreflightConfig)
     memstore: MemstoreConfig = Field(default_factory=MemstoreConfig)
+    knowledge: KnowledgeConfig = Field(default_factory=KnowledgeConfig)
     voice: VoiceConfig = Field(default_factory=VoiceConfig)
 
     @property

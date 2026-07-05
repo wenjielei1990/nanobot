@@ -375,6 +375,14 @@ def _build_agent_runtime(
             "memstore is required but not enabled. "
             "Set memstore.enabled = true in your config."
         )
+    knowledge_writer = None
+    if config.knowledge.enabled:
+        from nanobot.knowledge.store import KnowledgeStore
+        from nanobot.knowledge.writer import KnowledgeWriter
+
+        knowledge_store = KnowledgeStore(Path(config.knowledge.db_path).expanduser())
+        knowledge_writer = KnowledgeWriter(knowledge_store)
+
     memory_retrieval_planner = HeuristicMemoryRetrievalPlanner()
     reference_search_planner = DefaultReferenceSearchPlanner()
     reference_searcher = DefaultReferenceSearcher(
@@ -407,6 +415,7 @@ def _build_agent_runtime(
         cron_service=cron,
         memory_store=_store,
         memory_user_id="local",
+        knowledge_writer=knowledge_writer,
     )
 
     mcp_manager = McpManager(config.tools.mcp_servers, tools)

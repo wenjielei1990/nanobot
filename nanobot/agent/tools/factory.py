@@ -12,6 +12,7 @@ if TYPE_CHECKING:
     from nanobot.bus.queue import MessageBus
     from nanobot.config.schema import ExecToolConfig
     from nanobot.cron.service import CronService
+    from nanobot.knowledge.writer import KnowledgeWriter
 
 
 def build_default_tools(
@@ -26,6 +27,7 @@ def build_default_tools(
     cron_service: "CronService | None" = None,
     memory_store: "MemStoreProtocol | None" = None,
     memory_user_id: str = "local",
+    knowledge_writer: "KnowledgeWriter | None" = None,
 ) -> ToolRegistry:
     """Build and configure the default set of tools for the agent."""
     from nanobot.agent.tools.cron import CronTool
@@ -83,5 +85,11 @@ def build_default_tools(
         from nanobot.agent.tools.memory import SearchMemoryTool
 
         registry.register(SearchMemoryTool(memory_store, memory_user_id))
+
+    if knowledge_writer is not None:
+        from nanobot.agent.tools.knowledge import ConfirmFactTool, RememberFactTool
+
+        registry.register(RememberFactTool(knowledge_writer))
+        registry.register(ConfirmFactTool(knowledge_writer))
 
     return registry

@@ -19,7 +19,7 @@ async def test_read_skill_loads_builtin_skill(tmp_path: Path) -> None:
     assert "Skill: weather" in result
     assert "Source: builtin" in result
     assert "nanobot/skills/weather/SKILL.md" in result
-    assert "wttr.in" in result
+    assert "Open-Meteo" in result
 
 
 @pytest.mark.asyncio

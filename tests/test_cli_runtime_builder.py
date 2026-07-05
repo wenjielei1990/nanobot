@@ -44,6 +44,7 @@ def _make_config(tmp_path: Path):
             compression_model="",
             tokenizer="jieba",
         ),
+        knowledge=SimpleNamespace(enabled=False, db_path="/tmp/test-knowledge.db"),
     )
 
 

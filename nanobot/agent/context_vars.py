@@ -15,3 +15,8 @@ ctx_msg_sent_in_turn: ContextVar[bool] = ContextVar(
 # Optional metadata reference for thread reply mapping
 ctx_message_id: ContextVar[Optional[str]] = ContextVar("ctx_message_id", default=None)
 
+# Account-level identity for knowledge-store writes (set by AgentRunner):
+# "<channel>:<sender_id>". Provenance reuses ctx_message_id (always populated;
+# turn_id is trace-only). request_user_id defaults to the single-user id.
+ctx_request_user_id: ContextVar[str] = ContextVar("ctx_request_user_id", default="default")
+
