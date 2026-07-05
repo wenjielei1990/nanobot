@@ -53,6 +53,7 @@ weather.py hourly   -l "Santa Clara, CA" --date 2026-06-30
 - `--units metric|imperial` — default `metric` (°C, km/h, mm). **Leave it off
   (Celsius) unless the user explicitly wants Fahrenheit.** Do **not** pick units
   from the location's country — a US city does **not** mean °F.
+  `celsius` / `fahrenheit` are also accepted (as is `--fahrenheit` / `--celsius`).
 - `--timezone` — pass the user's timezone from your runtime context (e.g.
   `America/Los_Angeles`). Omit to let it infer from the coordinates.
 - `brief` only: `--morning-hour H` / `--evening-hour H` (24h clock, default 8/18)

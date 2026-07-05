@@ -353,7 +353,7 @@ def cmd_brief(args: argparse.Namespace, cache: dict[str, Any]) -> dict[str, Any]
     locations = _resolve_locations(args.location, cache)
     results = _fetch(
         locations,
-        units=args.units,
+        units=_resolve_units(args),
         timezone=args.timezone,
         daily=False,
         hourly=True,
@@ -378,14 +378,14 @@ def cmd_brief(args: argparse.Namespace, cache: dict[str, Any]) -> dict[str, Any]
                 "evening": _daypart_slot(hourly, args.evening_hour),
             }
         )
-    return _envelope(args.units, {"window": "next_24h", "locations": out})
+    return _envelope(_resolve_units(args), {"window": "next_24h", "locations": out})
 
 
 def cmd_forecast(args: argparse.Namespace, cache: dict[str, Any]) -> dict[str, Any]:
     locations = _resolve_locations(args.location, cache)
     results = _fetch(
         locations,
-        units=args.units,
+        units=_resolve_units(args),
         timezone=args.timezone,
         daily=True,
         hourly=False,
@@ -413,7 +413,7 @@ def cmd_forecast(args: argparse.Namespace, cache: dict[str, Any]) -> dict[str, A
         out.append(
             {"label": loc["label"], "location": loc["resolved"], "days": days}
         )
-    return _envelope(args.units, {"locations": out})
+    return _envelope(_resolve_units(args), {"locations": out})
 
 
 def _validate_hourly_date(raw: str) -> str:
@@ -439,7 +439,7 @@ def cmd_hourly(args: argparse.Namespace, cache: dict[str, Any]) -> dict[str, Any
     locations = _resolve_locations(args.location, cache)
     results = _fetch(
         locations,
-        units=args.units,
+        units=_resolve_units(args),
         timezone=args.timezone,
         daily=False,
         hourly=True,
@@ -466,7 +466,7 @@ def cmd_hourly(args: argparse.Namespace, cache: dict[str, Any]) -> dict[str, Any
         out.append(
             {"label": loc["label"], "location": loc["resolved"], "hours": rows}
         )
-    return _envelope(args.units, {"date": day, "locations": out})
+    return _envelope(_resolve_units(args), {"date": day, "locations": out})
 
 
 # --- argument parsing --------------------------------------------------------
@@ -483,15 +483,37 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
     )
     parser.add_argument(
         "--units",
-        choices=["metric", "imperial"],
+        choices=["metric", "imperial", "celsius", "fahrenheit"],
         default="metric",
-        help="metric (C/km/h/mm, default) or imperial (F/mph/in)",
+        help="metric/celsius (C/km/h/mm, default) or imperial/fahrenheit (F/mph/in)",
+    )
+    # Tolerate the natural unit words as flags too (celsius/fahrenheit).
+    parser.add_argument(
+        "--fahrenheit", "--imperial", dest="fahrenheit", action="store_true",
+        help="shorthand for --units imperial",
+    )
+    parser.add_argument(
+        "--celsius", "--metric", dest="celsius", action="store_true",
+        help="shorthand for --units metric",
     )
     parser.add_argument(
         "--timezone",
         default="auto",
         help="IANA tz (pass the client's timezone); default 'auto' (infer from coords)",
     )
+
+
+# celsius/fahrenheit are user-facing synonyms for the API's metric/imperial.
+_UNIT_ALIAS = {"metric": "metric", "imperial": "imperial",
+               "celsius": "metric", "fahrenheit": "imperial"}
+
+
+def _resolve_units(args: argparse.Namespace) -> str:
+    if getattr(args, "fahrenheit", False):
+        return "imperial"
+    if getattr(args, "celsius", False):
+        return "metric"
+    return _UNIT_ALIAS[args.units]
 
 
 def main() -> None:
