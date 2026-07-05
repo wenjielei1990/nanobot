@@ -16,6 +16,7 @@ from memstore.types import Session as MemstoreSession
 from memstore.types import SourceItem, SourceType
 
 from nanobot.agent.memstore_compressor import MemstoreCompressor
+from nanobot.agent.turn_projector import DeterministicTurnProjector
 from nanobot.config.schema import MemstoreConfig
 from nanobot.core.contracts import (
     MemoryCapabilities,
@@ -75,6 +76,7 @@ class MemstoreMemoryBackend:
         self._compression_tasks: set[asyncio.Task] = set()
         self._compressing: set[str] = set()
         self._stopping = False
+        self._turn_projector = DeterministicTurnProjector()
         # Maps session_key (human-readable name) → UUID session_id in the sessions table.
         # Populated lazily on first access; persists for the lifetime of this backend.
         self._session_id_cache: dict[str, str] = {}
@@ -401,8 +403,18 @@ class MemstoreMemoryBackend:
             ],
         )
 
+        compress_prev_entries = self._project_entries_for_compression(prev_entries)
+        compress_target_entries = self._project_entries_for_compression(target_entries)
+        compress_lookahead_entries = self._project_entries_for_compression(
+            lookahead_entries
+        )
+
         result = await self._compressor.compress(
-            session_key, prev_entries, target_entries, recent_l2, lookahead_entries
+            session_key,
+            compress_prev_entries,
+            compress_target_entries,
+            recent_l2,
+            compress_lookahead_entries,
         )
 
         trace.finished_at = datetime.now(timezone.utc).isoformat()
@@ -429,6 +441,21 @@ class MemstoreMemoryBackend:
             entry.compressed = True
         self._trim_compressed(queue)
         return True
+
+    def _project_entries_for_compression(
+        self, entries: list[ChatTurnEntry]
+    ) -> list[ChatTurnEntry]:
+        """Return compression-view entries without mutating raw queue entries."""
+        return [
+            ChatTurnEntry(
+                messages=(
+                    self._turn_projector.project(entry.messages).compression_messages
+                ),
+                source_item_id=entry.source_item_id,
+                compressed=entry.compressed,
+            )
+            for entry in entries
+        ]
 
     def _fetch_l2_context(self, session_key: str) -> list[StoreMemoryItem]:
         if self._config.compress_l2_context_limit <= 0:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -83,6 +84,34 @@ def _assistant_msg(text: str) -> dict:
 
 def _tool_msg(content: str) -> dict:
     return {"role": "tool", "content": content}
+
+
+def _assistant_tool_call(
+    tool_call_id: str, name: str, arguments: dict[str, object]
+) -> dict:
+    return {
+        "role": "assistant",
+        "content": None,
+        "tool_calls": [
+            {
+                "id": tool_call_id,
+                "type": "function",
+                "function": {
+                    "name": name,
+                    "arguments": json.dumps(arguments),
+                },
+            }
+        ],
+    }
+
+
+def _named_tool_msg(tool_call_id: str, name: str, content: str) -> dict:
+    return {
+        "role": "tool",
+        "content": content,
+        "tool_call_id": tool_call_id,
+        "name": name,
+    }
 
 
 # ---------------------------------------------------------------------------
@@ -473,6 +502,54 @@ async def test_compress_batch_passes_prev_and_target_to_compressor():
     call_args = backend._compressor.compress.call_args
     assert call_args.args[1] == [prev_entry]  # prev_entries
     assert len(call_args.args[2]) == 2  # target_entries
+
+
+@pytest.mark.asyncio
+async def test_compress_batch_uses_projected_entries_for_compressor():
+    backend, _ = _make_backend(compress_batch_size=1)
+    backend._compressor.compress = AsyncMock(
+        return_value=CompressResult(
+            success=True,
+            prompt_messages=[],
+            raw_llm_output="",
+            produced_items=[],
+            latency_ms=0.0,
+        )
+    )
+
+    raw_messages = [
+        _user_msg("weather?"),
+        _assistant_tool_call("call-1", "read_skill", {"name": "weather"}),
+        _named_tool_msg(
+            "call-1",
+            "read_skill",
+            "Skill: weather\n\n# Weather\n\n--units metric|imperial\n",
+        ),
+        _assistant_msg("I checked the weather."),
+    ]
+    queue = backend._get_queue("s1")
+    queue.append(ChatTurnEntry(messages=raw_messages, source_item_id="src-raw"))
+
+    await backend._compress_batch_async("s1")
+
+    call_args = backend._compressor.compress.call_args
+    projected_targets = call_args.args[2]
+    assert len(projected_targets) == 1
+    assert projected_targets[0].source_item_id == "src-raw"
+    assert queue[0].messages == raw_messages
+
+    projected_text = "\n".join(
+        str(message.get("content", "")) for message in projected_targets[0].messages
+    )
+    assert "read_skill(weather) succeeded" in projected_text
+    assert "SKILL.md content omitted" in projected_text
+    assert "--units metric|imperial" not in projected_text
+    assert all(
+        message.get("role") != "tool" for message in projected_targets[0].messages
+    )
+    assert all(
+        "tool_calls" not in message for message in projected_targets[0].messages
+    )
 
 
 # ---------------------------------------------------------------------------
