@@ -21,7 +21,9 @@ _REMEMBER_DESC = (
     "or subject='self' key='preferences.temperature_unit' value='celsius'. "
     "Prefer existing dotted keys. Do NOT call for current weather, current time, "
     "traffic, transient locations, or anything you are guessing. "
-    "If a fact is sensitive it will need confirmation — ask the user, then call confirm_fact."
+    "If a fact is sensitive it will need confirmation — ask the user, then call confirm_fact. "
+    "If you're unsure which key to use or how to model a relationship (address, "
+    "residence, work, family), read the 'knowledge-facts' skill first."
 )
 
 

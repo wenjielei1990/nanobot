@@ -453,3 +453,48 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(
     assert pipeline.calls[0]["request"].session_key == "cli:direct"
     assert pipeline.calls[0]["request"].content == "hello"
     assert isinstance(pipeline.calls[0]["request"].message_id, str)
+
+
+def _weather_request(content: str) -> RuntimeRequest:
+    return RuntimeRequest(
+        session_key="cli:direct", channel="cli", sender_id="user", chat_id="direct",
+        message_id="", content=content, timestamp=datetime.now(timezone.utc),
+    )
+
+
+def test_preflight_injects_knowledge_for_weather_turn(tmp_path: Path) -> None:
+    from nanobot.knowledge.provider import KnowledgeContextProvider
+    from nanobot.knowledge.store import KnowledgeStore
+    from nanobot.knowledge.writer import KnowledgeWriter
+
+    workspace = _make_workspace(tmp_path)
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    writer = KnowledgeWriter(store)
+    # A cli/user request resolves to request_user_id "cli:user".
+    writer.remember_fact(
+        subject="home", key="address.city", value="Santa Clara", request_user_id="cli:user"
+    )
+    writer.remember_fact(
+        subject="self", key="preferences.temperature_unit", value="fahrenheit",
+        request_user_id="cli:user",
+    )
+
+    pipeline = QueryPreflightPipeline(
+        memory_retrieval_planner=_FakeMemoryRetrievalPlanner(
+            MemoryRetrievalPlan(mode="l2_only", top_k=3)
+        ),
+        memory_backend=_FakeMemoryBackend(),
+        reference_search_planner=DefaultReferenceSearchPlanner(),
+        reference_searcher=_FakeReferenceSearcher(),
+        context_assembler=DefaultContextAssembler(workspace),
+        memory_window=20,
+        knowledge_provider=KnowledgeContextProvider(store),
+    )
+
+    system = pipeline.prepare(request=_weather_request("今天天气怎么样?")).runtime_messages[0].content
+    assert "Home city: Santa Clara" in system
+    assert "Preferred temperature unit: fahrenheit" in system
+
+    # A non-weather turn injects nothing.
+    other = pipeline.prepare(request=_weather_request("帮我写封邮件")).runtime_messages[0].content
+    assert "Home city" not in other
