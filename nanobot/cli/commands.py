@@ -376,12 +376,15 @@ def _build_agent_runtime(
             "Set memstore.enabled = true in your config."
         )
     knowledge_writer = None
+    knowledge_provider = None
     if config.knowledge.enabled:
+        from nanobot.knowledge.provider import KnowledgeContextProvider
         from nanobot.knowledge.store import KnowledgeStore
         from nanobot.knowledge.writer import KnowledgeWriter
 
         knowledge_store = KnowledgeStore(Path(config.knowledge.db_path).expanduser())
         knowledge_writer = KnowledgeWriter(knowledge_store)
+        knowledge_provider = KnowledgeContextProvider(knowledge_store)
 
     memory_retrieval_planner = HeuristicMemoryRetrievalPlanner()
     reference_search_planner = DefaultReferenceSearchPlanner()
@@ -428,6 +431,7 @@ def _build_agent_runtime(
         memory_window=config.agents.defaults.memory_window,
         memory_search=config.preflight.memory_search,
         memory_min_score=config.preflight.memory_min_score,
+        knowledge_provider=knowledge_provider,
     )
     turn_persistence_pipeline = TurnPersistencePipeline(
         memory_backend=memory_backend,

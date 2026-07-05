@@ -268,6 +268,7 @@ class ContextAssembler(Protocol):
         external_memory: list[MemoryItem] | None = None,
         reference_search_plan: ReferenceSearchPlan | None = None,
         reference_snippets: list[ReferenceSnippet] | None = None,
+        knowledge_block: str = "",
         user_context: UserContext | None = None,
     ) -> list[RuntimeMessage]: ...
 
@@ -283,6 +284,7 @@ class ContextAssembler(Protocol):
         external_memory: list[MemoryItem] | None = None,
         reference_search_plan: ReferenceSearchPlan | None = None,
         reference_snippets: list[ReferenceSnippet] | None = None,
+        knowledge_block: str = "",
         user_context: UserContext | None = None,
     ) -> tuple[list[RuntimeMessage], "PromptBudgetProfile"]: ...
 

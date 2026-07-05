@@ -193,3 +193,21 @@ def test_build_runtime_messages_profiled_attributes_components(tmp_path) -> None
     assert levels["system"]["estimated_tokens"] == sum(
         c.estimated_tokens for c in profile.components if c.name.startswith("system.")
     )
+
+
+def test_knowledge_block_becomes_a_dynamic_system_section(tmp_path) -> None:
+    workspace = _make_workspace(tmp_path)
+    builder = DefaultContextAssembler(workspace)
+    block = "# Personal Knowledge\n\n- Home city: Santa Clara"
+
+    messages, profile = builder.build_runtime_messages_profiled(
+        history=[], current_message="weather?", knowledge_block=block,
+        channel="cli", chat_id="direct",
+    )
+
+    assert "Home city: Santa Clara" in messages[0].content
+    assert "system.knowledge" in {c.name for c in profile.components}
+
+    # No block → no section (nothing injected when there's nothing relevant).
+    _, empty = builder.build_runtime_messages_profiled(history=[], current_message="hi")
+    assert "system.knowledge" not in {c.name for c in empty.components}

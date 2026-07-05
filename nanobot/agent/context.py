@@ -97,6 +97,7 @@ class DefaultContextAssembler:
         external_memory: list[MemoryItem] | None = None,
         reference_search_plan: ReferenceSearchPlan | None = None,
         reference_snippets: list[ReferenceSnippet] | None = None,
+        knowledge_block: str = "",
     ) -> list[tuple[str, str]]:
         """Return the ``(component_name, text)`` sections of the system prompt.
 
@@ -126,6 +127,10 @@ If read_skill is unavailable, read the exact <location> shown below with read_fi
 Skills with available="false" need dependencies installed first - you can try installing them with apt/brew.
 
 {skills_summary}"""))
+
+        # Dynamic (per-query) sections follow the stable ones above.
+        if knowledge_block:
+            sections.append(("system.knowledge", knowledge_block))
 
         memory = self._format_external_memory(external_memory)
         if memory:
@@ -270,6 +275,7 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         external_memory: list[MemoryItem] | None = None,
         reference_search_plan: ReferenceSearchPlan | None = None,
         reference_snippets: list[ReferenceSnippet] | None = None,
+        knowledge_block: str = "",
         user_context: UserContext | None = None,
     ) -> list[RuntimeMessage]:
         """Build runtime messages for an LLM call."""
@@ -284,6 +290,7 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
             external_memory=external_memory,
             reference_search_plan=reference_search_plan,
             reference_snippets=reference_snippets,
+            knowledge_block=knowledge_block,
             user_context=user_context,
         )
         return messages
@@ -300,6 +307,7 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         external_memory: list[MemoryItem] | None = None,
         reference_search_plan: ReferenceSearchPlan | None = None,
         reference_snippets: list[ReferenceSnippet] | None = None,
+        knowledge_block: str = "",
         user_context: UserContext | None = None,
     ) -> tuple[list[RuntimeMessage], PromptBudgetProfile]:
         """Build runtime messages and a prompt budget profile in one pass.
@@ -310,7 +318,7 @@ Reply directly with text for conversations. Only use the 'message' tool to send 
         """
         del skill_names
         sections = self._build_system_sections(
-            external_memory, reference_search_plan, reference_snippets
+            external_memory, reference_search_plan, reference_snippets, knowledge_block
         )
         system_content = "\n\n---\n\n".join(text for _, text in sections)
         runtime_ctx = self._build_runtime_context(channel, chat_id, user_context)

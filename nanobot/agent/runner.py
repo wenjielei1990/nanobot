@@ -238,9 +238,7 @@ class AgentRunner:
             ctx_channel.set(request.channel)
             ctx_chat_id.set(request.chat_id)
             ctx_message_id.set(request.message_id)
-            # Account-level identity for knowledge-store writes (channel-scoped so
-            # sender ids from different channels don't collide).
-            ctx_request_user_id.set(f"{request.channel}:{request.sender_id}")
+            ctx_request_user_id.set(request.request_user_id)
 
             session = Session(key=request.session_key)
             if self._memstore_backend is not None:

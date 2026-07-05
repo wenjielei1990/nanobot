@@ -51,6 +51,14 @@ class RuntimeRequest:
         if not isinstance(self.message_id, str) or not self.message_id:
             self.message_id = f"msg-{uuid4().hex}"
 
+    @property
+    def request_user_id(self) -> str:
+        """Account-level identity for the knowledge store: ``<channel>:<sender_id>``.
+
+        Channel-scoped so sender ids from different channels can't collide.
+        """
+        return f"{self.channel}:{self.sender_id}"
+
     @classmethod
     def from_inbound(
         cls, msg: InboundMessage, effective_session_id: str | None = None

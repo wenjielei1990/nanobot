@@ -29,6 +29,7 @@ from nanobot.voice.utils import is_audio_path
 
 if TYPE_CHECKING:
     from nanobot.core.trace_collector import TraceCollector
+    from nanobot.knowledge.provider import KnowledgeContextProvider
 
 
 class PreflightAbortError(Exception):
@@ -83,6 +84,7 @@ class QueryPreflightState:
     external_memory: list[MemoryItem] = field(default_factory=list)
     reference_search_plan: ReferenceSearchPlan | None = None
     reference_snippets: list[ReferenceSnippet] = field(default_factory=list)
+    knowledge_block: str = ""
     runtime_messages: list[RuntimeMessage] = field(default_factory=list)
     prompt_budget: PromptBudgetProfile | None = None
     trace: PreflightTrace = field(default_factory=PreflightTrace)
@@ -124,6 +126,7 @@ class QueryPreflightPipeline:
         memory_search: Literal["auto", "always", "never"] = "auto",
         memory_min_score: float = 0.05,
         query_sketcher: DefaultQuerySketcher | None = None,
+        knowledge_provider: "KnowledgeContextProvider | None" = None,
     ) -> None:
         self.memory_retrieval_planner = memory_retrieval_planner
         self.memory_backend = memory_backend
@@ -134,6 +137,7 @@ class QueryPreflightPipeline:
         self.memory_search = memory_search
         self.memory_min_score = max(memory_min_score, 0.0)
         self.query_sketcher = query_sketcher or DefaultQuerySketcher()
+        self.knowledge_provider = knowledge_provider
 
     def _run_voice_transcription_stage(
         self,
@@ -466,6 +470,11 @@ class QueryPreflightPipeline:
             if state.transcribed_content
             else raw_media
         ) or None
+        if self.knowledge_provider is not None:
+            knowledge = self.knowledge_provider.get_context(
+                user_text=current_message, request_user_id=req.request_user_id
+            )
+            state.knowledge_block = knowledge.render()
         runtime_messages, prompt_budget = (
             self.context_assembler.build_runtime_messages_profiled(
                 history=state.history,
@@ -477,6 +486,7 @@ class QueryPreflightPipeline:
                 external_memory=state.external_memory,
                 reference_search_plan=state.reference_search_plan,
                 reference_snippets=state.reference_snippets,
+                knowledge_block=state.knowledge_block,
                 user_context=user_ctx,
             )
         )
