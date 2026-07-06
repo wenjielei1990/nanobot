@@ -226,6 +226,15 @@ def _serialize_knowledge_fact(fact, entity_by_id: dict[str, object]) -> dict[str
     }
 
 
+def _knowledge_debug_time_key(item) -> tuple[str, str, str]:
+    """Sort knowledge debug rows by time, newest first, with a stable fallback."""
+    return (
+        getattr(item, "updated_at", "") or "",
+        getattr(item, "created_at", "") or "",
+        getattr(item, "id", "") or "",
+    )
+
+
 def load_knowledge_payload(
     *,
     config_path: Path | None = None,
@@ -269,11 +278,19 @@ def load_knowledge_payload(
 
     store = KnowledgeStore(db_path)
     try:
-        entities = store.search_entities(limit=max(limit, 1))
+        entities = sorted(
+            store.search_entities(limit=max(limit, 1)),
+            key=_knowledge_debug_time_key,
+            reverse=True,
+        )
         entity_by_id = {entity.id: entity for entity in entities}
-        facts = store.search_facts(
-            include_sensitive=include_sensitive,
-            limit=max(limit, 1),
+        facts = sorted(
+            store.search_facts(
+                include_sensitive=include_sensitive,
+                limit=max(limit, 1),
+            ),
+            key=_knowledge_debug_time_key,
+            reverse=True,
         )
         return {
             "enabled": True,

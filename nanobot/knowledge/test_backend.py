@@ -58,3 +58,26 @@ def test_backend_reads_personal_namespace_for_request_user(tmp_path):
         assert other_user == []
     finally:
         store.close()
+
+
+def test_backend_remembers_multiple_facts(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        results = backend.remember_facts(
+            facts=[
+                {"subject": "self", "key": "family.child", "value": "Huddy"},
+                {"subject": "Huddy", "key": "profile.name", "value": "Huddy"},
+                {"subject": "Huddy", "key": "profile.gender", "value": "男宝宝"},
+            ],
+        )
+
+        assert [result.status for result in results] == ["written", "written", "written"]
+        assert [result.predicate for result in results] == [
+            "family.child",
+            "profile.name",
+            "profile.gender",
+        ]
+        assert results[2].value == "male"
+    finally:
+        store.close()

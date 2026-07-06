@@ -98,6 +98,30 @@ class KnowledgeBackend:
             source_item_id=source_item_id,
         )
 
+    def remember_facts(
+        self,
+        *,
+        facts: list[dict[str, Any]],
+        request_user_id: str = DEFAULT_USER,
+        source_turn_id: str | None = None,
+        source_item_id: str | None = None,
+        limit: int = 20,
+    ) -> list[WriteResult]:
+        """Write several durable facts through the same normalization pipeline."""
+        results: list[WriteResult] = []
+        for fact in facts[: max(limit, 1)]:
+            results.append(
+                self.remember_fact(
+                    subject=str(fact.get("subject", "")),
+                    key=str(fact.get("key", "")),
+                    value=fact.get("value"),
+                    request_user_id=request_user_id,
+                    source_turn_id=source_turn_id,
+                    source_item_id=source_item_id,
+                )
+            )
+        return results
+
     def confirm_fact(
         self,
         *,

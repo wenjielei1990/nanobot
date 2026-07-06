@@ -60,6 +60,14 @@ def test_bad_enum_value_asks_for_clarification(writer):
     assert res.status == "needs_clarification"
 
 
+def test_profile_gender_normalizes_chinese_baby_phrase(writer):
+    res = writer.remember_fact(subject="Huddy", key="profile.gender", value="男宝宝")
+    assert res.status == "written"
+    assert res.fact.predicate == "profile.gender"
+    assert res.fact.value == "male"
+    assert res.fact.subject_entity_id.startswith("person:")
+
+
 # --- confirmation for sensitive facts ---------------------------------------
 
 

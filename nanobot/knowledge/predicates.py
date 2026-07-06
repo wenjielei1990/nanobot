@@ -45,6 +45,28 @@ def _norm_temp_unit(raw: str) -> str | None:
     return None
 
 
+def _norm_gender(raw: str) -> str | None:
+    t = raw.strip().lower()
+    if t in {"male", "m", "man", "boy", "son", "男", "男性", "男孩", "男宝宝", "儿子"}:
+        return "male"
+    if t in {
+        "female",
+        "f",
+        "woman",
+        "girl",
+        "daughter",
+        "女",
+        "女性",
+        "女孩",
+        "女宝宝",
+        "女儿",
+    }:
+        return "female"
+    if t in {"nonbinary", "non-binary", "nb", "其他", "非二元", "unknown", "未知"}:
+        return "other"
+    return None
+
+
 def _norm_strip(raw: str) -> str | None:
     v = raw.strip()
     return v or None
@@ -80,6 +102,11 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
     ),
     "profile.birth_date": _spec(
         "profile.birth_date", "date", SINGLE_PROPERTY, "private",
+        subject_types=("person",),
+    ),
+    "profile.gender": _spec(
+        "profile.gender", "string", SINGLE_PROPERTY, "normal",
+        values=("male", "female", "other"), normalize=_norm_gender,
         subject_types=("person",),
     ),
     "profile.timezone": _spec(
@@ -129,6 +156,8 @@ _PREDICATE_ALIASES = {
     "name": "profile.name",
     "birthday": "profile.birth_date",
     "birth date": "profile.birth_date",
+    "gender": "profile.gender",
+    "sex": "profile.gender",
     "timezone": "profile.timezone",
     "city": "address.city",
     "state": "address.state",

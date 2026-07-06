@@ -1,7 +1,8 @@
 """Agent tools for reading/writing the personal knowledge backend.
 
-``remember_fact`` records a durable personal/household fact; sensitive facts come
-back needing confirmation, which ``confirm_fact`` finalizes. The tool description
+``remember_facts`` records one or more durable personal/household facts; sensitive
+facts come back needing confirmation, which ``confirm_fact`` finalizes. The tool
+description
 is intentionally minimal (the full predicate guide is loaded on demand, not kept
 in every prompt); the server resolves/normalizes/validates.
 """
@@ -16,16 +17,18 @@ from nanobot.agent.tools.base import Tool
 from nanobot.knowledge.backend import KnowledgeBackend
 from nanobot.knowledge.writer import WriteResult
 
-_REMEMBER_DESC = (
-    "Record a durable personal or household fact the user explicitly states "
-    "(home location, a preference, a family member, a contact). "
-    "Use subject/key/value, e.g. subject='home' key='address.city' value='Santa Clara', "
-    "or subject='self' key='preferences.temperature_unit' value='celsius'. "
-    "Prefer existing dotted keys. Do NOT call for current weather, current time, "
-    "traffic, transient locations, or anything you are guessing. "
-    "If a fact is sensitive it will need confirmation — ask the user, then call confirm_fact. "
-    "If you're unsure which key to use or how to model a relationship (address, "
-    "residence, work, family), read the 'knowledge-facts' skill first."
+_REMEMBER_FACTS_DESC = (
+    "Record one or more durable personal or household facts the user explicitly "
+    "states (home location, a preference, a family member, a contact, a birthday). "
+    "Put each clear fact as one {subject, key, value} item — a single fact is a "
+    "one-item list, e.g. {subject:'home', key:'address.city', value:'Santa Clara'} "
+    "or {subject:'self', key:'preferences.temperature_unit', value:'celsius'}. "
+    "Prefer existing dotted keys. Do NOT include guesses, transient facts "
+    "(current weather/time/traffic/locations), or anything merely implied. "
+    "Sensitive facts (address, phone, email) come back needing confirmation — ask "
+    "the user, then call confirm_fact. If you're unsure which keys to use or how "
+    "to model a relationship (address, residence, work, family), read the "
+    "'knowledge-facts' skill first."
 )
 
 
@@ -62,58 +65,107 @@ def _write_result_payload(result: WriteResult) -> dict[str, Any]:
     return {"status": result.status, "message": result.message or "Nothing to do."}
 
 
-class RememberFactTool(Tool):
-    """Write a typed fact to the knowledge store."""
+class RememberFactsTool(Tool):
+    """Write multiple typed facts to the knowledge store."""
 
     def __init__(self, backend: KnowledgeBackend) -> None:
         self._backend = backend
 
     @property
     def name(self) -> str:
-        return "remember_fact"
+        return "remember_facts"
 
     @property
     def description(self) -> str:
-        return _REMEMBER_DESC
+        return _REMEMBER_FACTS_DESC
 
     @property
     def parameters(self) -> dict[str, Any]:
-        return {
+        fact_schema = {
             "type": "object",
             "properties": {
                 "subject": {
                     "type": "string",
-                    "description": "Whose/what the fact is about: 'self', 'home', a "
-                    "person's name, or an existing entity.",
+                    "description": "Whose/what the fact is about: self, home, "
+                    "a person's name, or an existing entity.",
                 },
                 "key": {
                     "type": "string",
-                    "description": "The dotted fact key, e.g. address.city, "
-                    "preferences.temperature_unit, residence.place.",
+                    "description": "The dotted fact key, e.g. profile.name, "
+                    "profile.birth_date, profile.gender, family.child.",
                 },
                 "value": {
                     "type": "string",
                     "description": "The value; for relationship keys, the target "
-                    "entity's name (e.g. a place or person).",
+                    "entity's name.",
                 },
             },
             "required": ["subject", "key", "value"],
         }
+        return {
+            "type": "object",
+            "properties": {
+                "facts": {
+                    "type": "array",
+                    "items": fact_schema,
+                    "minItems": 1,
+                    "maxItems": 20,
+                    "description": "Facts to remember from the current user message.",
+                },
+            },
+            "required": ["facts"],
+        }
 
-    async def execute(self, **kwargs: Any) -> str:
-        result = self._backend.remember_fact(
-            subject=str(kwargs.get("subject", "")),
-            key=str(kwargs.get("key", "")),
-            value=kwargs.get("value"),
-            request_user_id=ctx_request_user_id.get(),
-            # message_id is always present; turn_id is trace-only, so leave it None.
-            source_item_id=ctx_message_id.get(),
+    async def execute(self, facts: list[dict[str, Any]], **kwargs: Any) -> str:
+        del kwargs
+        results = []
+        counts: dict[str, int] = {}
+        request_user_id = ctx_request_user_id.get()
+        source_item_id = ctx_message_id.get()
+        limited_facts = facts[:20]
+
+        write_results = self._backend.remember_facts(
+            facts=limited_facts,
+            request_user_id=request_user_id,
+            source_item_id=source_item_id,
+            limit=20,
         )
-        return _json(_write_result_payload(result))
+        for index, (fact, result) in enumerate(zip(limited_facts, write_results, strict=False)):
+            payload = _write_result_payload(result)
+            counts[payload["status"]] = counts.get(payload["status"], 0) + 1
+            results.append({
+                "index": index,
+                "input": {
+                    "subject": fact.get("subject", ""),
+                    "key": fact.get("key", ""),
+                    "value": fact.get("value"),
+                },
+                **payload,
+            })
+
+        if counts.get("needs_confirmation"):
+            status = "needs_confirmation"
+            message = "Ask the user to confirm the sensitive facts, then call confirm_fact."
+        elif counts.get("needs_clarification"):
+            status = "partial" if counts.get("written") else "needs_clarification"
+            message = "Some facts need clarification before they can be saved."
+        elif counts.get("written"):
+            status = "written"
+            message = "Facts saved."
+        else:
+            status = "noop"
+            message = "No facts were saved."
+
+        return _json({
+            "status": status,
+            "summary": counts,
+            "message": message,
+            "results": results,
+        })
 
 
 class ConfirmFactTool(Tool):
-    """Finalize a fact that ``remember_fact`` flagged as needing confirmation."""
+    """Finalize a fact that ``remember_facts`` flagged as needing confirmation."""
 
     def __init__(self, backend: KnowledgeBackend) -> None:
         self._backend = backend
@@ -125,8 +177,8 @@ class ConfirmFactTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Confirm and save a sensitive fact that remember_fact returned as "
-            "needing confirmation. Only call after the user has agreed."
+            "Confirm and save a sensitive fact that a remember_facts result item "
+            "returned as needing confirmation. Only call after the user has agreed."
         )
 
     @property
@@ -136,7 +188,7 @@ class ConfirmFactTool(Tool):
             "properties": {
                 "confirmation_id": {
                     "type": "string",
-                    "description": "The confirmation_id from the remember_fact result.",
+                    "description": "The confirmation_id from the remember_facts result item.",
                 }
             },
             "required": ["confirmation_id"],

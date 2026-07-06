@@ -209,6 +209,59 @@ def test_load_knowledge_payload_returns_entities_and_public_facts(tmp_path: Path
     }
 
 
+def test_load_knowledge_payload_sorts_knowledge_rows_newest_first(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "config.json"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db_path = tmp_path / "knowledge.db"
+    config_path.write_text(
+        json.dumps(
+            {
+                "agents": {"defaults": {"workspace": str(workspace)}},
+                "knowledge": {"enabled": True, "dbPath": str(db_path)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = KnowledgeStore(db_path)
+    try:
+        backend = KnowledgeBackend(store)
+        backend.remember_fact(subject="home", key="address.city", value="Santa Clara")
+        backend.remember_fact(subject="Huddy", key="profile.name", value="Huddy")
+        store._conn.execute(
+            "UPDATE knowledge_entities SET updated_at = ? WHERE canonical_name = ?",
+            ("2026-01-01T00:00:00+00:00", "Home"),
+        )
+        store._conn.execute(
+            "UPDATE knowledge_entities SET updated_at = ? WHERE canonical_name = ?",
+            ("2026-01-02T00:00:00+00:00", "Huddy"),
+        )
+        store._conn.execute(
+            "UPDATE knowledge_facts SET updated_at = ? WHERE predicate = ?",
+            ("2026-01-01T00:00:00+00:00", "address.city"),
+        )
+        store._conn.execute(
+            "UPDATE knowledge_facts SET updated_at = ? WHERE predicate = ?",
+            ("2026-01-02T00:00:00+00:00", "profile.name"),
+        )
+        store._conn.commit()
+    finally:
+        store.close()
+
+    payload = load_knowledge_payload(config_path=config_path)
+
+    assert [entity["canonical_name"] for entity in payload["entities"]] == [
+        "Huddy",
+        "Home",
+    ]
+    assert [fact["predicate"] for fact in payload["facts"]] == [
+        "profile.name",
+        "address.city",
+    ]
+
+
 def test_load_knowledge_payload_does_not_create_missing_database(
     tmp_path: Path,
 ) -> None:

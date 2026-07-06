@@ -1,15 +1,17 @@
 ---
 name: knowledge-facts
-description: How to record durable personal/household facts with remember_fact — the predicate keys and the modeling rules for addresses, residence, work, and family.
+description: How to record durable personal/household facts with remember_facts - the predicate keys and the modeling rules for addresses, residence, work, and family.
 metadata: {"nanobot":{"emoji":"🧠"}}
 ---
 
-# Recording facts (remember_fact)
+# Recording facts (remember_facts)
 
-Use `remember_fact(subject, key, value)` only when the user **explicitly states a
-durable fact** (a home, a preference, a family member, a contact). Never call it
-for current weather/time/traffic, transient locations, or anything you're guessing.
-The server normalizes and validates; you just pick a good `subject` and `key`.
+Use `remember_facts(facts=[...])` only when the user **explicitly states durable
+facts** (a home, a preference, a family member, a contact). Put each clear fact in
+its own `{subject, key, value}` item. A single fact is a one-item list. Never call
+this tool for current weather/time/traffic, transient locations, or anything
+you're guessing. The server normalizes and validates; you just pick a good
+`subject` and `key`.
 
 ## Subject
 
@@ -23,6 +25,7 @@ The server normalizes and validates; you just pick a good `subject` and `key`.
 |---|---|---|---|
 | `profile.name` | person | the name | |
 | `profile.birth_date` | person | YYYY-MM-DD | private |
+| `profile.gender` | person | male / female / other | |
 | `profile.timezone` | person | IANA tz | |
 | `preferences.temperature_unit` | self/person | celsius / fahrenheit | personal |
 | `address.street` `address.city` `address.state` `address.zip` | **place** | the value | street/zip are private |
@@ -39,34 +42,56 @@ Keys marked "edge" link two entities: the `value` is the **target entity's name*
 
 1. **Addresses live on a place, never on a person.** Don't write
    `address.city` with subject a person — it will be rejected.
-   "Dad lives in Santa Clara" → two facts:
-   - `remember_fact("dad", "residence.place", "home")`  (dad → the place)
-   - `remember_fact("home", "address.city", "Santa Clara")`  (the place's city)
+   "Dad lives in Santa Clara" → two fact items:
+   ```text
+   remember_facts(facts=[
+     {"subject": "dad",  "key": "residence.place", "value": "home"},
+     {"subject": "home", "key": "address.city",    "value": "Santa Clara"}
+   ])
+   ```
 2. **Work** splits into employer and location:
    `work.organization` (the company) and `work.place` (the office).
 3. **Family** is person-to-person: `family.spouse` / `family.parent` /
    `family.child` between people.
-4. A **full address** is several fields → several calls (street, city, state, zip).
+4. A **full address** is several fields → several items in the same
+   `remember_facts` call (street, city, state, zip).
+5. A short introduction often contains many facts. Extract each explicit fact
+   separately, one item per fact.
 
 ## Sensitive facts
 
-Address details, phone, email, etc. are private: `remember_fact` returns a
-confirmation request with a `confirmation_id`. Ask the user to confirm, then call
-`confirm_fact(confirmation_id)`.
+Address details, phone, email, etc. are private: `remember_facts` returns result
+items with `status: needs_confirmation` and a `confirmation_id`. Ask the user to
+confirm, then call `confirm_fact(confirmation_id)`.
 
 ## Examples
 
 ```text
 "我家在 Santa Clara, CA 95051"
-  remember_fact("home", "address.city",  "Santa Clara")
-  remember_fact("home", "address.state", "CA")
-  remember_fact("home", "address.zip",   "95051")   # private → confirm
+  remember_facts(facts=[
+    {"subject": "home", "key": "address.city",  "value": "Santa Clara"},
+    {"subject": "home", "key": "address.state", "value": "CA"},
+    {"subject": "home", "key": "address.zip",   "value": "95051"}  # private → confirm
+  ])
 
 "以后天气用摄氏"
-  remember_fact("self", "preferences.temperature_unit", "celsius")
+  remember_facts(facts=[
+    {"subject": "self", "key": "preferences.temperature_unit", "value": "celsius"}
+  ])
 
 "我老婆在 Apple 上班,办公室在 Cupertino"
-  remember_fact("self", "family.spouse", "Alice")            # or her name
-  remember_fact("Alice", "work.organization", "Apple")
-  remember_fact("Alice", "work.place", "Cupertino office")
+  remember_facts(facts=[
+    {"subject": "self",  "key": "family.spouse",     "value": "Alice"},  # or her name
+    {"subject": "Alice", "key": "work.organization", "value": "Apple"},
+    {"subject": "Alice", "key": "work.place",        "value": "Cupertino office"}
+  ])
+
+"我有个小宝宝，名字叫 Huddy，生日是 2024-03-12，是个男宝宝"
+  remember_facts(facts=[
+    {"subject": "self",  "key": "family.child",       "value": "Huddy"},
+    {"subject": "Huddy", "key": "family.parent",      "value": "self"},
+    {"subject": "Huddy", "key": "profile.name",       "value": "Huddy"},
+    {"subject": "Huddy", "key": "profile.birth_date", "value": "2024-03-12"},  # private → confirm
+    {"subject": "Huddy", "key": "profile.gender",     "value": "male"}
+  ])
 ```

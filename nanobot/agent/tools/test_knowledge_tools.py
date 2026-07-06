@@ -7,7 +7,10 @@ import json
 import pytest
 
 from nanobot.agent.tools.factory import build_default_tools
-from nanobot.agent.tools.knowledge import RememberFactTool, SearchKnowledgeTool
+from nanobot.agent.tools.knowledge import (
+    RememberFactsTool,
+    SearchKnowledgeTool,
+)
 from nanobot.bus.queue import MessageBus
 from nanobot.knowledge.backend import KnowledgeBackend
 from nanobot.knowledge.store import KnowledgeStore
@@ -23,20 +26,43 @@ def backend(tmp_path):
 
 
 @pytest.mark.asyncio
-async def test_remember_fact_returns_compact_json(backend):
-    tool = RememberFactTool(backend)
+async def test_remember_facts_single_item_normalizes(backend):
+    tool = RememberFactsTool(backend)
 
     output = await tool.execute(
-        subject="self",
-        key="temperature unit",
-        value="华氏",
+        facts=[{"subject": "self", "key": "temperature unit", "value": "华氏"}],
     )
     payload = json.loads(output)
 
     assert payload["status"] == "written"
-    assert payload["predicate"] == "preferences.temperature_unit"
-    assert payload["value"] == "fahrenheit"
-    assert payload["fact_id"].startswith("fact:")
+    assert payload["results"][0]["predicate"] == "preferences.temperature_unit"
+    assert payload["results"][0]["value"] == "fahrenheit"
+    assert payload["results"][0]["fact_id"].startswith("fact:")
+
+
+@pytest.mark.asyncio
+async def test_remember_facts_records_multiple_explicit_facts(backend):
+    tool = RememberFactsTool(backend)
+
+    output = await tool.execute(
+        facts=[
+            {"subject": "self", "key": "family.child", "value": "Huddy"},
+            {"subject": "Huddy", "key": "family.parent", "value": "self"},
+            {"subject": "Huddy", "key": "profile.name", "value": "Huddy"},
+            {"subject": "Huddy", "key": "profile.gender", "value": "男宝宝"},
+        ],
+    )
+    payload = json.loads(output)
+
+    assert payload["status"] == "written"
+    assert payload["summary"] == {"written": 4}
+    assert [item["predicate"] for item in payload["results"]] == [
+        "family.child",
+        "family.parent",
+        "profile.name",
+        "profile.gender",
+    ]
+    assert payload["results"][3]["value"] == "male"
 
 
 @pytest.mark.asyncio
@@ -67,6 +93,7 @@ async def test_default_tools_register_knowledge_tools(tmp_path):
         knowledge_backend=backend,
     )
 
-    assert tools.has("remember_fact")
+    assert not tools.has("remember_fact")  # singular is backend-only now
+    assert tools.has("remember_facts")
     assert tools.has("confirm_fact")
     assert tools.has("search_knowledge")
