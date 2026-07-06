@@ -10,11 +10,14 @@ from nanobot.core.json_trace_store import JsonTraceStore
 from nanobot.core.turn_compression_trace import TurnCompressionTrace
 from nanobot.core.turn_compression_trace_store import TurnCompressionTraceStore
 from nanobot.core.turn_trace import TurnTrace
+from nanobot.knowledge.backend import KnowledgeBackend
+from nanobot.knowledge.store import KnowledgeStore
 from nanobot.webui_server import (
     MAX_UPLOAD_BYTES,
     delete_session_payload,
     load_compression_trace_detail_payload,
     load_compression_traces_payload,
+    load_knowledge_payload,
     load_session_payload,
     load_sessions_payload,
     load_settings_payload,
@@ -160,6 +163,75 @@ def test_load_settings_payload_redacts_config_and_loads_bootstrap_files(
     assert files[1]["name"] == "AGENTS.md"
     assert files[1]["exists"] is False
     assert files[1]["content"] == ""
+
+
+def test_load_knowledge_payload_returns_entities_and_public_facts(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.json"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db_path = tmp_path / "knowledge.db"
+    config_path.write_text(
+        json.dumps(
+            {
+                "agents": {"defaults": {"workspace": str(workspace)}},
+                "knowledge": {"enabled": True, "dbPath": str(db_path)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = KnowledgeStore(db_path)
+    try:
+        backend = KnowledgeBackend(store)
+        backend.remember_fact(subject="home", key="address.city", value="Santa Clara")
+        pending = backend.remember_fact(
+            subject="home", key="address.street", value="1 Infinite Loop"
+        )
+        backend.confirm_fact(confirmation_id=pending.pending_id or "")
+    finally:
+        store.close()
+
+    payload = load_knowledge_payload(config_path=config_path)
+
+    assert payload["enabled"] is True
+    assert payload["db_path"] == str(db_path)
+    assert payload["counts"]["entities"] == 1
+    assert payload["entities"][0]["canonical_name"] == "Home"
+    assert [fact["predicate"] for fact in payload["facts"]] == ["address.city"]
+    assert payload["facts"][0]["subject_name"] == "Home"
+
+    sensitive = load_knowledge_payload(
+        config_path=config_path,
+        include_sensitive=True,
+    )
+    assert {fact["predicate"] for fact in sensitive["facts"]} == {
+        "address.city",
+        "address.street",
+    }
+
+
+def test_load_knowledge_payload_does_not_create_missing_database(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "config.json"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db_path = tmp_path / "missing-knowledge.db"
+    config_path.write_text(
+        json.dumps(
+            {
+                "agents": {"defaults": {"workspace": str(workspace)}},
+                "knowledge": {"enabled": True, "dbPath": str(db_path)},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    payload = load_knowledge_payload(config_path=config_path)
+
+    assert payload["enabled"] is True
+    assert payload["db_exists"] is False
+    assert payload["counts"] == {"entities": 0, "facts": 0}
+    assert not db_path.exists()
 
 
 def test_load_sessions_payload_lists_sessions(tmp_path: Path) -> None:

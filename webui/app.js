@@ -25,6 +25,7 @@ const elements = {
   connectionState: document.getElementById("connection-state"),
   newChatBtn: document.getElementById("new-chat-btn"),
   settingsBtn: document.getElementById("settings-btn"),
+  inspectBtn: document.getElementById("inspect-btn"),
   chatList: document.getElementById("chat-list"),
   chatListStatus: document.getElementById("chat-list-status"),
   activeChatTitle: document.getElementById("active-chat-title"),
@@ -37,6 +38,15 @@ const elements = {
   settingsRefreshBtn: document.getElementById("settings-refresh-btn"),
   settingsStatus: document.getElementById("settings-status"),
   settingsContent: document.getElementById("settings-content"),
+  inspectorView: document.getElementById("inspector-view"),
+  inspectorTabKnowledge: document.getElementById("inspector-tab-knowledge"),
+  inspectorTabMemory: document.getElementById("inspector-tab-memory"),
+  knowledgePanel: document.getElementById("knowledge-panel"),
+  memoryPanel: document.getElementById("memory-panel"),
+  knowledgeRefreshBtn: document.getElementById("knowledge-refresh-btn"),
+  knowledgeStatus: document.getElementById("knowledge-status"),
+  knowledgeContent: document.getElementById("knowledge-content"),
+  knowledgeIncludeSensitive: document.getElementById("knowledge-include-sensitive"),
   sidebarResizer: document.getElementById("sidebar-resizer"),
   shell: document.querySelector(".shell"),
   contentShell: document.querySelector(".content-shell"),
@@ -189,12 +199,15 @@ function loadState() {
           activeSessionId: activeSessionId || sessions[0].id,
           messagesBySession,
           currentView: "chat",
+          inspectorSection: "knowledge",
           pendingFiles: [],
           tracesById: {},
           traceSummariesBySession: {},
           traceListStatusBySession: {},
           activeTraceId: null,
           settingsData: null,
+          knowledgeData: null,
+          knowledgeSelection: { entityId: null, factId: null },
           recoveredChatsWorkspacePath: "",
           chatListStatus: { kind: "connecting", text: "Loading chats..." },
         };
@@ -218,12 +231,15 @@ function loadState() {
     activeSessionId: sessionId,
     messagesBySession: { [sessionId]: [] },
     currentView: "chat",
+    inspectorSection: "knowledge",
     pendingFiles: [],
     tracesById: {},
     traceSummariesBySession: {},
     traceListStatusBySession: {},
     activeTraceId: null,
     settingsData: null,
+    knowledgeData: null,
+    knowledgeSelection: { entityId: null, factId: null },
     recoveredChatsWorkspacePath: "",
     chatListStatus: { kind: "connecting", text: "Loading chats..." },
   };
@@ -675,14 +691,16 @@ function renderAttachmentPreview() {
 
 function renderHeader() {
   const session = state.sessions.find((item) => item.id === state.activeSessionId);
-  if (state.currentView === "settings") {
-    elements.activeChatTitle.textContent = "Settings";
+  if (state.currentView !== "chat") {
+    const isInspector = state.currentView === "inspector";
+    elements.activeChatTitle.textContent = isInspector ? "Inspector" : "Settings";
     elements.activeChatMeta.textContent = "Read-only";
     elements.traceToggleBtn.disabled = true;
     elements.traceToggleBtn.classList.remove("active");
     elements.traceToggleLabel.textContent = "Trace Off";
-    elements.traceToggleBtn.setAttribute("aria-label", "Trace toggle unavailable in settings view");
-    elements.traceToggleBtn.setAttribute("title", "Trace toggle unavailable in settings view");
+    elements.traceToggleBtn.setAttribute("aria-label", "Trace toggle unavailable in inspector view");
+    elements.traceToggleBtn.setAttribute("title", "Trace toggle unavailable in inspector view");
+    elements.inspectBtn.classList.toggle("active", isInspector);
     elements.settingsBtn.setAttribute("aria-label", "Back to chat");
     elements.settingsBtn.setAttribute("title", "Back to chat");
     elements.settingsBtnIcon.innerHTML = `
@@ -709,6 +727,7 @@ function renderHeader() {
       ? "Trace is enabled for future turns in this chat"
       : "Trace is disabled for future turns in this chat",
   );
+  elements.inspectBtn.classList.remove("active");
   elements.settingsBtn.setAttribute("aria-label", "Settings");
   elements.settingsBtn.setAttribute("title", "Settings");
   elements.settingsBtnIcon.innerHTML = `
@@ -732,6 +751,11 @@ function toggleActiveSessionTrace() {
 function setSettingsStatus(kind, text) {
   elements.settingsStatus.textContent = text;
   elements.settingsStatus.className = `status ${kind}`;
+}
+
+function setKnowledgeStatus(kind, text) {
+  elements.knowledgeStatus.textContent = text;
+  elements.knowledgeStatus.className = `status ${kind}`;
 }
 
 function getDebugPanelSessionId() {
@@ -2408,6 +2432,378 @@ function renderSettingsView() {
   );
 }
 
+function formatKnowledgeValue(value) {
+  if (value === null || value === undefined) return "";
+  if (Array.isArray(value) || typeof value === "object") {
+    return JSON.stringify(value);
+  }
+  return String(value);
+}
+
+function createKnowledgeTable(columns, rows, emptyText, options = {}) {
+  if (!rows.length) {
+    const empty = document.createElement("p");
+    empty.className = "settings-empty";
+    empty.textContent = emptyText;
+    return empty;
+  }
+
+  const wrap = document.createElement("div");
+  wrap.className = "knowledge-table-wrap";
+  const table = document.createElement("table");
+  table.className = "knowledge-table";
+
+  const thead = document.createElement("thead");
+  const headerRow = document.createElement("tr");
+  for (const column of columns) {
+    const th = document.createElement("th");
+    th.textContent = column.label;
+    headerRow.appendChild(th);
+  }
+  thead.appendChild(headerRow);
+  table.appendChild(thead);
+
+  const tbody = document.createElement("tbody");
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    const rowId = options.getRowId?.(row);
+    if (options.onSelect && rowId) {
+      const selected = options.itemType === "entity"
+        ? state.knowledgeSelection?.entityId === rowId
+        : state.knowledgeSelection?.factId === rowId;
+      tr.classList.add("knowledge-table-row-clickable");
+      tr.classList.toggle("selected", selected);
+      tr.tabIndex = 0;
+      tr.setAttribute("role", "button");
+      tr.setAttribute("aria-pressed", selected ? "true" : "false");
+      tr.addEventListener("click", () => options.onSelect(row));
+      tr.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          options.onSelect(row);
+        }
+      });
+    }
+    for (const column of columns) {
+      const td = document.createElement("td");
+      const value = column.render ? column.render(row) : row[column.key];
+      td.textContent = formatKnowledgeValue(value);
+      td.title = td.textContent;
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+  return wrap;
+}
+
+function findSelectedKnowledgeItem(type, rows) {
+  const selectionId = type === "entity"
+    ? state.knowledgeSelection?.entityId
+    : state.knowledgeSelection?.factId;
+  if (!selectionId) {
+    return null;
+  }
+  const item = rows.find((row) => (
+    type === "entity" ? row.entity_id === selectionId : row.fact_id === selectionId
+  ));
+  return item ? { type, item } : null;
+}
+
+function setKnowledgeSelection(type, id) {
+  state.knowledgeSelection = {
+    entityId: state.knowledgeSelection?.entityId || null,
+    factId: state.knowledgeSelection?.factId || null,
+    [type === "entity" ? "entityId" : "factId"]: id,
+  };
+  renderKnowledgeView();
+  window.requestAnimationFrame(() => {
+    document.getElementById(`knowledge-detail-card-${type}`)?.scrollIntoView({
+      block: "nearest",
+      behavior: "smooth",
+    });
+  });
+}
+
+function createKnowledgeCardField(label, value) {
+  const row = document.createElement("div");
+  row.className = "knowledge-card-field";
+
+  const labelEl = document.createElement("span");
+  labelEl.className = "knowledge-card-label";
+  labelEl.textContent = label;
+  row.appendChild(labelEl);
+
+  const valueEl = document.createElement("span");
+  valueEl.className = "knowledge-card-value";
+  valueEl.textContent = formatKnowledgeValue(value) || "-";
+  valueEl.title = valueEl.textContent;
+  row.appendChild(valueEl);
+
+  return row;
+}
+
+function renderKnowledgeDetailCard(selected) {
+  if (!selected) {
+    return null;
+  }
+
+  const { type, item } = selected;
+  const isFact = type === "fact";
+  const title = isFact
+    ? `${item.subject_name || item.subject_entity_id || "Fact"} · ${item.predicate || ""}`
+    : item.canonical_name || item.entity_id || "Entity";
+  const subtitle = isFact
+    ? `${item.sensitivity || "normal"} fact · ${item.namespace_id || "default namespace"}`
+    : `${item.entity_type || "entity"} · ${item.namespace_id || "default namespace"}`;
+  const fields = isFact
+    ? [
+        ["Fact ID", item.fact_id],
+        ["Subject", item.subject_name || item.subject_entity_id],
+        ["Predicate", item.predicate],
+        ["Value", item.object_name || item.object_entity_id || item.value],
+        ["Sensitivity", item.sensitivity],
+        ["Confidence", item.confidence],
+        ["Owner", item.owner_user_id],
+        ["Source Turn", item.source_turn_id],
+        ["Source Item", item.source_item_id],
+        ["Valid From", item.valid_from],
+        ["Updated", item.updated_at],
+      ]
+    : [
+        ["Entity ID", item.entity_id],
+        ["Type", item.entity_type],
+        ["Name", item.canonical_name],
+        ["Aliases", item.aliases],
+        ["Description", item.description],
+        ["Tags", item.tags],
+        ["Owner", item.owner_user_id],
+        ["Source Turn", item.source_turn_id],
+        ["Source Item", item.source_item_id],
+        ["Updated", item.updated_at],
+      ];
+
+  const card = document.createElement("article");
+  card.id = `knowledge-detail-card-${type}`;
+  card.className = `knowledge-detail-card ${isFact ? "fact" : "entity"}`;
+
+  const header = document.createElement("div");
+  header.className = "knowledge-detail-header";
+  const titleWrap = document.createElement("div");
+  const eyebrow = document.createElement("p");
+  eyebrow.className = "eyebrow";
+  eyebrow.textContent = isFact ? "Selected Fact" : "Selected Entity";
+  titleWrap.appendChild(eyebrow);
+  const heading = document.createElement("h3");
+  heading.textContent = title;
+  titleWrap.appendChild(heading);
+  const subtitleEl = document.createElement("p");
+  subtitleEl.className = "knowledge-detail-subtitle";
+  subtitleEl.textContent = subtitle;
+  titleWrap.appendChild(subtitleEl);
+  header.appendChild(titleWrap);
+
+  const clearBtn = document.createElement("button");
+  clearBtn.type = "button";
+  clearBtn.className = "button button-subtle";
+  clearBtn.textContent = "Clear";
+  clearBtn.addEventListener("click", () => {
+    state.knowledgeSelection = {
+      entityId: state.knowledgeSelection?.entityId || null,
+      factId: state.knowledgeSelection?.factId || null,
+      [type === "entity" ? "entityId" : "factId"]: null,
+    };
+    renderKnowledgeView();
+  });
+  header.appendChild(clearBtn);
+  card.appendChild(header);
+
+  const grid = document.createElement("div");
+  grid.className = "knowledge-card-grid";
+  for (const [label, value] of fields) {
+    grid.appendChild(createKnowledgeCardField(label, value));
+  }
+  card.appendChild(grid);
+
+  const raw = document.createElement("details");
+  raw.className = "knowledge-card-raw";
+  const summary = document.createElement("summary");
+  summary.textContent = "All fields";
+  raw.appendChild(summary);
+  raw.appendChild(renderDebugObject(item, 0, { collapsibleTopLevelFields: true }));
+  card.appendChild(raw);
+
+  return card;
+}
+
+function createKnowledgeSectionBody(detailCard, tableNode) {
+  const body = document.createElement("div");
+  body.className = "knowledge-section-body";
+  if (detailCard) {
+    body.appendChild(detailCard);
+  }
+  body.appendChild(tableNode);
+  return body;
+}
+
+function createKnowledgeRuntimeSection(payload) {
+  const counts = payload.counts || {};
+  const details = document.createElement("details");
+  details.className = "panel settings-panel knowledge-runtime-section";
+
+  const summary = document.createElement("summary");
+  summary.className = "knowledge-runtime-summary";
+
+  const heading = document.createElement("h2");
+  heading.textContent = "Runtime";
+  summary.appendChild(heading);
+
+  const badges = document.createElement("div");
+  badges.className = "knowledge-runtime-badges";
+  for (const [label, value] of [
+    ["entities", counts.entities ?? 0],
+    ["facts", counts.facts ?? 0],
+  ]) {
+    const badge = document.createElement("span");
+    badge.className = "knowledge-runtime-badge";
+    badge.textContent = `${label} ${value}`;
+    badges.appendChild(badge);
+  }
+  summary.appendChild(badges);
+  details.appendChild(summary);
+
+  const runtimePayload = {
+    db_path: payload.db_path || "",
+    db_exists: Boolean(payload.db_exists),
+    workspace_path: payload.workspace_path || "",
+    include_sensitive: Boolean(payload.include_sensitive),
+  };
+  const body = document.createElement("div");
+  body.className = "knowledge-runtime-body";
+  body.appendChild(renderDebugObject(runtimePayload));
+  details.appendChild(body);
+
+  return details;
+}
+
+function renderInspectorTabs() {
+  const showingKnowledge = state.inspectorSection === "knowledge";
+  elements.inspectorTabKnowledge.classList.toggle("active", showingKnowledge);
+  elements.inspectorTabKnowledge.setAttribute(
+    "aria-selected",
+    showingKnowledge ? "true" : "false",
+  );
+  elements.inspectorTabMemory.classList.toggle("active", !showingKnowledge);
+  elements.inspectorTabMemory.setAttribute(
+    "aria-selected",
+    showingKnowledge ? "false" : "true",
+  );
+  elements.knowledgePanel.classList.toggle("hidden", !showingKnowledge);
+  elements.memoryPanel.classList.toggle("hidden", showingKnowledge);
+}
+
+function renderKnowledgeView() {
+  renderInspectorTabs();
+  const payload = state.knowledgeData;
+  elements.knowledgeContent.innerHTML = "";
+
+  if (!payload) {
+    const empty = document.createElement("p");
+    empty.className = "settings-empty";
+    empty.textContent = "No knowledge snapshot loaded yet.";
+    elements.knowledgeContent.appendChild(empty);
+    return;
+  }
+
+  if (!payload.enabled) {
+    const empty = document.createElement("p");
+    empty.className = "settings-empty";
+    empty.textContent = "Knowledge store is disabled in config.";
+    elements.knowledgeContent.appendChild(empty);
+    return;
+  }
+
+  const note = document.createElement("p");
+  note.className = "settings-note";
+  note.textContent = payload.include_sensitive
+    ? "Showing active facts including private/secret facts. This panel is local and read-only."
+    : "Showing active public/normal facts. Click any row to inspect details inside its section.";
+  elements.knowledgeContent.appendChild(note);
+
+  const entities = Array.isArray(payload.entities) ? payload.entities : [];
+  const facts = Array.isArray(payload.facts) ? payload.facts : [];
+  let selectedEntity = findSelectedKnowledgeItem("entity", entities);
+  let selectedFact = findSelectedKnowledgeItem("fact", facts);
+  if (state.knowledgeSelection?.entityId && !selectedEntity) {
+    state.knowledgeSelection.entityId = null;
+    selectedEntity = null;
+  }
+  if (state.knowledgeSelection?.factId && !selectedFact) {
+    state.knowledgeSelection.factId = null;
+    selectedFact = null;
+  }
+
+  elements.knowledgeContent.appendChild(createKnowledgeRuntimeSection(payload));
+
+  const entityColumns = [
+    { key: "entity_id", label: "Entity ID" },
+    { key: "entity_type", label: "Type" },
+    { key: "canonical_name", label: "Name" },
+    { key: "aliases", label: "Aliases" },
+    { key: "namespace_id", label: "Namespace" },
+    { key: "owner_user_id", label: "Owner" },
+    { key: "updated_at", label: "Updated" },
+  ];
+  elements.knowledgeContent.appendChild(
+    createSettingsSection(
+      "Entities",
+      entities,
+      createKnowledgeSectionBody(
+        renderKnowledgeDetailCard(selectedEntity),
+        createKnowledgeTable(entityColumns, entities, "No entities found.", {
+          itemType: "entity",
+          getRowId: (row) => row.entity_id,
+          onSelect: (row) => setKnowledgeSelection("entity", row.entity_id),
+        }),
+      ),
+    ),
+  );
+
+  const factColumns = [
+    { key: "fact_id", label: "Fact ID" },
+    {
+      key: "subject",
+      label: "Subject",
+      render: (row) => row.subject_name || row.subject_entity_id,
+    },
+    { key: "predicate", label: "Predicate" },
+    {
+      key: "value",
+      label: "Value",
+      render: (row) => row.object_name || row.object_entity_id || row.value,
+    },
+    { key: "sensitivity", label: "Sensitivity" },
+    { key: "namespace_id", label: "Namespace" },
+    { key: "source_turn_id", label: "Source Turn" },
+    { key: "updated_at", label: "Updated" },
+  ];
+  elements.knowledgeContent.appendChild(
+    createSettingsSection(
+      "Facts",
+      facts,
+      createKnowledgeSectionBody(
+        renderKnowledgeDetailCard(selectedFact),
+        createKnowledgeTable(factColumns, facts, "No active facts found.", {
+          itemType: "fact",
+          getRowId: (row) => row.fact_id,
+          onSelect: (row) => setKnowledgeSelection("fact", row.fact_id),
+        }),
+      ),
+    ),
+  );
+}
+
 async function loadSettings() {
   setSettingsStatus("connecting", "Loading settings...");
   try {
@@ -2429,11 +2825,55 @@ async function loadSettings() {
   }
 }
 
+async function loadKnowledge() {
+  setKnowledgeStatus("connecting", "Loading knowledge...");
+  try {
+    const endpoint = new URL("/debug/knowledge", window.location.origin);
+    endpoint.searchParams.set(
+      "include_sensitive",
+      elements.knowledgeIncludeSensitive.checked ? "true" : "false",
+    );
+    const response = await fetch(endpoint.toString(), {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to load knowledge (${response.status})`);
+    }
+    state.knowledgeData = await response.json();
+    setKnowledgeStatus("connected", "Loaded");
+    renderKnowledgeView();
+  } catch (error) {
+    state.knowledgeData = null;
+    setKnowledgeStatus("disconnected", error.message || "Failed to load knowledge.");
+    renderKnowledgeView();
+  }
+}
+
 async function openSettingsView() {
   state.currentView = "settings";
   state.activeTraceId = null;
   render();
   await loadSettings();
+}
+
+async function openInspectorView(section = "knowledge") {
+  state.currentView = "inspector";
+  state.inspectorSection = section;
+  state.activeTraceId = null;
+  render();
+  if (state.inspectorSection === "knowledge") {
+    await loadKnowledge();
+  }
+}
+
+async function selectInspectorSection(section) {
+  state.inspectorSection = section;
+  render();
+  if (section === "knowledge") {
+    await loadKnowledge();
+  }
 }
 
 function openChatView() {
@@ -2442,7 +2882,7 @@ function openChatView() {
 }
 
 function toggleSettingsView() {
-  if (state.currentView === "settings") {
+  if (state.currentView !== "chat") {
     openChatView();
     return;
   }
@@ -2587,10 +3027,21 @@ function render() {
   renderChatList();
   renderHeader();
   const showingSettings = state.currentView === "settings";
-  elements.chatView.classList.toggle("hidden", showingSettings);
+  const showingInspector = state.currentView === "inspector";
+  const showingUtilityView = showingSettings || showingInspector;
+  elements.chatView.classList.toggle("hidden", showingUtilityView);
   elements.settingsView.classList.toggle("hidden", !showingSettings);
+  elements.inspectorView.classList.toggle("hidden", !showingInspector);
   if (showingSettings) {
     renderSettingsView();
+    applyDebugLayout(false);
+    return;
+  }
+  if (showingInspector) {
+    renderInspectorTabs();
+    if (state.inspectorSection === "knowledge") {
+      renderKnowledgeView();
+    }
     applyDebugLayout(false);
     return;
   }
@@ -3461,10 +3912,41 @@ elements.voiceBtn.addEventListener("click", () => {
 elements.newChatBtn.addEventListener("click", createChat);
 elements.traceToggleBtn.addEventListener("click", toggleActiveSessionTrace);
 elements.settingsBtn.addEventListener("click", toggleSettingsView);
+elements.inspectBtn.addEventListener("click", () => {
+  if (state.currentView === "inspector") {
+    openChatView();
+    return;
+  }
+  openInspectorView("knowledge").catch((error) => {
+    setKnowledgeStatus("disconnected", error.message || "Failed to load knowledge.");
+  });
+});
+elements.inspectorTabKnowledge.addEventListener("click", () => {
+  selectInspectorSection("knowledge").catch((error) => {
+    setKnowledgeStatus("disconnected", error.message || "Failed to load knowledge.");
+  });
+});
+elements.inspectorTabMemory.addEventListener("click", () => {
+  selectInspectorSection("memory").catch((error) => {
+    setKnowledgeStatus("disconnected", error.message || "Failed to switch inspector panel.");
+  });
+});
 elements.settingsRefreshBtn.addEventListener("click", () => {
   loadSettings().catch((error) => {
     setSettingsStatus("disconnected", error.message || "Failed to load settings.");
   });
+});
+elements.knowledgeRefreshBtn.addEventListener("click", () => {
+  loadKnowledge().catch((error) => {
+    setKnowledgeStatus("disconnected", error.message || "Failed to load knowledge.");
+  });
+});
+elements.knowledgeIncludeSensitive.addEventListener("change", () => {
+  if (state.currentView === "inspector" && state.inspectorSection === "knowledge") {
+    loadKnowledge().catch((error) => {
+      setKnowledgeStatus("disconnected", error.message || "Failed to load knowledge.");
+    });
+  }
 });
 elements.connectBtn.addEventListener("click", connect);
 elements.sendBtn.addEventListener("click", () => {

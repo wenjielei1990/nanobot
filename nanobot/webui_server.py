@@ -176,6 +176,122 @@ def load_settings_payload(
     }
 
 
+def _serialize_knowledge_entity(entity) -> dict[str, object]:
+    """Render an entity row for the local debug UI."""
+    return {
+        "entity_id": entity.id,
+        "entity_type": entity.entity_type,
+        "canonical_name": entity.canonical_name,
+        "aliases": list(entity.aliases),
+        "description": entity.description,
+        "tags": list(entity.tags),
+        "status": entity.status,
+        "namespace_id": entity.namespace_id,
+        "owner_user_id": entity.owner_user_id,
+        "source_turn_id": entity.source_turn_id,
+        "source_item_id": entity.source_item_id,
+        "metadata": dict(entity.metadata),
+        "created_at": entity.created_at,
+        "updated_at": entity.updated_at,
+    }
+
+
+def _serialize_knowledge_fact(fact, entity_by_id: dict[str, object]) -> dict[str, object]:
+    """Render a fact row with subject/object display names for the local debug UI."""
+    subject = entity_by_id.get(fact.subject_entity_id)
+    object_entity = entity_by_id.get(fact.object_entity_id) if fact.object_entity_id else None
+    return {
+        "fact_id": fact.id,
+        "subject_entity_id": fact.subject_entity_id,
+        "subject_name": getattr(subject, "canonical_name", "") if subject else "",
+        "predicate": fact.predicate,
+        "slot_key": fact.slot_key,
+        "value": fact.value,
+        "value_type": fact.value_type,
+        "object_entity_id": fact.object_entity_id,
+        "object_name": getattr(object_entity, "canonical_name", "") if object_entity else "",
+        "confidence": fact.confidence,
+        "sensitivity": fact.sensitivity,
+        "status": fact.status,
+        "namespace_id": fact.namespace_id,
+        "owner_user_id": fact.owner_user_id,
+        "source_turn_id": fact.source_turn_id,
+        "source_item_id": fact.source_item_id,
+        "supersedes_fact_id": fact.supersedes_fact_id,
+        "valid_from": fact.valid_from,
+        "valid_to": fact.valid_to,
+        "metadata": dict(fact.metadata),
+        "created_at": fact.created_at,
+        "updated_at": fact.updated_at,
+    }
+
+
+def load_knowledge_payload(
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+    include_sensitive: bool = False,
+    limit: int = 500,
+) -> dict[str, object]:
+    """Load a read-only snapshot of the knowledge store for the debug UI."""
+    resolved_config_path = (config_path or get_config_path()).expanduser().resolve()
+    config = load_config(resolved_config_path)
+    workspace = (workspace_path or config.workspace_path).expanduser().resolve()
+    knowledge_config = config.knowledge
+    db_path = Path(knowledge_config.db_path).expanduser()
+
+    if not knowledge_config.enabled:
+        return {
+            "enabled": False,
+            "db_path": str(db_path),
+            "db_exists": db_path.exists(),
+            "workspace_path": str(workspace),
+            "include_sensitive": include_sensitive,
+            "entities": [],
+            "facts": [],
+            "counts": {"entities": 0, "facts": 0},
+    }
+
+    from nanobot.knowledge.store import KnowledgeStore
+
+    db_exists = db_path.exists()
+    if not db_exists:
+        return {
+            "enabled": True,
+            "db_path": str(db_path),
+            "db_exists": False,
+            "workspace_path": str(workspace),
+            "include_sensitive": include_sensitive,
+            "entities": [],
+            "facts": [],
+            "counts": {"entities": 0, "facts": 0},
+        }
+
+    store = KnowledgeStore(db_path)
+    try:
+        entities = store.search_entities(limit=max(limit, 1))
+        entity_by_id = {entity.id: entity for entity in entities}
+        facts = store.search_facts(
+            include_sensitive=include_sensitive,
+            limit=max(limit, 1),
+        )
+        return {
+            "enabled": True,
+            "db_path": str(db_path),
+            "db_exists": db_exists,
+            "workspace_path": str(workspace),
+            "include_sensitive": include_sensitive,
+            "entities": [_serialize_knowledge_entity(entity) for entity in entities],
+            "facts": [
+                _serialize_knowledge_fact(fact, entity_by_id)
+                for fact in facts
+            ],
+            "counts": {"entities": len(entities), "facts": len(facts)},
+        }
+    finally:
+        store.close()
+
+
 def _resolve_runtime_paths(
     *,
     config_path: Path | None = None,
@@ -665,6 +781,17 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/debug/settings":
             self._send_json(HTTPStatus.OK, load_settings_payload())
+            return
+        if parsed.path == "/debug/knowledge":
+            query = parse_qs(parsed.query)
+            include_sensitive = (
+                (query.get("include_sensitive") or ["false"])[0].strip().lower()
+                in {"1", "true", "yes"}
+            )
+            self._send_json(
+                HTTPStatus.OK,
+                load_knowledge_payload(include_sensitive=include_sensitive),
+            )
             return
         if parsed.path == "/debug/turn_traces":
             query = parse_qs(parsed.query)

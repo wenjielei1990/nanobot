@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>nanobot local debug UI</title>
-    <link rel="stylesheet" href="./styles.css?v=6" />
+    <link rel="stylesheet" href="./styles.css?v=13" />
   </head>
   <body>
     <div class="shell">
@@ -80,6 +80,15 @@
                   fill="currentColor"
                 />
               </svg>
+            </button>
+            <button
+              id="inspect-btn"
+              class="button button-subtle trace-toggle-btn"
+              type="button"
+              aria-label="Open inspector"
+              title="Open inspector"
+            >
+              Inspect
             </button>
           </div>
         </header>
@@ -262,6 +271,57 @@
           <div id="settings-status" class="status disconnected">Settings not loaded</div>
           <div id="settings-content" class="settings-content"></div>
         </section>
+
+        <section id="inspector-view" class="inspector-view hidden">
+          <div class="inspector-tabs" role="tablist" aria-label="Inspector panels">
+            <button
+              id="inspector-tab-knowledge"
+              class="inspector-tab active"
+              type="button"
+              role="tab"
+              aria-selected="true"
+            >
+              Knowledge
+            </button>
+            <button
+              id="inspector-tab-memory"
+              class="inspector-tab"
+              type="button"
+              role="tab"
+              aria-selected="false"
+            >
+              Memory
+            </button>
+          </div>
+
+          <section id="knowledge-panel" class="inspector-panel">
+            <div class="settings-header">
+              <div>
+                <p class="eyebrow">Read-only Store</p>
+                <h2>Knowledge Store</h2>
+              </div>
+              <div class="knowledge-actions">
+                <label class="pref-inline">
+                  <input id="knowledge-include-sensitive" type="checkbox" />
+                  <span>Include private/secret facts</span>
+                </label>
+                <button id="knowledge-refresh-btn" class="button button-subtle">Refresh</button>
+              </div>
+            </div>
+            <div id="knowledge-status" class="status disconnected">Knowledge not loaded</div>
+            <div id="knowledge-content" class="settings-content"></div>
+          </section>
+
+          <section id="memory-panel" class="inspector-panel hidden">
+            <div class="settings-header">
+              <div>
+                <p class="eyebrow">Read-only Store</p>
+                <h2>Memory</h2>
+              </div>
+            </div>
+            <p class="settings-empty">Memory debug panel is not wired yet.</p>
+          </section>
+        </section>
       </main>
     </div>
 
@@ -272,6 +332,6 @@
       </article>
     </template>
 
-    <script type="module" src="./app.js?v=8"></script>
+    <script type="module" src="./app.js?v=15"></script>
   </body>
 </html>
