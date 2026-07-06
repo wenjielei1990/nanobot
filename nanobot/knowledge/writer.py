@@ -39,6 +39,11 @@ class KnowledgeWriter:
         self._resolver = EntityResolver(store)
         self._pending = pending or PendingStore()
 
+    @property
+    def store(self) -> KnowledgeStore:
+        """Underlying store used by this writer."""
+        return self._store
+
     @staticmethod
     def _expected_subject_type(spec: PredicateSpec | None) -> str | None:
         if spec is not None and len(spec.subject_types) == 1:

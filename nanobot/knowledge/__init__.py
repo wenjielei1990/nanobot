@@ -6,6 +6,7 @@ storage substrate: the entity/fact models, the curated predicate registry, and
 the SQLite-backed store.
 """
 
+from nanobot.knowledge.backend import EntityResult, FactResult, KnowledgeBackend
 from nanobot.knowledge.models import (
     DEFAULT_NAMESPACE,
     DEFAULT_USER,
@@ -30,7 +31,10 @@ __all__ = [
     "DEFAULT_USER",
     "Entity",
     "EntityResolver",
+    "EntityResult",
     "Fact",
+    "FactResult",
+    "KnowledgeBackend",
     "KnowledgeStore",
     "KnowledgeWriter",
     "PredicateSpec",

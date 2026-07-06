@@ -1,4 +1,10 @@
-"""Context variables for dependency-free stateless execution."""
+"""Legacy context variables for dependency-free stateless execution.
+
+This module is a compatibility bridge for older tools that still need implicit
+turn metadata. Avoid adding new values here; prefer explicit runtime/tool
+context objects passed through normal function calls. Long term, this module
+should shrink and eventually disappear.
+"""
 
 from contextvars import ContextVar
 from typing import Optional
@@ -19,4 +25,3 @@ ctx_message_id: ContextVar[Optional[str]] = ContextVar("ctx_message_id", default
 # "<channel>:<sender_id>". Provenance reuses ctx_message_id (always populated;
 # turn_id is trace-only). request_user_id defaults to the single-user id.
 ctx_request_user_id: ContextVar[str] = ContextVar("ctx_request_user_id", default="default")
-
