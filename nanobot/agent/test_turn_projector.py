@@ -81,6 +81,152 @@ def test_skill_script_exec_command_is_omitted_from_prompt_projection() -> None:
     assert all(m["role"] != "tool" for m in projection.prompt_messages)
 
 
+def test_search_knowledge_predicate_inventory_is_preserved_without_values() -> None:
+    projector = DeterministicTurnProjector()
+    result = {
+        "status": "predicate_not_found",
+        "entities": [{"canonical_name": "Hudson Asher Lei"}],
+        "facts": [],
+        "requested_predicates": ["favorite_food"],
+        "resolved_predicates": ["favorite_food"],
+        "available_predicates": [
+            {
+                "predicate": "profile.birth_date",
+                "value_type": "date",
+                "sensitivity": "private",
+                "count": 1,
+            },
+            {
+                "predicate": "profile.nickname",
+                "value_type": "string",
+                "sensitivity": "normal",
+                "count": 2,
+            },
+        ],
+        "debug_value_that_must_not_leak": "2026-06-03",
+    }
+    turn = [
+        {"role": "user", "content": "Huddy likes what?"},
+        _assistant_tool_call(
+            "call-1",
+            "search_knowledge",
+            {"query": "Huddy", "predicates": ["favorite_food"]},
+        ),
+        _tool_result("call-1", "search_knowledge", json.dumps(result)),
+        {"role": "assistant", "content": "I do not know."},
+    ]
+
+    projection = projector.project(turn)
+    prompt_text = "\n".join(str(m.get("content", "")) for m in projection.prompt_messages)
+    compression_text = "\n".join(
+        str(m.get("content", "")) for m in projection.compression_messages
+    )
+
+    for text in (prompt_text, compression_text):
+        assert "search_knowledge predicate_not_found" in text
+        assert "profile.birth_date(date, private, count=1)" in text
+        assert "profile.nickname(string, normal, count=2)" in text
+        assert "favorite_food" in text
+        assert "2026-06-03" not in text
+
+
+def test_search_knowledge_success_keeps_predicates_without_values() -> None:
+    projector = DeterministicTurnProjector()
+    result = {
+        "status": "ok",
+        "entities": [{"canonical_name": "Hudson Asher Lei"}],
+        "facts": [
+            {
+                "predicate": "profile.birth_date",
+                "value": "2026-06-03",
+                "value_type": "date",
+                "sensitivity": "private",
+            },
+            {
+                "predicate": "profile.nickname",
+                "value": "Little Bear",
+                "value_type": "string",
+                "sensitivity": "normal",
+            },
+            {
+                "predicate": "profile.nickname",
+                "value": "Huddie",
+                "value_type": "string",
+                "sensitivity": "normal",
+            },
+        ],
+    }
+    turn = [
+        {"role": "user", "content": "Huddy profile?"},
+        _assistant_tool_call("call-1", "search_knowledge", {"query": "Huddy"}),
+        _tool_result("call-1", "search_knowledge", json.dumps(result)),
+        {"role": "assistant", "content": "I found the profile."},
+    ]
+
+    projection = projector.project(turn)
+    prompt_text = "\n".join(str(m.get("content", "")) for m in projection.prompt_messages)
+    compression_text = "\n".join(
+        str(m.get("content", "")) for m in projection.compression_messages
+    )
+
+    for text in (prompt_text, compression_text):
+        assert "search_knowledge ok" in text
+        assert "profile.birth_date(date, private, count=1)" in text
+        assert "profile.nickname(string, normal, count=2)" in text
+        assert "2026-06-03" not in text
+        assert "Little Bear" not in text
+        assert "Huddie" not in text
+
+
+def test_failed_generic_tool_keeps_error_preview_in_history() -> None:
+    projector = DeterministicTurnProjector()
+    error = (
+        "Error: File not found: /tmp/missing.txt\n"
+        "Traceback (most recent call last):\n"
+        '  File "/repo/tool.py", line 12, in run\n'
+        "FileNotFoundError: missing"
+    )
+    turn = [
+        {"role": "user", "content": "read it"},
+        _assistant_tool_call("call-1", "read_file", {"path": "/tmp/missing.txt"}),
+        _tool_result("call-1", "read_file", error),
+        {"role": "assistant", "content": "I could not read it."},
+    ]
+
+    projection = projector.project(turn)
+    prompt_text = "\n".join(str(m.get("content", "")) for m in projection.prompt_messages)
+    compression_text = "\n".join(
+        str(m.get("content", "")) for m in projection.compression_messages
+    )
+
+    for text in (prompt_text, compression_text):
+        assert "read_file failed" in text
+        assert "Error: File not found: /tmp/missing.txt" in text
+        assert "FileNotFoundError: missing" in text
+        assert 'File "/repo/tool.py"' not in text
+
+
+def test_failed_exec_keeps_error_preview_in_prompt_projection() -> None:
+    projector = DeterministicTurnProjector()
+    turn = [
+        {"role": "user", "content": "run command"},
+        _assistant_tool_call("call-1", "exec", {"command": "cat missing.txt"}),
+        _tool_result(
+            "call-1",
+            "exec",
+            "COMMAND FAILED — exit code 1.\ncat: missing.txt: No such file or directory",
+        ),
+        {"role": "assistant", "content": "The command failed."},
+    ]
+
+    projection = projector.project(turn)
+    prompt_text = "\n".join(str(m.get("content", "")) for m in projection.prompt_messages)
+
+    assert "exec failed" in prompt_text
+    assert "cat: missing.txt: No such file or directory" in prompt_text
+    assert "cat missing.txt" not in prompt_text
+
+
 def test_projection_is_deterministic() -> None:
     projector = DeterministicTurnProjector()
     turn = [

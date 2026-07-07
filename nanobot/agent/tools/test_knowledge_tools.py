@@ -179,6 +179,41 @@ async def test_search_knowledge_fetches_explicit_private_curated_predicate(backe
 
 
 @pytest.mark.asyncio
+async def test_search_knowledge_returns_predicate_inventory_on_filter_miss(backend):
+    backend.remember_fact(subject="Huddy", key="profile.name", value="Hudson Asher Lei")
+    backend.remember_fact(subject="Hudson Asher Lei", key="profile.nickname", value="Huddy")
+    pending = backend.remember_fact(
+        subject="Hudson Asher Lei",
+        key="profile.birth_date",
+        value="2026-06-03",
+    )
+    backend.confirm_fact(confirmation_id=pending.pending_id or "")
+    tool = SearchKnowledgeTool(backend)
+
+    output = await tool.execute(
+        query="Huddy",
+        entity_type="person",
+        predicates=["favorite_food"],
+    )
+    payload = json.loads(output)
+
+    assert payload["status"] == "predicate_not_found"
+    assert payload["facts"] == []
+    assert payload["requested_predicates"] == ["favorite_food"]
+    assert payload["resolved_predicates"] == ["favorite_food"]
+    assert {
+        (item["predicate"], item["value_type"], item["sensitivity"], item["count"])
+        for item in payload["available_predicates"]
+    } == {
+        ("profile.birth_date", "date", "private", 1),
+        ("profile.name", "string", "normal", 1),
+        ("profile.nickname", "string", "normal", 1),
+    }
+    assert all("value" not in item for item in payload["available_predicates"])
+    assert "available_predicates" in payload["message"]
+
+
+@pytest.mark.asyncio
 async def test_default_tools_register_knowledge_tools(tmp_path):
     backend = KnowledgeBackend(KnowledgeStore(tmp_path / "knowledge.db"))
     tools = build_default_tools(

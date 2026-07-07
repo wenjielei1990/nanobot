@@ -71,6 +71,25 @@ def _write_result_payload(result: WriteResult) -> dict[str, Any]:
     return {"status": result.status, "message": result.message or "Nothing to do."}
 
 
+def _predicate_inventory(facts: list[Any]) -> list[dict[str, Any]]:
+    """Summarize available predicates without exposing fact values."""
+    by_predicate: dict[str, dict[str, Any]] = {}
+    for fact in facts:
+        entry = by_predicate.setdefault(
+            fact.predicate,
+            {
+                "predicate": fact.predicate,
+                "value_type": fact.value_type,
+                "sensitivity": fact.sensitivity,
+                "count": 0,
+            },
+        )
+        entry["count"] += 1
+        if fact.sensitivity in {"secret", "private"}:
+            entry["sensitivity"] = fact.sensitivity
+    return sorted(by_predicate.values(), key=lambda item: item["predicate"])
+
+
 class RememberFactsTool(Tool):
     """Write multiple typed facts to the knowledge store."""
 
@@ -247,7 +266,10 @@ class SearchKnowledgeTool(Tool):
             "Search structured personal/household knowledge. Use this when you "
             "need known entities or durable facts such as home/work locations, "
             "family members, contacts, preferences, or addresses. This is not "
-            "for transient memories or current external facts like weather/time."
+            "for transient memories or current external facts like weather/time. "
+            "If the result status is predicate_not_found, inspect "
+            "available_predicates and retry with a relevant predicate or without "
+            "a predicate filter."
         )
 
     @property
@@ -344,13 +366,38 @@ class SearchKnowledgeTool(Tool):
         ) if should_list_facts else []
 
         status = "ok"
+        available_predicates = []
+        message = None
         if query and not entities and not facts:
             status = "not_found"
         elif query and len(entities) > 1 and fact_subject_id is None:
             status = "candidates"
+        elif canonical_predicates and fact_subject_id is not None and not facts:
+            inventory_facts = self._backend.list_facts(
+                subject_entity_id=fact_subject_id,
+                predicates=None,
+                request_user_id=request_user_id,
+                include_sensitive=True,
+                limit=20,
+            )
+            available_predicates = _predicate_inventory(inventory_facts)
+            status = "predicate_not_found"
+            message = (
+                "Entity found, but no facts matched the requested predicates. "
+                "Use available_predicates to choose a better predicate or retry "
+                "without a predicate filter."
+            )
 
-        return _json({
+        payload = {
             "status": status,
             "entities": [entity.to_dict() for entity in entities],
             "facts": [fact.to_dict() for fact in facts],
-        })
+        }
+        if canonical_predicates:
+            payload["requested_predicates"] = predicates
+            payload["resolved_predicates"] = canonical_predicates
+        if available_predicates:
+            payload["available_predicates"] = available_predicates
+        if message:
+            payload["message"] = message
+        return _json(payload)

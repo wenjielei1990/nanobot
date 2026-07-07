@@ -149,24 +149,41 @@ class DeterministicTurnProjector:
             skill_name = self._skill_name_from_command(command_text)
             if skill_name:
                 if profile == "prompt":
-                    return (
+                    summary = (
                         f"exec ran {skill_name} skill script and {status}; command "
                         "and result omitted from history. Re-read the skill before "
                         "running it again."
                     )
+                    if status == "failed":
+                        summary += (
+                            f" error_preview={self._error_preview(content_text)!r}."
+                        )
+                    return summary
                 return (
                     f"exec ran {skill_name} skill script and {status}; "
                     f"command={self._shorten(command_text, 240)!r}; "
                     f"result_preview={self._shorten(content_text, 500)!r}."
                 )
             if profile == "prompt":
-                return (
-                    f"exec {status}; result omitted from history. Re-run the command "
-                    "if the exact output is needed."
-                )
+                if status == "failed":
+                    return (
+                        f"exec failed; error_preview={self._error_preview(content_text)!r}. "
+                        "Re-run the command if exact output is needed."
+                    )
+                return "exec succeeded; result omitted from history."
             return (
                 f"exec {status}; command={self._shorten(command_text, 240)!r}; "
                 f"result_preview={self._shorten(content_text, 500)!r}."
+            )
+
+        if tool_name == "search_knowledge":
+            return self._summarize_search_knowledge(content_text, status=status)
+
+        if status == "failed":
+            return (
+                f"{tool_name} failed; "
+                f"error_preview={self._error_preview(content_text)!r}. "
+                "Re-run the tool if exact output is needed."
             )
 
         if profile == "prompt":
@@ -194,6 +211,101 @@ class DeterministicTurnProjector:
                 return parsed
         return "unknown"
 
+    def _summarize_search_knowledge(self, content_text: str, *, status: str) -> str:
+        try:
+            payload = json.loads(content_text)
+        except json.JSONDecodeError:
+            return (
+                f"search_knowledge {status}; tool result omitted from history. "
+                "Re-run the tool if exact output is needed."
+            )
+        if not isinstance(payload, dict):
+            return (
+                f"search_knowledge {status}; tool result omitted from history. "
+                "Re-run the tool if exact output is needed."
+            )
+
+        result_status = str(payload.get("status") or status)
+        if result_status != "predicate_not_found":
+            returned_predicates = self._format_fact_predicate_inventory(
+                payload.get("facts")
+            )
+            if returned_predicates:
+                return (
+                    f"search_knowledge {result_status}; "
+                    f"returned_predicates={returned_predicates}; "
+                    "fact values omitted from history. Re-run the tool if exact "
+                    "values are needed."
+                )
+            return (
+                f"search_knowledge {result_status}; fact values omitted from "
+                "history. Re-run the tool if exact values are needed."
+            )
+
+        requested = self._string_list(payload.get("requested_predicates"))
+        resolved = self._string_list(payload.get("resolved_predicates"))
+        inventory = self._format_predicate_inventory(payload.get("available_predicates"))
+        return (
+            "search_knowledge predicate_not_found; "
+            f"requested_predicates={requested}; "
+            f"resolved_predicates={resolved}; "
+            f"available_predicates={inventory}; fact values omitted from history. "
+            "Retry with a relevant available predicate or without a predicate filter."
+        )
+
+    @staticmethod
+    def _string_list(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        return [str(item) for item in value if isinstance(item, str)]
+
+    @staticmethod
+    def _format_predicate_inventory(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        formatted: list[str] = []
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            predicate = item.get("predicate")
+            if not isinstance(predicate, str) or not predicate:
+                continue
+            value_type = str(item.get("value_type") or "unknown")
+            sensitivity = str(item.get("sensitivity") or "normal")
+            count = item.get("count")
+            count_text = str(count) if isinstance(count, int) else "?"
+            formatted.append(
+                f"{predicate}({value_type}, {sensitivity}, count={count_text})"
+            )
+        return formatted
+
+    @staticmethod
+    def _format_fact_predicate_inventory(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        by_predicate: dict[str, dict[str, Any]] = {}
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            predicate = item.get("predicate")
+            if not isinstance(predicate, str) or not predicate:
+                continue
+            entry = by_predicate.setdefault(
+                predicate,
+                {
+                    "predicate": predicate,
+                    "value_type": item.get("value_type") or "unknown",
+                    "sensitivity": item.get("sensitivity") or "normal",
+                    "count": 0,
+                },
+            )
+            entry["count"] += 1
+            if item.get("sensitivity") in {"secret", "private"}:
+                entry["sensitivity"] = item["sensitivity"]
+        return DeterministicTurnProjector._format_predicate_inventory(
+            sorted(by_predicate.values(), key=lambda item: item["predicate"])
+        )
+
     def _skill_name_from_command(self, command: str) -> str | None:
         match = self._SKILL_SCRIPT_RE.search(command)
         return match.group(1) if match else None
@@ -201,13 +313,31 @@ class DeterministicTurnProjector:
     @staticmethod
     def _looks_like_failure(content: str) -> bool:
         text = content.lstrip()
-        return text.startswith("COMMAND FAILED") or text.startswith("ERROR:")
+        return (
+            text.startswith("COMMAND FAILED")
+            or text.startswith("ERROR:")
+            or text.startswith("Error:")
+        )
 
     @staticmethod
     def _shorten(text: str, limit: int) -> str:
         if len(text) <= limit:
             return text
         return text[:limit].rstrip() + "..."
+
+    def _error_preview(self, content: str, limit: int = 360) -> str:
+        lines = [line.rstrip() for line in content.strip().splitlines()]
+        if not lines:
+            return ""
+        useful_lines = [
+            line
+            for line in lines
+            if line
+            and not line.startswith("Traceback (most recent call last)")
+            and not re.match(r'\s*File ".+", line \d+', line)
+        ]
+        preview = "\n".join(useful_lines[:6] or lines[:6])
+        return self._shorten(preview, limit)
 
     @staticmethod
     def _plain_message(message: dict[str, Any]) -> dict[str, Any]:
