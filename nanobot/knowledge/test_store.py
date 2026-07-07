@@ -21,6 +21,23 @@ def _fact(subject, predicate, value=None, **kw):
     return Fact(subject_entity_id=subject, predicate=predicate, value=value, **kw)
 
 
+def _entity_type_for_id(entity_id: str) -> str:
+    entity_type = entity_id.split(":", 1)[0]
+    return entity_type if entity_type in {"person", "place", "organization", "custom"} else "custom"
+
+
+def _ensure_entities(store: KnowledgeStore, *entity_ids: str | None) -> None:
+    for entity_id in entity_ids:
+        if entity_id and store.get_entity(entity_id) is None:
+            store.upsert_entity(Entity(id=entity_id, entity_type=_entity_type_for_id(entity_id)))
+
+
+def _upsert_fact(store: KnowledgeStore, subject, predicate, value=None, **kw):
+    fact = _fact(subject, predicate, value, **kw)
+    _ensure_entities(store, fact.subject_entity_id, fact.object_entity_id)
+    return store.upsert_fact(fact)
+
+
 # --- entities ---------------------------------------------------------------
 
 
@@ -62,15 +79,28 @@ def test_search_entities_defaults_to_namespace_visibility_not_owner(store):
 
 
 def test_upsert_fact_and_get(store):
-    f = store.upsert_fact(_fact("place:home", "address.city", "Santa Clara", value_type="address"))
+    f = _upsert_fact(store, "place:home", "address.city", "Santa Clara", value_type="address")
     assert f.id and f.slot_key == "address.city" and f.status == "active"
     got = store.get_fact(subject_entity_id="place:home", predicate="address.city")
     assert got.value == "Santa Clara"
 
 
+def test_upsert_fact_requires_existing_subject_entity(store):
+    with pytest.raises(ValueError, match="subject_entity_id"):
+        store.upsert_fact(_fact("Huddy", "profile.nickname", "Huddy"))
+
+
+def test_upsert_fact_requires_existing_object_entity(store):
+    _ensure_entities(store, "person:p1")
+    with pytest.raises(ValueError, match="object_entity_id"):
+        store.upsert_fact(
+            _fact("person:p1", "family.child", value_type="entity_ref", object_entity_id="Huddy")
+        )
+
+
 def test_update_supersedes_prior_active(store):
-    f1 = store.upsert_fact(_fact("place:home", "address.city", "Santa Clara"))
-    f2 = store.upsert_fact(_fact("place:home", "address.city", "Palo Alto"))
+    f1 = _upsert_fact(store, "place:home", "address.city", "Santa Clara")
+    f2 = _upsert_fact(store, "place:home", "address.city", "Palo Alto")
 
     assert f2.supersedes_fact_id == f1.id
     assert store.get_fact(subject_entity_id="place:home", predicate="address.city").value == "Palo Alto"
@@ -81,8 +111,8 @@ def test_update_supersedes_prior_active(store):
 
 
 def test_idempotent_write_is_noop(store):
-    f1 = store.upsert_fact(_fact("place:home", "address.city", "Santa Clara"))
-    f2 = store.upsert_fact(_fact("place:home", "address.city", "Santa Clara"))
+    f1 = _upsert_fact(store, "place:home", "address.city", "Santa Clara")
+    f2 = _upsert_fact(store, "place:home", "address.city", "Santa Clara")
     assert f2.id == f1.id
     assert len(store.history(subject_entity_id="place:home", predicate="address.city")) == 1
 
@@ -91,11 +121,11 @@ def test_idempotent_write_is_noop(store):
 
 
 def test_multi_edge_facts_coexist(store):
-    c1 = store.upsert_fact(
-        _fact("person:p1", "family.child", value_type="entity_ref", object_entity_id="person:c1")
+    c1 = _upsert_fact(
+        store, "person:p1", "family.child", value_type="entity_ref", object_entity_id="person:c1"
     )
-    c2 = store.upsert_fact(
-        _fact("person:p1", "family.child", value_type="entity_ref", object_entity_id="person:c2")
+    c2 = _upsert_fact(
+        store, "person:p1", "family.child", value_type="entity_ref", object_entity_id="person:c2"
     )
     assert c1.slot_key == "family.child:person:c1"
     assert c2.slot_key == "family.child:person:c2"
@@ -105,8 +135,8 @@ def test_multi_edge_facts_coexist(store):
 
 
 def test_multi_literal_facts_coexist(store):
-    n1 = store.upsert_fact(_fact("person:p1", "profile.nickname", "Huddy"))
-    n2 = store.upsert_fact(_fact("person:p1", "profile.nickname", "Huddie"))
+    n1 = _upsert_fact(store, "person:p1", "profile.nickname", "Huddy")
+    n2 = _upsert_fact(store, "person:p1", "profile.nickname", "Huddie")
 
     assert n1.slot_key == "profile.nickname:huddy"
     assert n2.slot_key == "profile.nickname:huddie"
@@ -116,11 +146,11 @@ def test_multi_literal_facts_coexist(store):
 
 
 def test_single_edge_supersedes(store):
-    a = store.upsert_fact(
-        _fact("person:mom", "work.place", value_type="entity_ref", object_entity_id="place:w1")
+    a = _upsert_fact(
+        store, "person:mom", "work.place", value_type="entity_ref", object_entity_id="place:w1"
     )
-    b = store.upsert_fact(
-        _fact("person:mom", "work.place", value_type="entity_ref", object_entity_id="place:w2")
+    b = _upsert_fact(
+        store, "person:mom", "work.place", value_type="entity_ref", object_entity_id="place:w2"
     )
     assert b.supersedes_fact_id == a.id
     facts = store.search_facts(subject_entity_id="person:mom", predicates=["work.place"])
@@ -131,24 +161,23 @@ def test_single_edge_supersedes(store):
 
 
 def test_delete_frees_slot(store):
-    f = store.upsert_fact(_fact("place:home", "address.city", "Santa Clara"))
+    f = _upsert_fact(store, "place:home", "address.city", "Santa Clara")
     store.delete_fact(f.id)
     assert store.get_fact(subject_entity_id="place:home", predicate="address.city") is None
     # slot is free again
-    f2 = store.upsert_fact(_fact("place:home", "address.city", "Palo Alto"))
+    f2 = _upsert_fact(store, "place:home", "address.city", "Palo Alto")
     assert f2.value == "Palo Alto"
 
 
 def test_store_migrates_legacy_baby_dob_to_profile_birth_date(tmp_path):
     store = KnowledgeStore(tmp_path / "knowledge.db")
-    legacy = store.upsert_fact(
-        _fact(
-            "person:baby",
-            "baby.dob",
-            "2026-06-03",
-            sensitivity="normal",
-            value_type="string",
-        )
+    legacy = _upsert_fact(
+        store,
+        "person:baby",
+        "baby.dob",
+        "2026-06-03",
+        sensitivity="normal",
+        value_type="string",
     )
     store.close()
 
@@ -170,7 +199,7 @@ def test_store_migrates_legacy_baby_dob_to_profile_birth_date(tmp_path):
 
 
 def test_hard_delete_fact_removes_history_row(store):
-    f = store.upsert_fact(_fact("place:home", "address.city", "Santa Clara"))
+    f = _upsert_fact(store, "place:home", "address.city", "Santa Clara")
 
     assert store.hard_delete_fact(f.id) is True
 
@@ -209,8 +238,8 @@ def test_hard_delete_entity_removes_attached_facts(store):
 
 
 def test_search_excludes_sensitive_by_default(store):
-    store.upsert_fact(_fact("place:home", "address.city", "Santa Clara", sensitivity="normal"))
-    store.upsert_fact(_fact("place:home", "address.street", "1 Main St", sensitivity="private"))
+    _upsert_fact(store, "place:home", "address.city", "Santa Clara", sensitivity="normal")
+    _upsert_fact(store, "place:home", "address.street", "1 Main St", sensitivity="private")
 
     public = store.search_facts(subject_entity_id="place:home")
     assert {f.predicate for f in public} == {"address.city"}
@@ -219,14 +248,13 @@ def test_search_excludes_sensitive_by_default(store):
 
 
 def test_search_facts_defaults_to_namespace_visibility_not_owner(store):
-    store.upsert_fact(
-        _fact(
-            "person:p1",
-            "account.user_id",
-            "user_a",
-            sensitivity="private",
-            owner_user_id="user_a",
-        )
+    _upsert_fact(
+        store,
+        "person:p1",
+        "account.user_id",
+        "user_a",
+        sensitivity="private",
+        owner_user_id="user_a",
     )
 
     facts = store.search_facts(
@@ -246,8 +274,12 @@ def test_search_facts_defaults_to_namespace_visibility_not_owner(store):
 
 
 def test_list_value_roundtrips(store):
-    store.upsert_fact(
-        _fact("person:p1", "favorite_grocery_stores", ["Trader Joe's", "Costco"], value_type="json")
+    _upsert_fact(
+        store,
+        "person:p1",
+        "favorite_grocery_stores",
+        ["Trader Joe's", "Costco"],
+        value_type="json",
     )
     got = store.get_fact(subject_entity_id="person:p1", predicate="favorite_grocery_stores")
     assert got.value == ["Trader Joe's", "Costco"]

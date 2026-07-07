@@ -2551,7 +2551,7 @@ async function hardDeleteKnowledgeItem(type, item) {
     return;
   }
   const label = isFact
-    ? `${item.subject_name || item.subject_entity_id || "Fact"} · ${item.predicate || ""}`
+    ? `${item.subject_label || item.subject_name || item.subject_entity_id || "Fact"} · ${item.predicate || ""}`
     : item.canonical_name || item.entity_id || "Entity";
   const prompt = isFact
     ? `Hard delete this fact?\n\n${label}\n\nThis physically removes the row from the local knowledge database.`
@@ -2601,7 +2601,7 @@ function renderKnowledgeDetailCard(selected) {
   const { type, item } = selected;
   const isFact = type === "fact";
   const title = isFact
-    ? `${item.subject_name || item.subject_entity_id || "Fact"} · ${item.predicate || ""}`
+    ? `${item.subject_label || item.subject_name || item.subject_entity_id || "Fact"} · ${item.predicate || ""}`
     : item.canonical_name || item.entity_id || "Entity";
   const subtitle = isFact
     ? `${item.sensitivity || "normal"} fact · ${item.namespace_id || "default namespace"}`
@@ -2609,9 +2609,13 @@ function renderKnowledgeDetailCard(selected) {
   const fields = isFact
     ? [
         ["Fact ID", item.fact_id],
-        ["Subject", item.subject_name || item.subject_entity_id],
+        ["Subject Name", item.subject_label || item.subject_name],
+        ["Subject Entity ID", item.subject_entity_id],
         ["Predicate", item.predicate],
-        ["Value", item.object_name || item.object_entity_id || item.value],
+        ["Value", item.value],
+        ["Object Name", item.object_label || item.object_name],
+        ["Object Entity ID", item.object_entity_id],
+        ["Value Type", item.value_type],
         ["Sensitivity", item.sensitivity],
         ["Confidence", item.confidence],
         ["Owner", item.owner_user_id],
@@ -2840,16 +2844,19 @@ function renderKnowledgeView() {
   const factColumns = [
     { key: "fact_id", label: "Fact ID" },
     {
-      key: "subject",
-      label: "Subject",
-      render: (row) => row.subject_name || row.subject_entity_id,
+      key: "subject_label",
+      label: "Subject Name",
+      render: (row) => row.subject_label || row.subject_name,
     },
+    { key: "subject_entity_id", label: "Subject Entity ID" },
     { key: "predicate", label: "Predicate" },
+    { key: "value", label: "Value" },
     {
-      key: "value",
-      label: "Value",
-      render: (row) => row.object_name || row.object_entity_id || row.value,
+      key: "object_label",
+      label: "Object Name",
+      render: (row) => row.object_label || row.object_name,
     },
+    { key: "object_entity_id", label: "Object Entity ID" },
     { key: "sensitivity", label: "Sensitivity" },
     { key: "namespace_id", label: "Namespace" },
     { key: "source_turn_id", label: "Source Turn" },

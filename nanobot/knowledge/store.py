@@ -248,12 +248,26 @@ class KnowledgeStore:
 
     # --- facts ------------------------------------------------------------
 
+    def _validate_fact_entities(self, fact: Fact) -> None:
+        """Ensure fact endpoints are stored entity ids, not raw labels."""
+        if not fact.subject_entity_id or self.get_entity(fact.subject_entity_id) is None:
+            raise ValueError(
+                "fact.subject_entity_id must reference an existing entity: "
+                f"{fact.subject_entity_id!r}"
+            )
+        if fact.object_entity_id and self.get_entity(fact.object_entity_id) is None:
+            raise ValueError(
+                "fact.object_entity_id must reference an existing entity: "
+                f"{fact.object_entity_id!r}"
+            )
+
     def upsert_fact(self, fact: Fact) -> Fact:
         """Insert ``fact`` as active, superseding any prior active in the same slot.
 
         No-op (returns the existing fact) when the active fact already holds the
         same value/object — avoids churning history on idempotent writes.
         """
+        self._validate_fact_entities(fact)
         fact.slot_key = derive_slot_key(fact.predicate, fact.object_entity_id, fact.value)
         now = utcnow()
         with self._conn:  # single transaction

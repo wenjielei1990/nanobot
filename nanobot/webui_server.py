@@ -197,19 +197,23 @@ def _serialize_knowledge_entity(entity) -> dict[str, object]:
 
 
 def _serialize_knowledge_fact(fact, entity_by_id: dict[str, object]) -> dict[str, object]:
-    """Render a fact row with subject/object display names for the local debug UI."""
+    """Render a fact row with entity ids and human labels kept separate."""
     subject = entity_by_id.get(fact.subject_entity_id)
     object_entity = entity_by_id.get(fact.object_entity_id) if fact.object_entity_id else None
+    subject_label = getattr(subject, "canonical_name", "") if subject else ""
+    object_label = getattr(object_entity, "canonical_name", "") if object_entity else ""
     return {
         "fact_id": fact.id,
         "subject_entity_id": fact.subject_entity_id,
-        "subject_name": getattr(subject, "canonical_name", "") if subject else "",
+        "subject_label": subject_label,
+        "subject_name": subject_label,
         "predicate": fact.predicate,
         "slot_key": fact.slot_key,
         "value": fact.value,
         "value_type": fact.value_type,
         "object_entity_id": fact.object_entity_id,
-        "object_name": getattr(object_entity, "canonical_name", "") if object_entity else "",
+        "object_label": object_label,
+        "object_name": object_label,
         "confidence": fact.confidence,
         "sensitivity": fact.sensitivity,
         "status": fact.status,
@@ -292,6 +296,12 @@ def load_knowledge_payload(
             key=_knowledge_debug_time_key,
             reverse=True,
         )
+        for fact in facts:
+            for entity_id in (fact.subject_entity_id, fact.object_entity_id):
+                if entity_id and entity_id not in entity_by_id:
+                    entity = store.get_entity(entity_id)
+                    if entity is not None:
+                        entity_by_id[entity_id] = entity
         return {
             "enabled": True,
             "db_path": str(db_path),

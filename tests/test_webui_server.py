@@ -199,7 +199,11 @@ def test_load_knowledge_payload_returns_entities_and_public_facts(tmp_path: Path
     assert payload["counts"]["entities"] == 1
     assert payload["entities"][0]["canonical_name"] == "Home"
     assert [fact["predicate"] for fact in payload["facts"]] == ["address.city"]
+    assert payload["facts"][0]["subject_label"] == "Home"
     assert payload["facts"][0]["subject_name"] == "Home"
+    assert payload["facts"][0]["subject_entity_id"].startswith("place:")
+    assert payload["facts"][0]["object_label"] == ""
+    assert payload["facts"][0]["object_entity_id"] is None
 
     sensitive = load_knowledge_payload(
         config_path=config_path,
@@ -209,6 +213,42 @@ def test_load_knowledge_payload_returns_entities_and_public_facts(tmp_path: Path
         "address.city",
         "address.street",
     }
+
+
+def test_load_knowledge_payload_separates_edge_labels_from_entity_ids(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "config.json"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db_path = tmp_path / "knowledge.db"
+    config_path.write_text(
+        json.dumps(
+            {
+                "agents": {"defaults": {"workspace": str(workspace)}},
+                "knowledge": {"enabled": True, "dbPath": str(db_path)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = KnowledgeStore(db_path)
+    try:
+        backend = KnowledgeBackend(store)
+        backend.remember_fact(subject="self", key="family.child", value="Huddy")
+    finally:
+        store.close()
+
+    payload = load_knowledge_payload(config_path=config_path, include_sensitive=True)
+    family_fact = next(
+        fact for fact in payload["facts"] if fact["predicate"] == "family.child"
+    )
+
+    assert family_fact["value"] is None
+    assert family_fact["value_type"] == "entity_ref"
+    assert family_fact["subject_entity_id"].startswith("person:")
+    assert family_fact["object_entity_id"].startswith("person:")
+    assert family_fact["object_label"] == "Huddy"
+    assert family_fact["object_name"] == "Huddy"
 
 
 def test_load_knowledge_payload_sorts_knowledge_rows_newest_first(
