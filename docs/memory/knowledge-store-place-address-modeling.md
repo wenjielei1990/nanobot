@@ -12,14 +12,14 @@
 
 ```
 person:p_dad --residence.place--> place:home
-place:home . address.city = "Santa Clara"
+place:home . address.city = "Example City"
 place:home . address.street = ...
 ```
 
 几个真实场景让人怀疑这够不够:
 
 1. **一个人有多处住所**:上海一套、美国一套。
-2. **搬家**:美国这边从 Santa Clara 搬到 Palo Alto。
+2. **搬家**:美国这边从 Example City 搬到 Previous Example City。
 3. **一家人共享一个住址**:爸爸妈妈孩子住同一个家。
 
 由此冒出一个想法:**要不要把 address 抽成独立 entity**,变成
@@ -82,7 +82,7 @@ person:p_dad --residence.place--> place:us_home   metadata.label = "美国的家
 ### 错误做法:改旧 place 的地址
 
 ```
-place:home . address.city = "Santa Clara"  →  supersede 成 "Palo Alto"
+place:home . address.city = "Example City"  →  supersede 成 "Previous Example City"
 ```
 
 这等于说"**同一个物理位置,地址变了**"——不符合直觉(物理位置的地址是不变的),而且把 `place:home` 当成一个"地址会漂移"的对象,丢了"你 2020 年住哪"的历史。
@@ -93,16 +93,16 @@ place:home . address.city = "Santa Clara"  →  supersede 成 "Palo Alto"
 
 ```
 # 旧的保留成历史
-place:sc (address.city = Santa Clara)   ← 还在,只是没人 residence 指它了
+place:sc (address.city = Example City)   ← 还在,只是没人 residence 指它了
 # 新建
-place:pa (address.city = Palo Alto)
+place:pa (address.city = Previous Example City)
 person:p_dad --residence.place--> place:pa   （旧的 --> place:sc 被 supersede)
 ```
 
 好处:
 - **place = 一个稳定的物理位置**,地址是它内在的、不变的属性;
 - **搬家的历史天然保留**(旧 place 和旧 residence 边都在,status=superseded);
-- "曾住 Santa Clara"可查。
+- "曾住 Example City"可查。
 
 ### 推论:"home / 家"是**角色**,不是固定实体
 
@@ -124,7 +124,7 @@ person:p_dad --residence.place--> place:pa   （旧的 --> place:sc 被 supersed
 person:p_dad --residence.place--> place:home
 person:p_mom --residence.place--> place:home
 person:p_son --residence.place--> place:home
-place:home . address.city = "Santa Clara"
+place:home . address.city = "Example City"
 ```
 
 这**完全正确**,而且是"地址挂 place、不挂 person"的最强理由:

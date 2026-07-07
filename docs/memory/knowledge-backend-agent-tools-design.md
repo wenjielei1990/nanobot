@@ -157,8 +157,8 @@ class KnowledgeBackend:
 
 ```text
 search_entities(query="home", entity_types=["place"])
-search_entities(query="Wenjie", entity_types=["person"])
-search_entities(query="Costco", entity_types=["place", "organization"])
+search_entities(query="Example Parent", entity_types=["person"])
+search_entities(query="Example Store", entity_types=["place", "organization"])
 ```
 
 ### `list_facts`
@@ -236,7 +236,7 @@ Tool 返回值进入 LLM context，因此应该短小、稳定、结构化。
       "fact_id": "fact_...",
       "subject_entity_id": "place:...",
       "predicate": "address.city",
-      "value": "Santa Clara",
+      "value": "Example City",
       "sensitivity": "normal"
     }
   ]
@@ -252,8 +252,8 @@ Tool 返回值进入 LLM context，因此应该短小、稳定、结构化。
     {
       "entity_id": "place:...",
       "entity_type": "place",
-      "canonical_name": "Costco Sunnyvale",
-      "aliases": ["Costco"]
+      "canonical_name": "Example Store Example City",
+      "aliases": ["Example Store"]
     }
   ],
   "facts": []
@@ -359,7 +359,7 @@ Memstore
 
 ```text
 Knowledge:
-  home.address.city = Santa Clara
+  home.address.city = Example City
   self.preferences.temperature_unit = fahrenheit
 
 Memstore:

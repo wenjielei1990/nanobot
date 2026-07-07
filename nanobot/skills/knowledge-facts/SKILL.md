@@ -18,7 +18,9 @@ just pick a good `subject` and `key`.
 
 - `self` — the current user ("I / my ..."). Resolves to their person entity.
 - `home` — the household home (a place).
-- a person's name / alias ("dad", "妈妈", "Alice").
+- a person's name / alias ("dad", "妈妈", "Taylor Example").
+- a place / organization / service provider name when the key expects that
+  subject type ("Baby Example's pediatrician", "Example office", "Example Org").
 
 ## Keys (prefer these dotted keys)
 
@@ -40,15 +42,29 @@ just pick a good `subject` and `key`.
 Keys marked "edge" link two entities: the `value` is the **target entity's name**
 (a place / person / organization), which is created if new.
 
+If a durable relationship or role is not in the curated table, use a clear
+dotted learned role key instead of hiding the relationship inside a compound
+subject string. Prefer these safe prefixes:
+
+```text
+healthcare.*    medical / care provider roles, e.g. healthcare.pediatrician
+provider.*      service/provider roles, e.g. provider.dentist
+service.*       household/service roles, e.g. service.cleaner
+relationship.*  general durable association roles
+```
+
+For learned role keys, the `value` should be the target entity label. Also write
+the target entity's own facts separately.
+
 ## Modeling rules (important)
 
 1. **Addresses live on a place, never on a person.** Don't write
    `address.city` with subject a person — it will be rejected.
-   "Dad lives in Santa Clara" → two fact items:
+   "Dad lives in Example City" → two fact items:
    ```text
    remember_facts(facts_json='[
      {"subject": "dad",  "key": "residence.place", "value": "home"},
-     {"subject": "home", "key": "address.city",    "value": "Santa Clara"}
+     {"subject": "home", "key": "address.city",    "value": "Example City"}
    ]')
    ```
 2. **Work** splits into employer and location:
@@ -63,9 +79,24 @@ Keys marked "edge" link two entities: the `value` is the **target entity's name*
 4. A **full address** is several fields → several items in the same
    `remember_facts` JSON array (street, city, state, zip).
 5. **Birth dates require a full year** (`YYYY-MM-DD`). If the user only says
-   "June 3" / "6月3日", ask which year instead of writing `profile.birth_date`.
+   "September 18" / "9月18日", ask which year instead of writing
+   `profile.birth_date`.
 6. A short introduction often contains many facts. Extract each explicit fact
    separately, one item per fact.
+7. **Do not collapse "A's B" into a single subject when B has its own facts.**
+   If the user says "A's B address/phone/website is ...", write both:
+   - a role/association fact from A to B
+   - facts on the B entity itself
+
+   Example shape:
+   ```text
+   A --role--> B
+   B address.street = ...
+   B contact.phone = ...
+   ```
+
+   If no curated edge exists for the role, use a learned role key with a safe
+   prefix such as `healthcare.*`, `provider.*`, or `service.*`.
 
 ## Sensitive facts
 
@@ -76,11 +107,11 @@ confirm, then call `confirm_fact(confirmation_id)`.
 ## Examples
 
 ```text
-"我家在 Santa Clara, CA 95051"
+"我家在 Example City, EX 99999"
   remember_facts(facts_json='[
-    {"subject": "home", "key": "address.city",  "value": "Santa Clara"},
-    {"subject": "home", "key": "address.state", "value": "CA"},
-    {"subject": "home", "key": "address.zip",   "value": "95051"}
+    {"subject": "home", "key": "address.city",  "value": "Example City"},
+    {"subject": "home", "key": "address.state", "value": "EX"},
+    {"subject": "home", "key": "address.zip",   "value": "99999"}
   ]')
   # address.zip is private → confirm if requested by the tool result
 
@@ -89,21 +120,32 @@ confirm, then call `confirm_fact(confirmation_id)`.
     {"subject": "self", "key": "preferences.temperature_unit", "value": "celsius"}
   ]')
 
-"我老婆在 Apple 上班,办公室在 Cupertino"
+"我配偶在 Example Org 上班,办公室在 Example Office"
   remember_facts(facts_json='[
-    {"subject": "self",  "key": "family.spouse",     "value": "Alice"},  # or her name
-    {"subject": "Alice", "key": "work.organization", "value": "Apple"},
-    {"subject": "Alice", "key": "work.place",        "value": "Cupertino office"}
+    {"subject": "self",           "key": "family.spouse",     "value": "Taylor Example"},
+    {"subject": "Taylor Example", "key": "work.organization", "value": "Example Org"},
+    {"subject": "Taylor Example", "key": "work.place",        "value": "Example Office"}
   ]')
 
-"我有个小宝宝，名字叫 Huddy，生日是 2024-03-12，是个男宝宝"
+"我有个小宝宝，名字叫 Baby Example，生日是 2024-11-20，是个男宝宝"
   remember_facts(facts_json='[
-    {"subject": "self",  "key": "family.child",       "value": "Huddy"},
-    {"subject": "Huddy", "key": "family.parent",      "value": "self"},
-    {"subject": "Huddy", "key": "profile.name",       "value": "Huddy"},
-    {"subject": "Huddy", "key": "profile.nickname",   "value": "Huddy"},
-    {"subject": "Huddy", "key": "profile.birth_date", "value": "2024-03-12"},
-    {"subject": "Huddy", "key": "profile.gender",     "value": "male"}
+    {"subject": "self",         "key": "family.child",       "value": "Baby Example"},
+    {"subject": "Baby Example", "key": "family.parent",      "value": "self"},
+    {"subject": "Baby Example", "key": "profile.name",       "value": "Baby Example"},
+    {"subject": "Baby Example", "key": "profile.nickname",   "value": "Baby"},
+    {"subject": "Baby Example", "key": "profile.birth_date", "value": "2024-11-20"},
+    {"subject": "Baby Example", "key": "profile.gender",     "value": "male"}
   ]')
   # profile.birth_date is private → confirm if requested by the tool result
+
+"Baby Example 的儿医地址是 123 Example Medical Plaza Suite 200, Example City, EX 99999"
+  remember_facts(facts_json='[
+    {"subject": "Baby Example", "key": "healthcare.pediatrician", "value": "Baby Example's pediatrician"},
+    {"subject": "Baby Example's pediatrician", "key": "address.street", "value": "123 Example Medical Plaza Suite 200"},
+    {"subject": "Baby Example's pediatrician", "key": "address.city",   "value": "Example City"},
+    {"subject": "Baby Example's pediatrician", "key": "address.state",  "value": "EX"},
+    {"subject": "Baby Example's pediatrician", "key": "address.zip",    "value": "99999"}
+  ]')
+  # Do not only write address.* on "Baby Example's pediatrician"; the role fact
+  # keeps the link from Baby Example to that provider.
 ```

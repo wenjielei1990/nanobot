@@ -65,15 +65,15 @@ person | place | organization | custom
 ```
 
 `household:default` 是 namespace，不是 entity。真实实体使用生成的稳定 ID；`dad`、`mom`、
-`home`、`Alice` 这类名字只是 alias、role hint 或 resolver handle，不能作为主键。
+`home`、`Example Friend` 这类名字只是 alias、role hint 或 resolver handle，不能作为主键。
 
 例子：
 
 ```text
-person:p_01        # Wenjie，aliases: dad / 爸爸 / Wenjie
+person:p_01        # Example Parent，aliases: dad / 爸爸 / Example Parent
 person:p_02        # Mom，aliases: mom / 妈妈
-person:p_03        # Son，aliases: son / 儿子 / Huddy
-person:p_04        # Alice，普通联系人
+person:p_03        # Son，aliases: son / 儿子 / Baby Example
+person:p_04        # Example Friend，普通联系人
 place:pl_01        # Home，aliases: home / 家 / 我家
 place:pl_02        # Mom work location
 organization:org_01
@@ -84,7 +84,7 @@ organization:org_01
 Fact 可以是属性，也可以是实体关系：
 
 ```text
-place:pl_01 address.city = Santa Clara
+place:pl_01 address.city = Example City
 person:p_01 preferences.temperature_unit = fahrenheit
 person:p_02 --work.place--> place:pl_02
 person:p_01 --family.child--> person:p_03
@@ -137,9 +137,9 @@ V1 规则：
 namespace: household:default
 
 person:p_01
-  profile.name = Wenjie Lei
+  profile.name = Example Parent
   account.user_id = user_id_1
-  aliases = ["Wenjie", "dad", "爸爸"]
+  aliases = ["Example Parent", "dad", "爸爸"]
   residence.place -> place:pl_01
   family.spouse -> person:p_02
   family.child -> person:p_03
@@ -156,20 +156,20 @@ person:p_02
   work.place -> place:pl_02
 
 person:p_03
-  profile.name = Huddy
-  aliases = ["son", "儿子", "Huddy"]
+  profile.name = Baby Example
+  aliases = ["son", "儿子", "Baby Example"]
   family.parent -> person:p_01
   family.parent -> person:p_02
 
 place:pl_01
   canonical_name = Home
   aliases = ["home", "家", "我家"]
-  address.city = Santa Clara
-  address.state = CA
-  address.zip = 95051
+  address.city = Example City
+  address.state = EX
+  address.zip = 99999
 
 person:p_04
-  profile.name = Alice
+  profile.name = Example Friend
   work.organization -> organization:org_02
 ```
 
@@ -349,7 +349,7 @@ knowledge-store predicate guide
 {
   "subject": "home",
   "key": "address.city",
-  "value": "Santa Clara"
+  "value": "Example City"
 }
 ```
 
@@ -426,13 +426,13 @@ system.reference.snippets
 例子：
 
 ```text
-User: 我家在 Santa Clara。以后天气用华氏度。
+User: 我家在 Example City。以后天气用华氏度。
 ```
 
 KnowledgeStore：
 
 ```text
-household:default / place:pl_01 address.city = Santa Clara
+household:default / place:pl_01 address.city = Example City
 personal:<request_user_id> / self -> person:p_01 / preferences.temperature_unit = fahrenheit
 ```
 
@@ -466,7 +466,7 @@ preferences.temperature_unit
 weather query -> system.knowledge 注入
 ```
 
-目标：先让“我家在 Santa Clara，以后天气用华氏度”能被写入，并在天气查询里用起来。
+目标：先让“我家在 Example City，以后天气用华氏度”能被写入，并在天气查询里用起来。
 
 ### Phase 1：存储与模型
 

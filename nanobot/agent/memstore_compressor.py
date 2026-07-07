@@ -40,8 +40,8 @@ Within each section, items are in chronological order (earliest first).
   skill" or "the assistant called a tool".
 - Good examples to keep: user preferences, durable personal facts, decisions,
   project plans, recurring routines, and stable requirements.
-- Bad examples to skip: "Santa Clara is currently sunny and 66°F", "It is now
-  2:50 PM", "The user requested the weather for Santa Clara", "The assistant
+- Bad examples to skip: "Example City is currently sunny and 66°F", "It is now
+  2:50 PM", "The user requested the weather for Example City", "The assistant
   can use the weather skill".
 - USER (voice/STT) means the user's message was transcribed from speech and \
 may contain recognition errors; infer intent from context when extracting facts.

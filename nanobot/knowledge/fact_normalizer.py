@@ -1,10 +1,10 @@
 """Normalize LLM shorthand facts into canonical entity/fact writes.
 
 The LLM sometimes recognizes an entity but emits it as a compound property on
-the current subject, for example ``self.family.child.name = Hudson``. The store
+the current subject, for example ``self.family.child.name = Example Child``. The store
 model wants an edge plus facts on the target entity instead:
 
-``self --family.child--> Hudson`` and ``Hudson.profile.name = Hudson``.
+``self --family.child--> Example Child`` and ``Example Child.profile.name = Example Child``.
 """
 
 from __future__ import annotations

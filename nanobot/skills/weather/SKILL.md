@@ -27,9 +27,9 @@ python3 $NANOBOT_ROOT/nanobot/skills/weather/scripts/weather.py <command> -l "Ci
 the morning/evening samples are **tomorrow's**; ask early and they're today's.
 
 ```bash
-weather.py brief    -l "Santa Clara, CA"
-weather.py forecast -l "Santa Clara, CA" --days 3
-weather.py hourly   -l "Santa Clara, CA" --date 2026-06-30
+weather.py brief    -l "Seattle, WA"
+weather.py forecast -l "Seattle, WA" --days 3
+weather.py hourly   -l "Seattle, WA" --date 2026-06-30
 ```
 
 ## Locations
@@ -37,16 +37,16 @@ weather.py hourly   -l "Santa Clara, CA" --date 2026-06-30
 - `-l` / `--location` is **repeatable** — pass several to compare in one call
   (all fetched together, one request):
   ```bash
-  weather.py brief -l "home=Santa Clara, CA" -l "work=Mountain View, CA"
+  weather.py brief -l "home=Seattle, WA" -l "work=Bellevue, WA"
   ```
 - Optional **label** with `label=Address` — it's echoed back so you can say
   "home is …, work is …".
 - **Resolving where to query** (do this yourself, then pass a real address):
   1. An explicit place in the request ("weather in NYC") → use it.
   2. "home" / "work" / similar → use the concrete address you know from context
-     or memory (e.g. `-l "home=Santa Clara, CA"`).
+     or memory (e.g. `-l "home=Seattle, WA"`).
   3. Nothing given → use the user's current location from your runtime context.
-- Always pass a real place name (`"Santa Clara, CA"`), never a bare label.
+- Always pass a real place name (`"Seattle, WA"`), never a bare label.
 
 ## Options (all commands)
 
@@ -80,7 +80,7 @@ today to know if it's today or tomorrow.
   "locations": [
     {
       "label": "home",
-      "location": "Santa Clara, California, US",
+      "location": "Seattle, Washington, US",
       "high": 28, "low": 12,
       "condition": "mainly_clear",
       "rain_prob": 0,
@@ -95,7 +95,7 @@ today to know if it's today or tomorrow.
 them yourself** (if it says `C`, say °C). When you mention the snapshots, **state
 the clock time and, if it's not today, say "tomorrow"**: "tomorrow 8am 14°C, 6pm
 25°C". Don't call 18:00 "night". Report `rain_prob` as a percentage ("0% — no
-rain", "20% chance"), never a vague word. Write the sentence yourself, e.g. "Next 24h in Santa Clara: 12–28°C, mostly
+rain", "20% chance"), never a vague word. Write the sentence yourself, e.g. "Next 24h in Seattle: 12–28°C, mostly
 clear, no rain; tomorrow 14°C at 8am, 25°C by 6pm."
 
 ## On failure

@@ -23,7 +23,7 @@ _REMEMBER_FACTS_DESC = (
     "states (home location, a preference, a family member, a contact, a birthday). "
     "Pass facts_json as a JSON array string. Put each clear fact as one "
     "{subject, key, value} object — a single fact is a one-item array, e.g. "
-    """[{"subject":"home","key":"address.city","value":"Santa Clara"}] """
+    """[{"subject":"home","key":"address.city","value":"Example City"}] """
     "or "
     """[{"subject":"self","key":"preferences.temperature_unit","value":"celsius"}]. """
     "For new people or organizations, write the relationship edge plus profile.* "
@@ -115,7 +115,7 @@ class RememberFactsTool(Tool):
                         "A JSON array string of fact objects from the current user "
                         "message. Each object must have subject, key, and value. "
                         "Example: "
-                        '[{"subject":"self","key":"family.child","value":"Huddy"}]'
+                        '[{"subject":"self","key":"family.child","value":"Baby Example"}]'
                     ),
                 },
             },

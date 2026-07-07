@@ -20,10 +20,10 @@ def writer(tmp_path):
 
 
 def test_remember_home_address_creates_place_and_fact(writer):
-    res = writer.remember_fact(subject="home", key="address.city", value="Santa Clara")
+    res = writer.remember_fact(subject="home", key="address.city", value="Example City")
     assert res.status == "written"
     assert res.fact.predicate == "address.city"
-    assert res.fact.value == "Santa Clara"
+    assert res.fact.value == "Example City"
     assert res.fact.subject_entity_id.startswith("place:")
     assert res.fact.namespace_id == "household:default"
 
@@ -40,13 +40,13 @@ def test_remember_temperature_unit_normalizes_and_scopes_personal(writer):
 
 def test_self_resolves_to_a_stable_person(writer):
     a = writer.remember_fact(subject="self", key="preferences.temperature_unit", value="c")
-    b = writer.remember_fact(subject="me", key="profile.name", value="Wenjie")
+    b = writer.remember_fact(subject="me", key="profile.name", value="Example Parent")
     assert a.fact.subject_entity_id == b.fact.subject_entity_id  # same person
 
 
 def test_self_resolves_to_a_stable_person_for_non_default_request_user(writer):
     a = writer.remember_fact(
-        subject="self", key="profile.name", value="Alice", request_user_id="user_a"
+        subject="self", key="profile.name", value="Example Friend", request_user_id="user_a"
     )
     b = writer.remember_fact(
         subject="me", key="profile.timezone", value="America/Los_Angeles",
@@ -61,7 +61,7 @@ def test_bad_enum_value_asks_for_clarification(writer):
 
 
 def test_profile_gender_normalizes_chinese_baby_phrase(writer):
-    res = writer.remember_fact(subject="Huddy", key="profile.gender", value="男宝宝")
+    res = writer.remember_fact(subject="Baby Example", key="profile.gender", value="男宝宝")
     assert res.status == "written"
     assert res.fact.predicate == "profile.gender"
     assert res.fact.value == "male"
@@ -69,27 +69,27 @@ def test_profile_gender_normalizes_chinese_baby_phrase(writer):
 
 
 def test_profile_nickname_is_searchable_as_entity_alias(writer):
-    writer.remember_fact(subject="Hudson Asher Lei", key="profile.name", value="Hudson Asher Lei")
+    writer.remember_fact(subject="Example Child Fullname", key="profile.name", value="Example Child Fullname")
     res = writer.remember_fact(
-        subject="Hudson Asher Lei",
+        subject="Example Child Fullname",
         key="profile.nickname",
-        value="Huddy",
+        value="Baby Example",
     )
 
     assert res.status == "written"
     entity = writer._store.get_entity(res.fact.subject_entity_id)
-    assert entity.canonical_name == "Hudson Asher Lei"
-    assert "Huddy" in entity.aliases
+    assert entity.canonical_name == "Example Child Fullname"
+    assert "Baby Example" in entity.aliases
 
 
 def test_profile_birth_date_requires_full_year(writer):
     partial = writer.remember_fact(
-        subject="Hudson Asher Lei",
+        subject="Example Child Fullname",
         key="profile.birth_date",
         value="--06-03",
     )
     full = writer.remember_fact(
-        subject="Hudson Asher Lei",
+        subject="Example Child Fullname",
         key="profile.birth_date",
         value="2024/06/03",
     )
@@ -139,7 +139,7 @@ def test_confirm_unknown_pending_is_noop(writer):
 
 
 def test_edge_fact_resolves_object_entity(writer):
-    writer.remember_fact(subject="home", key="address.city", value="Santa Clara")
+    writer.remember_fact(subject="home", key="address.city", value="Example City")
     res = writer.remember_fact(subject="dad", key="residence.place", value="home")
     assert res.status == "written"
     assert res.fact.value is None  # edge: payload is the object, not a literal
@@ -148,7 +148,7 @@ def test_edge_fact_resolves_object_entity(writer):
 
 
 def test_subject_type_mismatch_asks_for_clarification(writer):
-    res = writer.remember_fact(subject="self", key="address.city", value="Santa Clara")
+    res = writer.remember_fact(subject="self", key="address.city", value="Example City")
     assert res.status == "needs_clarification"
     assert "expects subject type" in res.message
 
@@ -165,18 +165,18 @@ def test_object_type_mismatch_asks_for_clarification(writer):
 
 
 def test_update_supersedes_via_writer(writer):
-    writer.remember_fact(subject="home", key="address.city", value="Santa Clara")
-    res = writer.remember_fact(subject="home", key="address.city", value="Palo Alto")
+    writer.remember_fact(subject="home", key="address.city", value="Example City")
+    res = writer.remember_fact(subject="home", key="address.city", value="Previous Example City")
     assert res.status == "written"
-    assert res.fact.value == "Palo Alto"
+    assert res.fact.value == "Previous Example City"
     assert res.fact.supersedes_fact_id is not None
 
 
 def test_misrouted_existing_subject_clarifies_without_duplicate(writer):
     # "dad" already exists as a person...
-    writer.remember_fact(subject="dad", key="profile.name", value="Wenjie")
+    writer.remember_fact(subject="dad", key="profile.name", value="Example Parent")
     # ...routing a place-only predicate to it must clarify, not create a junk place.
-    res = writer.remember_fact(subject="dad", key="address.city", value="Santa Clara")
+    res = writer.remember_fact(subject="dad", key="address.city", value="Example City")
     assert res.status == "needs_clarification"
     assert "expects subject type" in res.message
 

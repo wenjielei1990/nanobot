@@ -20,8 +20,8 @@ def env(tmp_path):
 
 
 def _seed_home_and_units(writer):
-    writer.remember_fact(subject="home", key="address.city", value="Santa Clara")
-    writer.remember_fact(subject="home", key="address.state", value="CA")
+    writer.remember_fact(subject="home", key="address.city", value="Example City")
+    writer.remember_fact(subject="home", key="address.state", value="EX")
     writer.remember_fact(subject="self", key="preferences.temperature_unit", value="华氏")
 
 
@@ -35,7 +35,7 @@ def test_weather_query_injects_home_and_units(env):
     assert "preferences.temperature_unit" in predicates
 
     block = ctx.render()
-    assert "Home city: Santa Clara" in block
+    assert "Home city: Example City" in block
     assert "Preferred temperature unit: fahrenheit" in block
 
 

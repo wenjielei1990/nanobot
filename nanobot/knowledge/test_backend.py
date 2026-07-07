@@ -10,8 +10,8 @@ def test_backend_searches_entities_and_lists_facts(tmp_path):
     store = KnowledgeStore(tmp_path / "knowledge.db")
     try:
         backend = KnowledgeBackend(store)
-        backend.remember_fact(subject="home", key="address.city", value="Santa Clara")
-        backend.remember_fact(subject="home", key="address.state", value="CA")
+        backend.remember_fact(subject="home", key="address.city", value="Example City")
+        backend.remember_fact(subject="home", key="address.state", value="EX")
 
         entities = backend.search_entities(query="home", entity_types=["place"])
         assert len(entities) == 1
@@ -22,8 +22,8 @@ def test_backend_searches_entities_and_lists_facts(tmp_path):
             predicates=["city", "address.state"],
         )
         assert {(f.predicate, f.value) for f in facts} == {
-            ("address.city", "Santa Clara"),
-            ("address.state", "CA"),
+            ("address.city", "Example City"),
+            ("address.state", "EX"),
         }
         assert all(f.subject and f.subject.entity_id == entities[0].entity_id for f in facts)
     finally:
@@ -66,9 +66,9 @@ def test_backend_remembers_multiple_facts(tmp_path):
         backend = KnowledgeBackend(store)
         results = backend.remember_facts(
             facts=[
-                {"subject": "self", "key": "family.child", "value": "Huddy"},
-                {"subject": "Huddy", "key": "profile.name", "value": "Huddy"},
-                {"subject": "Huddy", "key": "profile.gender", "value": "男宝宝"},
+                {"subject": "self", "key": "family.child", "value": "Baby Example"},
+                {"subject": "Baby Example", "key": "profile.name", "value": "Baby Example"},
+                {"subject": "Baby Example", "key": "profile.gender", "value": "男宝宝"},
             ],
         )
 
@@ -89,16 +89,16 @@ def test_backend_hard_delete_entity_cascades_attached_facts(tmp_path):
         backend = KnowledgeBackend(store)
         backend.remember_facts(
             facts=[
-                {"subject": "self", "key": "family.child.name", "value": "Huddy"},
-                {"subject": "Huddy", "key": "profile.gender", "value": "male"},
+                {"subject": "self", "key": "family.child.name", "value": "Baby Example"},
+                {"subject": "Baby Example", "key": "profile.gender", "value": "male"},
             ]
         )
-        child = backend.search_entities(query="Huddy", entity_types=["person"])[0]
+        child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
 
         counts = backend.hard_delete_entity(entity_id=child.entity_id)
 
         assert counts == {"entities": 1, "facts": 3}
-        assert backend.search_entities(query="Huddy", entity_types=["person"]) == []
+        assert backend.search_entities(query="Baby Example", entity_types=["person"]) == []
         facts = backend.list_facts(include_sensitive=True)
         assert {fact.predicate for fact in facts} == {"account.user_id"}
     finally:
@@ -114,10 +114,10 @@ def test_backend_normalizes_child_compound_profile_facts(tmp_path):
                 {
                     "subject": "self",
                     "key": "family.child.name",
-                    "value": "Hudson Asher Lei",
+                    "value": "Example Child Fullname",
                 },
-                {"subject": "self", "key": "family.child.nickname", "value": "Huddy"},
-                {"subject": "self", "key": "family.child.nickname", "value": "Huddie"},
+                {"subject": "self", "key": "family.child.nickname", "value": "Baby Example"},
+                {"subject": "self", "key": "family.child.nickname", "value": "Baby Ex"},
                 {"subject": "self", "key": "family.child.birth_date", "value": "--06-03"},
                 {"subject": "self", "key": "family.child.gender", "value": "男宝宝"},
             ],
@@ -140,9 +140,9 @@ def test_backend_normalizes_child_compound_profile_facts(tmp_path):
             "written",
         ]
 
-        child = backend.search_entities(query="Huddy", entity_types=["person"])[0]
-        assert child.canonical_name == "Hudson Asher Lei"
-        assert {"Huddy", "Huddie"}.issubset(set(child.aliases))
+        child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
+        assert child.canonical_name == "Example Child Fullname"
+        assert {"Baby Example", "Baby Ex"}.issubset(set(child.aliases))
 
         facts = backend.list_facts(
             subject_entity_id=child.entity_id,
@@ -150,9 +150,9 @@ def test_backend_normalizes_child_compound_profile_facts(tmp_path):
             include_sensitive=True,
         )
         assert {(fact.predicate, fact.value) for fact in facts} == {
-            ("profile.name", "Hudson Asher Lei"),
-            ("profile.nickname", "Huddy"),
-            ("profile.nickname", "Huddie"),
+            ("profile.name", "Example Child Fullname"),
+            ("profile.nickname", "Baby Example"),
+            ("profile.nickname", "Baby Ex"),
             ("profile.gender", "male"),
         }
     finally:
@@ -165,7 +165,7 @@ def test_backend_normalizes_spouse_compound_profile_facts(tmp_path):
         backend = KnowledgeBackend(store)
         results = backend.remember_facts(
             facts=[
-                {"subject": "self", "key": "family.spouse.name", "value": "Alice"},
+                {"subject": "self", "key": "family.spouse.name", "value": "Example Friend"},
                 {"subject": "self", "key": "family.spouse.nickname", "value": "Ali"},
             ],
         )
@@ -178,7 +178,7 @@ def test_backend_normalizes_spouse_compound_profile_facts(tmp_path):
         assert [result.status for result in results] == ["written", "written", "written"]
 
         spouse = backend.search_entities(query="Ali", entity_types=["person"])[0]
-        assert spouse.canonical_name == "Alice"
+        assert spouse.canonical_name == "Example Friend"
         assert "Ali" in spouse.aliases
     finally:
         store.close()

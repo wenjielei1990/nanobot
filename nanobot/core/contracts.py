@@ -33,7 +33,7 @@ class UserContext:
     timestamp: datetime | None = None
     # IANA timezone string, e.g. "America/Los_Angeles"
     timezone: str | None = None
-    # City-level location, e.g. "Santa Clara, CA"
+    # City-level location, e.g. "Seattle, WA"
     location: str | None = None
     # How the message text was produced; None means plain keyboard input
     input_mode: str | None = None

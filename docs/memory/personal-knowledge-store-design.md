@@ -77,7 +77,7 @@ nanobot 现在已经有几类长期上下文：
 - 家庭成员、朋友、同事、邻居是谁。
 - 某个人的电话、邮箱、关系、生日。
 - 家庭成员常去地点、通勤地点、默认日历、常用购物地点。
-- 某个实体之间的关系，例如 “Alice 是用户的同事”，“Costco 是常用购物地点”。
+- 某个实体之间的关系，例如 “Example Friend 是用户的同事”，“Example Store 是常用购物地点”。
 
 这些信息不太适合只作为自然语言 memory item 存在。它们更像一个小型家庭/个人 knowledge graph / knowledge engine。
 
@@ -139,8 +139,8 @@ memstore 很适合保存类似这样的自然语言：
 但是它不适合直接承担 structured fact view：
 
 ```text
-place:pl_01 address.city = Santa Clara
-person:p_01 profile.name = Wenjie Lei
+place:pl_01 address.city = Example City
+person:p_01 profile.name = Example Parent
 person:p_02 work.place -> place:pl_02
 place:pl_02 address.city = Mountain View
 ```
@@ -186,7 +186,7 @@ property graph：
 例子：
 
 ```text
-place:pl_01 address.city = "Santa Clara"             # property fact
+place:pl_01 address.city = "Example City"             # property fact
 person:p_01 --residence.place--> place:pl_01         # edge fact
 person:p_02 --work.organization--> organization:org_01 # edge fact
 person:p_02 --work.place--> place:pl_02              # edge fact
@@ -226,8 +226,8 @@ class Entity:
   "owner_user_id": "user_wenjie",
   "namespace_id": "household:default",
   "entity_type": "person",
-  "canonical_name": "Wenjie Lei",
-  "aliases": ["Wenjie", "爸爸", "dad"],
+  "canonical_name": "Example Parent",
+  "aliases": ["Example Parent", "爸爸", "dad"],
   "description": "Father in the household.",
   "tags": ["family", "parent", "dad"],
   "status": "active"
@@ -284,7 +284,7 @@ class Fact:
   "subject_entity_id": "place:pl_01",
   "predicate": "address.city",
   "slot_key": "address.city",
-  "value": "Santa Clara",
+  "value": "Example City",
   "value_type": "string",
   "confidence": 0.95,
   "sensitivity": "private",
@@ -396,7 +396,7 @@ profile.timezone
 这样 subject/entity 和 predicate 的边界清楚：
 
 ```text
-place:pl_01      address.city = Santa Clara
+place:pl_01      address.city = Example City
 place:pl_01      place.since = 2022-04
 person:p_02      work.place -> place:pl_02
 person:p_02      work.organization -> organization:org_01
@@ -405,7 +405,7 @@ person:p_01      family.child -> person:p_03
 person:p_01      relationship.person -> person:p_04 metadata.kind = friend
 ```
 
-实体 ID 从创建时就是 opaque stable id；`dad`、`mom`、`home`、`Alice` 是 alias / role
+实体 ID 从创建时就是 opaque stable id；`dad`、`mom`、`home`、`Example Friend` 是 alias / role
 hint / resolver handle。后续改名或补充关系时，facts 不需要迁移。
 
 V1 限制 predicate dotted path 在 2-3 层，避免把它变成自由 JSON document store。
@@ -419,10 +419,10 @@ V1 限制 predicate dotted path 在 2-3 层，避免把它变成自由 JSON docu
 namespace: household:default
 
 person:p_01
-  profile.name = Wenjie Lei
+  profile.name = Example Parent
   profile.birth_date = ...
   account.user_id = user_id_1
-  aliases = ["Wenjie", "dad", "爸爸"]
+  aliases = ["Example Parent", "dad", "爸爸"]
   residence.place -> place:pl_01
   family.spouse -> person:p_02
   family.child -> person:p_03
@@ -440,19 +440,19 @@ person:p_02
   work.place -> place:pl_02
 
 person:p_03
-  profile.name = Huddy
+  profile.name = Baby Example
   profile.birth_date = ...
-  aliases = ["son", "儿子", "Huddy"]
+  aliases = ["son", "儿子", "Baby Example"]
   family.parent -> person:p_01
   family.parent -> person:p_02
 
 place:pl_01
   canonical_name = Home
   aliases = ["home", "家", "我家"]
-  address.street = 2211 Nobili Ave
-  address.city = Santa Clara
-  address.state = CA
-  address.zip = 95051
+  address.street = 123 Example Street
+  address.city = Example City
+  address.state = EX
+  address.zip = 99999
   place.since = 2022-04
 
 organization:org_01
@@ -462,8 +462,8 @@ place:pl_02
   address.city = ...
 
 person:p_04
-  profile.name = Alice
-  aliases = ["Alice"]
+  profile.name = Example Friend
+  aliases = ["Example Friend"]
   relationship.person -> person:p_01 metadata.kind = friend
   work.organization -> organization:org_02
   residence.place -> place:pl_03
@@ -474,7 +474,7 @@ person:p_04
 为了避免把所有东西都塞回一个 `user` profile，V1 建模时遵守几条简单规则：
 
 1. **Person 是人**：爸爸、妈妈、孩子、朋友、同事都是 generated `person:*`。
-2. **Place 是物理地点**：家、公司办公室、Costco 门店、学校都是 `place:*`。
+2. **Place 是物理地点**：家、公司办公室、Example Store 门店、学校都是 `place:*`。
 3. **Organization 是组织**：公司、学校、医疗机构是 `organization:*`。
 4. **Household 是 namespace/scope，不是 entity**：家庭共享 facts 放在
    `household:default` namespace；家庭关系本身用 person-to-person edge。
@@ -572,7 +572,7 @@ person:p_03 family.parent -> person:p_01
    可读主键。
 
 如果 onboarding 已经知道当前用户家庭角色，例如 dad/mom，也仍然创建 generated person id；
-角色只写 aliases/tags/metadata 或 `family.*` edge。后续用户说“我是 Wenjie / 我是爸爸”时，
+角色只写 aliases/tags/metadata 或 `family.*` edge。后续用户说“我是 Example Parent / 我是爸爸”时，
 更新同一个 `account.user_id` 对应 person，而不是新建第二个 person。
 
 ### 5.5 Fact status
@@ -588,12 +588,12 @@ KnowledgeStore 不应该简单覆盖旧事实。推荐使用状态模型：
 例如用户说：
 
 ```text
-我现在搬到 Palo Alto 了。
+我现在搬到 Previous Example City 了。
 ```
 
 系统可以：
 
-1. 将旧 home place 的 `address.city = Santa Clara` 或 `address.street = ...`
+1. 将旧 home place 的 `address.city = Example City` 或 `address.street = ...`
    标记为 `superseded`。
 2. 写入新的 home place `address.*` facts。
 3. 两条 fact 都保留 source provenance。
@@ -1095,7 +1095,7 @@ subject_hint = "我"         -> 同 self
 subject_hint = "妈妈"       -> alias/relationship 匹配到 generated person；无匹配则创建 generated person
 subject_hint = "家"         -> alias/tag 匹配到 generated home place；无匹配则创建 generated place
 subject_hint = "妈妈公司"   -> generated organization 或 place（取决于 predicate type）
-subject_hint = "Costco"     -> generated place；若多个候选，问澄清
+subject_hint = "Example Store"     -> generated place；若多个候选，问澄清
 ```
 
 `description` 用于语义召回，`tags` 用于确定性过滤/匹配。例如：
@@ -1148,7 +1148,7 @@ self -> person:p_01 preferences.temperature_unit = "fahrenheit"
 例子：
 
 ```text
-我明天从 Palo Alto 出发。
+我明天从 Previous Example City 出发。
 ```
 
 不应该立刻覆盖 home place 的 `address.*`。它可能只是临时出发地点。
@@ -1199,7 +1199,7 @@ KnowledgeStore 不应全部常驻 prompt。推荐按 query intent 选择性注�
 
 ```text
 Current user preferred temperature unit: Fahrenheit
-Home city: Santa Clara, CA
+Home city: Example City, EX
 ```
 
 取值遵循 §0 的优先级 **`KnowledgeStore > runtime metadata > config`**：优先用 knowledge 的
@@ -1221,7 +1221,7 @@ active fact;没有时回落到 runtime 的设备位置,再回落到 config 的�
 例如电话、邮箱、具体住址：
 
 1. 普通聊天不注入。
-2. 用户问“给 Alice 发邮件”时可以注入 Alice 的 email。
+2. 用户问“给 Example Friend 发邮件”时可以注入 Example Friend 的 email。
 3. 用户问“我家地址是什么”时可以注入 home address。
 4. Trace / Web UI 显示时需要考虑 redaction。
 
@@ -1234,14 +1234,14 @@ active fact;没有时回落到 runtime 的设备位置,再回落到 config 的�
 例子：
 
 ```text
-User: 我家在 Santa Clara。以后 daily briefing 里天气用华氏度就行。
+User: 我家在 Example City。以后 daily briefing 里天气用华氏度就行。
 ```
 
 KnowledgeStore：
 
 ```json
 [
-  {"namespace": "household:default", "subject": "place:pl_01", "predicate": "address.city", "value": "Santa Clara"},
+  {"namespace": "household:default", "subject": "place:pl_01", "predicate": "address.city", "value": "Example City"},
   {"namespace": "personal:<request_user_id>", "subject": "self -> person:p_01", "predicate": "preferences.temperature_unit", "value": "fahrenheit"}
 ]
 ```
@@ -1456,7 +1456,7 @@ preferences.temperature_unit
 weather query -> system.knowledge 注入
 ```
 
-目标：让“我家在 Santa Clara，以后天气用华氏度”可以被写入，并在下一次天气查询中被使用。
+目标：让“我家在 Example City，以后天气用华氏度”可以被写入，并在下一次天气查询中被使用。
 
 这个阶段只需要最小 curated predicates：
 
@@ -1531,7 +1531,7 @@ contacts / relationships / work place 可以跟在后面，不阻塞第一条可
 风险：
 
 ```text
-用户说“明天从 Palo Alto 出发”，系统误写为 home place 的 `address.city = Palo Alto`。
+用户说“明天从 Previous Example City 出发”，系统误写为 home place 的 `address.city = Previous Example City`。
 ```
 
 缓解：

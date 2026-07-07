@@ -489,7 +489,7 @@ switching 打扎实。
     "input_mode": "text",
     "output_mode": "text",
     "timezone": "America/Los_Angeles",
-    "location": "Santa Clara, CA"
+    "location": "Seattle, WA"
   }
 }
 ```

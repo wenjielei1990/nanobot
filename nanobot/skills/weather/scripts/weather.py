@@ -14,7 +14,7 @@ Commands (data layer + range):
 
 Locations: -l / --location is repeatable; every location is geocoded (cached)
 and all of them are fetched in a single Open-Meteo call. A location may carry a
-label, e.g.  -l "home=Santa Clara, CA".
+label, e.g.  -l "home=Seattle, WA".
 """
 
 from __future__ import annotations
@@ -479,7 +479,7 @@ def _add_common(parser: argparse.ArgumentParser) -> None:
         action="append",
         required=True,
         metavar='"[label=]City, Region"',
-        help="location to query; repeatable. Optional label: -l 'home=Santa Clara, CA'",
+        help="location to query; repeatable. Optional label: -l 'home=Seattle, WA'",
     )
     parser.add_argument(
         "--units",

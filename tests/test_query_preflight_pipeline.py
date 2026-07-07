@@ -539,7 +539,7 @@ def test_preflight_injects_knowledge_for_weather_turn(tmp_path: Path) -> None:
     writer = KnowledgeWriter(store)
     # A cli/user request resolves to request_user_id "cli:user".
     writer.remember_fact(
-        subject="home", key="address.city", value="Santa Clara", request_user_id="cli:user"
+        subject="home", key="address.city", value="Example City", request_user_id="cli:user"
     )
     writer.remember_fact(
         subject="self", key="preferences.temperature_unit", value="fahrenheit",
@@ -559,7 +559,7 @@ def test_preflight_injects_knowledge_for_weather_turn(tmp_path: Path) -> None:
     )
 
     system = pipeline.prepare(request=_weather_request("今天天气怎么样?")).runtime_messages[0].content
-    assert "Home city: Santa Clara" in system
+    assert "Home city: Example City" in system
     assert "Preferred temperature unit: fahrenheit" in system
 
     # A non-weather turn injects nothing.

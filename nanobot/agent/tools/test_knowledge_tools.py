@@ -46,10 +46,10 @@ async def test_remember_facts_records_multiple_explicit_facts(backend):
 
     output = await tool.execute(
         facts=[
-            {"subject": "self", "key": "family.child", "value": "Huddy"},
-            {"subject": "Huddy", "key": "family.parent", "value": "self"},
-            {"subject": "Huddy", "key": "profile.name", "value": "Huddy"},
-            {"subject": "Huddy", "key": "profile.gender", "value": "男宝宝"},
+            {"subject": "self", "key": "family.child", "value": "Baby Example"},
+            {"subject": "Baby Example", "key": "family.parent", "value": "self"},
+            {"subject": "Baby Example", "key": "profile.name", "value": "Baby Example"},
+            {"subject": "Baby Example", "key": "profile.gender", "value": "男宝宝"},
         ],
     )
     payload = json.loads(output)
@@ -72,8 +72,8 @@ async def test_remember_facts_accepts_agent_facing_json_string(backend):
     output = await tool.execute(
         facts_json=json.dumps(
             [
-                {"subject": "self", "key": "family.child", "value": "Huddy"},
-                {"subject": "Huddy", "key": "profile.gender", "value": "男宝宝"},
+                {"subject": "self", "key": "family.child", "value": "Baby Example"},
+                {"subject": "Baby Example", "key": "profile.gender", "value": "男宝宝"},
             ]
         ),
     )
@@ -105,10 +105,10 @@ async def test_remember_facts_result_inputs_follow_normalized_child_facts(backen
                 {
                     "subject": "self",
                     "key": "family.child.name",
-                    "value": "Hudson Asher Lei",
+                    "value": "Example Child Fullname",
                 },
-                {"subject": "self", "key": "family.child.nickname", "value": "Huddy"},
-                {"subject": "self", "key": "family.child.nickname", "value": "Huddie"},
+                {"subject": "self", "key": "family.child.nickname", "value": "Baby Example"},
+                {"subject": "self", "key": "family.child.nickname", "value": "Baby Ex"},
                 {"subject": "self", "key": "family.child.birth_date", "value": "--06-03"},
                 {"subject": "self", "key": "family.child.gender", "value": "male"},
             ]
@@ -136,8 +136,8 @@ async def test_remember_facts_result_inputs_follow_normalized_child_facts(backen
 
 @pytest.mark.asyncio
 async def test_search_knowledge_returns_entity_and_facts(backend):
-    backend.remember_fact(subject="home", key="address.city", value="Santa Clara")
-    backend.remember_fact(subject="home", key="address.state", value="CA")
+    backend.remember_fact(subject="home", key="address.city", value="Example City")
+    backend.remember_fact(subject="home", key="address.state", value="EX")
     tool = SearchKnowledgeTool(backend)
 
     output = await tool.execute(
@@ -150,23 +150,23 @@ async def test_search_knowledge_returns_entity_and_facts(backend):
     assert payload["status"] == "ok"
     assert payload["entities"][0]["canonical_name"] == "Home"
     assert payload["facts"][0]["predicate"] == "address.city"
-    assert payload["facts"][0]["value"] == "Santa Clara"
+    assert payload["facts"][0]["value"] == "Example City"
 
 
 @pytest.mark.asyncio
 async def test_search_knowledge_fetches_explicit_private_curated_predicate(backend):
-    backend.remember_fact(subject="Huddy", key="profile.name", value="Hudson Asher Lei")
-    backend.remember_fact(subject="Hudson Asher Lei", key="profile.nickname", value="Huddy")
+    backend.remember_fact(subject="Baby Example", key="profile.name", value="Example Child Fullname")
+    backend.remember_fact(subject="Example Child Fullname", key="profile.nickname", value="Baby Example")
     pending = backend.remember_fact(
-        subject="Hudson Asher Lei",
+        subject="Example Child Fullname",
         key="profile.birth_date",
-        value="2026-06-03",
+        value="2026-09-18",
     )
     backend.confirm_fact(confirmation_id=pending.pending_id or "")
     tool = SearchKnowledgeTool(backend)
 
     output = await tool.execute(
-        query="Huddy",
+        query="Baby Example",
         entity_type="person",
         predicates=["birthday"],
     )
@@ -174,24 +174,24 @@ async def test_search_knowledge_fetches_explicit_private_curated_predicate(backe
 
     assert payload["status"] == "ok"
     assert payload["facts"][0]["predicate"] == "profile.birth_date"
-    assert payload["facts"][0]["value"] == "2026-06-03"
+    assert payload["facts"][0]["value"] == "2026-09-18"
     assert payload["facts"][0]["sensitivity"] == "private"
 
 
 @pytest.mark.asyncio
 async def test_search_knowledge_returns_predicate_inventory_on_filter_miss(backend):
-    backend.remember_fact(subject="Huddy", key="profile.name", value="Hudson Asher Lei")
-    backend.remember_fact(subject="Hudson Asher Lei", key="profile.nickname", value="Huddy")
+    backend.remember_fact(subject="Baby Example", key="profile.name", value="Example Child Fullname")
+    backend.remember_fact(subject="Example Child Fullname", key="profile.nickname", value="Baby Example")
     pending = backend.remember_fact(
-        subject="Hudson Asher Lei",
+        subject="Example Child Fullname",
         key="profile.birth_date",
-        value="2026-06-03",
+        value="2026-09-18",
     )
     backend.confirm_fact(confirmation_id=pending.pending_id or "")
     tool = SearchKnowledgeTool(backend)
 
     output = await tool.execute(
-        query="Huddy",
+        query="Baby Example",
         entity_type="person",
         predicates=["favorite_food"],
     )

@@ -88,12 +88,12 @@ UI 只做读取和投影，不改变 transcript 记录内容。
 
 ```text
 [User]
-How is the weather tomorrow at Santa Clara?
+How is the weather tomorrow at Seattle?
 
 [Process ▸ Used tools: read_file, exec]
 
 [Assistant]
-Tomorrow in Santa Clara ...
+Tomorrow in Seattle ...
 ```
 
 ## 6. `Process` 折叠区的设计

@@ -134,7 +134,7 @@ def test_parse_memory_items_skips_missing_text():
     [
         ("圣克拉拉现在是晴天，气温80华氏度。", "current_weather"),
         ("现在是下午2点50分。", "current_time_or_date"),
-        ("The user requested the weather for Santa Clara.", "low_value_request_meta"),
+        ("The user requested the weather for Example City.", "low_value_request_meta"),
         ("用户问过现在几点钟。", "low_value_request_meta"),
         (
             "The assistant can use the weather skill to obtain current weather.",
@@ -153,7 +153,7 @@ def test_classify_memory_candidate_drops_volatile_or_process_items(
     [
         "User prefers concise spoken answers for simple questions.",
         "用户希望 daily briefing 包含每小时降水概率。",
-        "用户住在 Santa Clara, CA。",
+        "用户住在 Example City, EX。",
         # Regression: "am"/"pm" as English verb / role, not a clock — a nearby
         # current cue must not drop these durable facts.
         "I am now living in Seattle.",
@@ -269,7 +269,7 @@ async def test_compress_filters_volatile_memory_candidates_before_writing():
                 "["
                 '{"text": "圣克拉拉现在是晴天，气温80华氏度。", "citations": ["C1"]},'
                 '{"text": "现在是下午2点50分。", "citations": ["C1"]},'
-                '{"text": "The user requested the weather for Santa Clara.", "citations": ["C1"]},'
+                '{"text": "The user requested the weather for Example City.", "citations": ["C1"]},'
                 '{"text": "User prefers concise spoken answers for simple questions.", "citations": ["C1"]}'
                 "]"
             ),
@@ -301,7 +301,7 @@ async def test_compress_filters_volatile_memory_candidates_before_writing():
             "drop_reason": "current_time_or_date",
         },
         {
-            "text": "The user requested the weather for Santa Clara.",
+            "text": "The user requested the weather for Example City.",
             "citations": ["C1"],
             "drop_reason": "low_value_request_meta",
         },

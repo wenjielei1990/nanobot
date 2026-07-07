@@ -134,7 +134,7 @@ def test_context_assembler_separates_abstract_memory_and_reference(
         ),
         reference_snippets=[
             ReferenceSnippet(
-                text="昨天你和 Alice 一起吃了晚饭。",
+                text="昨天你和 Example Friend 一起吃了晚饭。",
                 source_type="transcript",
                 source_ref="u1",
                 title="user",
@@ -146,7 +146,7 @@ def test_context_assembler_separates_abstract_memory_and_reference(
     assert "# Abstract Memory" in system_prompt
     assert "# Reference" in system_prompt
     assert "prefers concise answers" in system_prompt
-    assert "Alice" in system_prompt
+    assert "Example Friend" in system_prompt
 
 
 def test_context_assembler_warns_when_hard_reference_is_missing(tmp_path: Path) -> None:

@@ -53,7 +53,7 @@ def test_upsert_generates_id_and_get_roundtrips(store):
 
 def test_search_entities_by_type_and_alias(store):
     store.upsert_entity(Entity(id="", entity_type="place", canonical_name="Home", aliases=["家"]))
-    store.upsert_entity(Entity(id="", entity_type="person", canonical_name="Alice"))
+    store.upsert_entity(Entity(id="", entity_type="person", canonical_name="Example Friend"))
 
     assert len(store.search_entities(entity_type="place")) == 1
     by_alias = store.search_entities(text="家")
@@ -65,54 +65,54 @@ def test_search_entities_defaults_to_namespace_visibility_not_owner(store):
         Entity(
             id="person:p1",
             entity_type="person",
-            canonical_name="Wenjie",
+            canonical_name="Example Parent",
             owner_user_id="user_a",
         )
     )
 
-    assert store.search_entities(text="Wenjie")
-    assert store.search_entities(text="Wenjie", owner_user_id="user_a")
-    assert not store.search_entities(text="Wenjie", owner_user_id="user_b")
+    assert store.search_entities(text="Example Parent")
+    assert store.search_entities(text="Example Parent", owner_user_id="user_a")
+    assert not store.search_entities(text="Example Parent", owner_user_id="user_b")
 
 
 # --- facts: single-valued + supersede ---------------------------------------
 
 
 def test_upsert_fact_and_get(store):
-    f = _upsert_fact(store, "place:home", "address.city", "Santa Clara", value_type="address")
+    f = _upsert_fact(store, "place:home", "address.city", "Example City", value_type="address")
     assert f.id and f.slot_key == "address.city" and f.status == "active"
     got = store.get_fact(subject_entity_id="place:home", predicate="address.city")
-    assert got.value == "Santa Clara"
+    assert got.value == "Example City"
 
 
 def test_upsert_fact_requires_existing_subject_entity(store):
     with pytest.raises(ValueError, match="subject_entity_id"):
-        store.upsert_fact(_fact("Huddy", "profile.nickname", "Huddy"))
+        store.upsert_fact(_fact("Baby Example", "profile.nickname", "Baby Example"))
 
 
 def test_upsert_fact_requires_existing_object_entity(store):
     _ensure_entities(store, "person:p1")
     with pytest.raises(ValueError, match="object_entity_id"):
         store.upsert_fact(
-            _fact("person:p1", "family.child", value_type="entity_ref", object_entity_id="Huddy")
+            _fact("person:p1", "family.child", value_type="entity_ref", object_entity_id="Baby Example")
         )
 
 
 def test_update_supersedes_prior_active(store):
-    f1 = _upsert_fact(store, "place:home", "address.city", "Santa Clara")
-    f2 = _upsert_fact(store, "place:home", "address.city", "Palo Alto")
+    f1 = _upsert_fact(store, "place:home", "address.city", "Example City")
+    f2 = _upsert_fact(store, "place:home", "address.city", "Previous Example City")
 
     assert f2.supersedes_fact_id == f1.id
-    assert store.get_fact(subject_entity_id="place:home", predicate="address.city").value == "Palo Alto"
+    assert store.get_fact(subject_entity_id="place:home", predicate="address.city").value == "Previous Example City"
 
     hist = store.history(subject_entity_id="place:home", predicate="address.city")
-    assert [h.value for h in hist] == ["Palo Alto", "Santa Clara"]
+    assert [h.value for h in hist] == ["Previous Example City", "Example City"]
     assert sum(1 for h in hist if h.status == "active") == 1  # at most one active
 
 
 def test_idempotent_write_is_noop(store):
-    f1 = _upsert_fact(store, "place:home", "address.city", "Santa Clara")
-    f2 = _upsert_fact(store, "place:home", "address.city", "Santa Clara")
+    f1 = _upsert_fact(store, "place:home", "address.city", "Example City")
+    f2 = _upsert_fact(store, "place:home", "address.city", "Example City")
     assert f2.id == f1.id
     assert len(store.history(subject_entity_id="place:home", predicate="address.city")) == 1
 
@@ -135,14 +135,14 @@ def test_multi_edge_facts_coexist(store):
 
 
 def test_multi_literal_facts_coexist(store):
-    n1 = _upsert_fact(store, "person:p1", "profile.nickname", "Huddy")
-    n2 = _upsert_fact(store, "person:p1", "profile.nickname", "Huddie")
+    n1 = _upsert_fact(store, "person:p1", "profile.nickname", "Baby Example")
+    n2 = _upsert_fact(store, "person:p1", "profile.nickname", "Baby Ex")
 
-    assert n1.slot_key == "profile.nickname:huddy"
-    assert n2.slot_key == "profile.nickname:huddie"
+    assert n1.slot_key == "profile.nickname:baby example"
+    assert n2.slot_key == "profile.nickname:baby ex"
 
     facts = store.search_facts(subject_entity_id="person:p1", predicates=["profile.nickname"])
-    assert {f.value for f in facts} == {"Huddy", "Huddie"}
+    assert {f.value for f in facts} == {"Baby Example", "Baby Ex"}
 
 
 def test_single_edge_supersedes(store):
@@ -161,12 +161,12 @@ def test_single_edge_supersedes(store):
 
 
 def test_delete_frees_slot(store):
-    f = _upsert_fact(store, "place:home", "address.city", "Santa Clara")
+    f = _upsert_fact(store, "place:home", "address.city", "Example City")
     store.delete_fact(f.id)
     assert store.get_fact(subject_entity_id="place:home", predicate="address.city") is None
     # slot is free again
-    f2 = _upsert_fact(store, "place:home", "address.city", "Palo Alto")
-    assert f2.value == "Palo Alto"
+    f2 = _upsert_fact(store, "place:home", "address.city", "Previous Example City")
+    assert f2.value == "Previous Example City"
 
 
 def test_store_migrates_legacy_baby_dob_to_profile_birth_date(tmp_path):
@@ -175,7 +175,7 @@ def test_store_migrates_legacy_baby_dob_to_profile_birth_date(tmp_path):
         store,
         "person:baby",
         "baby.dob",
-        "2026-06-03",
+        "2026-09-18",
         sensitivity="normal",
         value_type="string",
     )
@@ -190,7 +190,7 @@ def test_store_migrates_legacy_baby_dob_to_profile_birth_date(tmp_path):
         assert migrated is not None
         assert migrated.id == legacy.id
         assert migrated.slot_key == "profile.birth_date"
-        assert migrated.value == "2026-06-03"
+        assert migrated.value == "2026-09-18"
         assert migrated.value_type == "date"
         assert migrated.sensitivity == "private"
         assert store.get_fact(subject_entity_id="person:baby", predicate="baby.dob") is None
@@ -199,7 +199,7 @@ def test_store_migrates_legacy_baby_dob_to_profile_birth_date(tmp_path):
 
 
 def test_hard_delete_fact_removes_history_row(store):
-    f = _upsert_fact(store, "place:home", "address.city", "Santa Clara")
+    f = _upsert_fact(store, "place:home", "address.city", "Example City")
 
     assert store.hard_delete_fact(f.id) is True
 
@@ -210,9 +210,9 @@ def test_hard_delete_fact_removes_history_row(store):
 
 def test_hard_delete_entity_removes_attached_facts(store):
     home = store.upsert_entity(Entity(id="", entity_type="place", canonical_name="Home"))
-    child = store.upsert_entity(Entity(id="", entity_type="person", canonical_name="Huddy"))
-    other = store.upsert_entity(Entity(id="", entity_type="person", canonical_name="Alice"))
-    outgoing = store.upsert_fact(_fact(home.id, "address.city", "Santa Clara"))
+    child = store.upsert_entity(Entity(id="", entity_type="person", canonical_name="Baby Example"))
+    other = store.upsert_entity(Entity(id="", entity_type="person", canonical_name="Example Friend"))
+    outgoing = store.upsert_fact(_fact(home.id, "address.city", "Example City"))
     incoming = store.upsert_fact(
         _fact(
             other.id,
@@ -221,8 +221,8 @@ def test_hard_delete_entity_removes_attached_facts(store):
             object_entity_id=child.id,
         )
     )
-    untouched = store.upsert_fact(_fact(other.id, "profile.name", "Alice"))
-    store.upsert_fact(_fact(child.id, "profile.name", "Huddy"))
+    untouched = store.upsert_fact(_fact(other.id, "profile.name", "Example Friend"))
+    store.upsert_fact(_fact(child.id, "profile.name", "Baby Example"))
 
     home_counts = store.hard_delete_entity(home.id)
     child_counts = store.hard_delete_entity(child.id)
@@ -238,7 +238,7 @@ def test_hard_delete_entity_removes_attached_facts(store):
 
 
 def test_search_excludes_sensitive_by_default(store):
-    _upsert_fact(store, "place:home", "address.city", "Santa Clara", sensitivity="normal")
+    _upsert_fact(store, "place:home", "address.city", "Example City", sensitivity="normal")
     _upsert_fact(store, "place:home", "address.street", "1 Main St", sensitivity="private")
 
     public = store.search_facts(subject_entity_id="place:home")
@@ -302,4 +302,4 @@ def test_derive_slot_key_by_cardinality():
     assert derive_slot_key("address.city", None) == "address.city"  # single_property
     assert derive_slot_key("work.place", "place:w1") == "work.place"  # single_edge
     assert derive_slot_key("family.child", "person:c1") == "family.child:person:c1"  # multi_edge
-    assert derive_slot_key("profile.nickname", None, "Huddy") == "profile.nickname:huddy"
+    assert derive_slot_key("profile.nickname", None, "Baby Example") == "profile.nickname:baby example"

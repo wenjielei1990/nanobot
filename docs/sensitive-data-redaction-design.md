@@ -69,7 +69,7 @@ SensitiveTextRedactor
 
 ```json
 {
-  "text": "Huddy's birthday is [PRIVATE_DATE]",
+  "text": "Baby Example's birthday is [PRIVATE_DATE]",
   "findings": [
     {"kind": "birth_date", "label": "PRIVATE_DATE", "sensitivity": "private"}
   ]
@@ -89,7 +89,7 @@ V1 redactor 可以先支持：
 当前 turn 中，如果用户明确要求使用敏感值完成任务，provider 可能需要看到该值。例如：
 
 - “我的 SSN 是 X，帮我填这个表”
-- “Huddy 的生日是什么？”
+- “Baby Example 的生日是什么？”
 
 当前 turn 的 prompt 可以包含必要敏感值，但应该避免把无关敏感值一起注入。
 
@@ -129,7 +129,7 @@ memory compression 也必须使用 redacted view，而不是 raw transcript。
 
 - compression input 使用 redacted `compression_messages`。
 - private/secret 值不进入 compressor prompt。
-- compressor 可以提取稳定事实的存在，例如“Huddy has a recorded birth date”，但不能写出具体 private value，除非 policy 明确允许。
+- compressor 可以提取稳定事实的存在，例如“Baby Example has a recorded birth date”，但不能写出具体 private value，除非 policy 明确允许。
 - 对 private/secret fact，应优先由 knowledge store 保存结构化值，而不是写入 L2 abstract memory。
 
 ### 4. Long-Term Memory Writes
@@ -143,9 +143,9 @@ memory backend 和 knowledge backend 分工：
 例子：
 
 ```text
-允许：The user has a baby named Hudson Asher Lei.
-谨慎：Huddy has a recorded birth date.
-不允许默认写入：Huddy was born on 2026-06-03.
+允许：The user has a baby named Example Child Fullname.
+谨慎：Baby Example has a recorded birth date.
+不允许默认写入：Baby Example was born on 2026-09-18.
 ```
 
 ### 5. Trace / Debug

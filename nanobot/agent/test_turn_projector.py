@@ -63,7 +63,7 @@ def test_skill_script_exec_command_is_omitted_from_prompt_projection() -> None:
     projector = DeterministicTurnProjector()
     command = (
         "python3 /repo/nanobot/skills/weather/scripts/weather.py brief "
-        '-l "Santa Clara, CA" --timezone America/Los_Angeles'
+        '-l "Example City, EX" --timezone America/Los_Angeles'
     )
     turn = [
         {"role": "user", "content": "weather?"},
@@ -85,7 +85,7 @@ def test_search_knowledge_predicate_inventory_is_preserved_without_values() -> N
     projector = DeterministicTurnProjector()
     result = {
         "status": "predicate_not_found",
-        "entities": [{"canonical_name": "Hudson Asher Lei"}],
+        "entities": [{"canonical_name": "Example Child Fullname"}],
         "facts": [],
         "requested_predicates": ["favorite_food"],
         "resolved_predicates": ["favorite_food"],
@@ -103,14 +103,14 @@ def test_search_knowledge_predicate_inventory_is_preserved_without_values() -> N
                 "count": 2,
             },
         ],
-        "debug_value_that_must_not_leak": "2026-06-03",
+        "debug_value_that_must_not_leak": "2026-09-18",
     }
     turn = [
-        {"role": "user", "content": "Huddy likes what?"},
+        {"role": "user", "content": "Baby Example likes what?"},
         _assistant_tool_call(
             "call-1",
             "search_knowledge",
-            {"query": "Huddy", "predicates": ["favorite_food"]},
+            {"query": "Baby Example", "predicates": ["favorite_food"]},
         ),
         _tool_result("call-1", "search_knowledge", json.dumps(result)),
         {"role": "assistant", "content": "I do not know."},
@@ -127,18 +127,18 @@ def test_search_knowledge_predicate_inventory_is_preserved_without_values() -> N
         assert "profile.birth_date(date, private, count=1)" in text
         assert "profile.nickname(string, normal, count=2)" in text
         assert "favorite_food" in text
-        assert "2026-06-03" not in text
+        assert "2026-09-18" not in text
 
 
 def test_search_knowledge_success_keeps_predicates_without_values() -> None:
     projector = DeterministicTurnProjector()
     result = {
         "status": "ok",
-        "entities": [{"canonical_name": "Hudson Asher Lei"}],
+        "entities": [{"canonical_name": "Example Child Fullname"}],
         "facts": [
             {
                 "predicate": "profile.birth_date",
-                "value": "2026-06-03",
+                "value": "2026-09-18",
                 "value_type": "date",
                 "sensitivity": "private",
             },
@@ -148,17 +148,17 @@ def test_search_knowledge_success_keeps_predicates_without_values() -> None:
                 "value_type": "string",
                 "sensitivity": "normal",
             },
-            {
-                "predicate": "profile.nickname",
-                "value": "Huddie",
-                "value_type": "string",
-                "sensitivity": "normal",
-            },
+                {
+                    "predicate": "profile.nickname",
+                    "value": "Example Nickname Alt",
+                    "value_type": "string",
+                    "sensitivity": "normal",
+                },
         ],
     }
     turn = [
-        {"role": "user", "content": "Huddy profile?"},
-        _assistant_tool_call("call-1", "search_knowledge", {"query": "Huddy"}),
+        {"role": "user", "content": "Baby Example profile?"},
+        _assistant_tool_call("call-1", "search_knowledge", {"query": "Baby Example"}),
         _tool_result("call-1", "search_knowledge", json.dumps(result)),
         {"role": "assistant", "content": "I found the profile."},
     ]
@@ -173,9 +173,9 @@ def test_search_knowledge_success_keeps_predicates_without_values() -> None:
         assert "search_knowledge ok" in text
         assert "profile.birth_date(date, private, count=1)" in text
         assert "profile.nickname(string, normal, count=2)" in text
-        assert "2026-06-03" not in text
+        assert "2026-09-18" not in text
         assert "Little Bear" not in text
-        assert "Huddie" not in text
+        assert "Example Nickname Alt" not in text
 
 
 def test_failed_generic_tool_keeps_error_preview_in_history() -> None:

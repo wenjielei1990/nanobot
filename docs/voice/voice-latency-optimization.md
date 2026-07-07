@@ -653,7 +653,7 @@ assistant chars:
 现在几点钟
 现在天气怎么样
 明天下午四点提醒我去 Costco
-帮我发一封 email 给 Wenjie
+帮我发一封 email 给 Example Parent
 ```
 
 ## 结论

@@ -48,7 +48,7 @@ class Entity:
 
     id: str
     entity_type: str  # person | place | organization | custom
-    canonical_name: str = ""  # display name, e.g. "Wenjie Lei", "Home"
+    canonical_name: str = ""  # display name, e.g. "Example Parent", "Home"
     aliases: list[str] = field(default_factory=list)  # match keys: ["dad", "爸爸"]
     description: str = ""
     tags: list[str] = field(default_factory=list)
@@ -78,7 +78,7 @@ class Fact:
     Property fact (``object_entity_id`` is None) — a literal attribute::
 
         subject . predicate = value
-        place:abc123 . address.city = "Santa Clara"
+        place:abc123 . address.city = "Example City"
 
     Edge fact (``object_entity_id`` set) — a link to another entity::
 
@@ -92,7 +92,7 @@ class Fact:
     # Canonical semantic key (e.g. "address.city", "residence.place"). The single
     # source of truth for matching; the LLM-supplied key is resolved to this.
     predicate: str
-    # Literal value for a PROPERTY fact ("Santa Clara", "fahrenheit", a list).
+    # Literal value for a PROPERTY fact ("Example City", "fahrenheit", a list).
     # Left None for an edge fact (the payload is the object instead).
     value: Any = None
     value_type: str = "string"  # string | number | address | date | entity_ref | json | ...

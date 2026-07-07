@@ -184,7 +184,7 @@ def test_load_knowledge_payload_returns_entities_and_public_facts(tmp_path: Path
     store = KnowledgeStore(db_path)
     try:
         backend = KnowledgeBackend(store)
-        backend.remember_fact(subject="home", key="address.city", value="Santa Clara")
+        backend.remember_fact(subject="home", key="address.city", value="Example City")
         pending = backend.remember_fact(
             subject="home", key="address.street", value="1 Infinite Loop"
         )
@@ -234,7 +234,7 @@ def test_load_knowledge_payload_separates_edge_labels_from_entity_ids(
     store = KnowledgeStore(db_path)
     try:
         backend = KnowledgeBackend(store)
-        backend.remember_fact(subject="self", key="family.child", value="Huddy")
+        backend.remember_fact(subject="self", key="family.child", value="Baby Example")
     finally:
         store.close()
 
@@ -247,8 +247,8 @@ def test_load_knowledge_payload_separates_edge_labels_from_entity_ids(
     assert family_fact["value_type"] == "entity_ref"
     assert family_fact["subject_entity_id"].startswith("person:")
     assert family_fact["object_entity_id"].startswith("person:")
-    assert family_fact["object_label"] == "Huddy"
-    assert family_fact["object_name"] == "Huddy"
+    assert family_fact["object_label"] == "Baby Example"
+    assert family_fact["object_name"] == "Baby Example"
 
 
 def test_load_knowledge_payload_sorts_knowledge_rows_newest_first(
@@ -270,15 +270,15 @@ def test_load_knowledge_payload_sorts_knowledge_rows_newest_first(
     store = KnowledgeStore(db_path)
     try:
         backend = KnowledgeBackend(store)
-        backend.remember_fact(subject="home", key="address.city", value="Santa Clara")
-        backend.remember_fact(subject="Huddy", key="profile.name", value="Huddy")
+        backend.remember_fact(subject="home", key="address.city", value="Example City")
+        backend.remember_fact(subject="Baby Example", key="profile.name", value="Baby Example")
         store._conn.execute(
             "UPDATE knowledge_entities SET updated_at = ? WHERE canonical_name = ?",
             ("2026-01-01T00:00:00+00:00", "Home"),
         )
         store._conn.execute(
             "UPDATE knowledge_entities SET updated_at = ? WHERE canonical_name = ?",
-            ("2026-01-02T00:00:00+00:00", "Huddy"),
+            ("2026-01-02T00:00:00+00:00", "Baby Example"),
         )
         store._conn.execute(
             "UPDATE knowledge_facts SET updated_at = ? WHERE predicate = ?",
@@ -295,7 +295,7 @@ def test_load_knowledge_payload_sorts_knowledge_rows_newest_first(
     payload = load_knowledge_payload(config_path=config_path)
 
     assert [entity["canonical_name"] for entity in payload["entities"]] == [
-        "Huddy",
+        "Baby Example",
         "Home",
     ]
     assert [fact["predicate"] for fact in payload["facts"]] == [
@@ -350,11 +350,11 @@ def test_hard_delete_knowledge_entity_payload_cascades_attached_facts(
         backend = KnowledgeBackend(store)
         backend.remember_facts(
             facts=[
-                {"subject": "self", "key": "family.child.name", "value": "Huddy"},
-                {"subject": "Huddy", "key": "profile.gender", "value": "male"},
+                {"subject": "self", "key": "family.child.name", "value": "Baby Example"},
+                {"subject": "Baby Example", "key": "profile.gender", "value": "male"},
             ]
         )
-        child = backend.search_entities(query="Huddy", entity_types=["person"])[0]
+        child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
     finally:
         store.close()
 
@@ -389,7 +389,7 @@ def test_hard_delete_knowledge_fact_payload_removes_one_fact(
     store = KnowledgeStore(db_path)
     try:
         backend = KnowledgeBackend(store)
-        backend.remember_fact(subject="home", key="address.city", value="Santa Clara")
+        backend.remember_fact(subject="home", key="address.city", value="Example City")
         fact = backend.list_facts(
             subject="home",
             predicates=["address.city"],
@@ -411,7 +411,7 @@ def test_load_sessions_payload_lists_sessions(tmp_path: Path) -> None:
         "ws:chat-1",
         [
             [
-                {"role": "user", "content": "How is the weather today at Santa Clara?"},
+                {"role": "user", "content": "How is the weather today at Example City?"},
                 {"role": "assistant", "content": "Sunny and mild."},
             ]
         ],

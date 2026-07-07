@@ -7,29 +7,29 @@ from nanobot.knowledge.fact_normalizer import normalize_facts
 
 def test_normalize_child_compound_facts_to_edge_and_profile_facts():
     facts = [
-        {"subject": "self", "key": "family.child.name", "value": "Hudson Asher Lei"},
-        {"subject": "self", "key": "family.child.nickname", "value": "Huddy"},
+        {"subject": "self", "key": "family.child.name", "value": "Example Child Fullname"},
+        {"subject": "self", "key": "family.child.nickname", "value": "Baby Example"},
         {"subject": "self", "key": "family.child.gender", "value": "male"},
     ]
 
     assert normalize_facts(facts) == [
-        {"subject": "self", "key": "family.child", "value": "Hudson Asher Lei"},
-        {"subject": "Hudson Asher Lei", "key": "profile.name", "value": "Hudson Asher Lei"},
-        {"subject": "Hudson Asher Lei", "key": "profile.nickname", "value": "Huddy"},
-        {"subject": "Hudson Asher Lei", "key": "profile.gender", "value": "male"},
+        {"subject": "self", "key": "family.child", "value": "Example Child Fullname"},
+        {"subject": "Example Child Fullname", "key": "profile.name", "value": "Example Child Fullname"},
+        {"subject": "Example Child Fullname", "key": "profile.nickname", "value": "Baby Example"},
+        {"subject": "Example Child Fullname", "key": "profile.gender", "value": "male"},
     ]
 
 
 def test_normalize_spouse_compound_facts_to_person_entity():
     facts = [
-        {"subject": "self", "key": "family.spouse.name", "value": "Alice"},
+        {"subject": "self", "key": "family.spouse.name", "value": "Example Friend"},
         {"subject": "self", "key": "family.spouse.nickname", "value": "Ali"},
     ]
 
     assert normalize_facts(facts) == [
-        {"subject": "self", "key": "family.spouse", "value": "Alice"},
-        {"subject": "Alice", "key": "profile.name", "value": "Alice"},
-        {"subject": "Alice", "key": "profile.nickname", "value": "Ali"},
+        {"subject": "self", "key": "family.spouse", "value": "Example Friend"},
+        {"subject": "Example Friend", "key": "profile.name", "value": "Example Friend"},
+        {"subject": "Example Friend", "key": "profile.nickname", "value": "Ali"},
     ]
 
 
@@ -54,11 +54,11 @@ def test_normalize_keeps_compound_fact_without_entity_identity():
 
 def test_normalize_does_not_duplicate_existing_edge():
     facts = [
-        {"subject": "self", "key": "family.child", "value": "Huddy"},
-        {"subject": "self", "key": "family.child.nickname", "value": "Huddy"},
+        {"subject": "self", "key": "family.child", "value": "Baby Example"},
+        {"subject": "self", "key": "family.child.nickname", "value": "Baby Example"},
     ]
 
     assert normalize_facts(facts) == [
-        {"subject": "self", "key": "family.child", "value": "Huddy"},
-        {"subject": "Huddy", "key": "profile.nickname", "value": "Huddy"},
+        {"subject": "self", "key": "family.child", "value": "Baby Example"},
+        {"subject": "Baby Example", "key": "profile.nickname", "value": "Baby Example"},
     ]
