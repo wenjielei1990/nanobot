@@ -316,7 +316,17 @@ class LiteLLMProvider(LLMProvider):
 
     def _parse_response(self, response: Any) -> LLMResponse:
         """Parse LiteLLM response into our standard format."""
-        choice = response.choices[0]
+        choices = getattr(response, "choices", None) or []
+        if not choices:
+            usage = usage_to_dict(getattr(response, "usage", None))
+            return LLMResponse(
+                content="Error calling LLM: provider returned no choices",
+                finish_reason="error",
+                usage=usage,
+                usage_normalized=normalize_usage(usage),
+            )
+
+        choice = choices[0]
         message = choice.message
         content = message.content
         finish_reason = choice.finish_reason
@@ -324,7 +334,7 @@ class LiteLLMProvider(LLMProvider):
         # Some providers (e.g. GitHub Copilot) split content and tool_calls
         # across multiple choices. Merge them so tool_calls are not lost.
         raw_tool_calls = []
-        for ch in response.choices:
+        for ch in choices:
             msg = ch.message
             if hasattr(msg, "tool_calls") and msg.tool_calls:
                 raw_tool_calls.extend(msg.tool_calls)
@@ -333,10 +343,10 @@ class LiteLLMProvider(LLMProvider):
             if not content and msg.content:
                 content = msg.content
 
-        if len(response.choices) > 1:
+        if len(choices) > 1:
             logger.debug(
                 "LiteLLM response has {} choices, merged {} tool_calls",
-                len(response.choices),
+                len(choices),
                 len(raw_tool_calls),
             )
 

@@ -15,6 +15,8 @@ from nanobot.knowledge.store import KnowledgeStore
 from nanobot.webui_server import (
     MAX_UPLOAD_BYTES,
     delete_session_payload,
+    hard_delete_knowledge_entity_payload,
+    hard_delete_knowledge_fact_payload,
     load_compression_trace_detail_payload,
     load_compression_traces_payload,
     load_knowledge_payload,
@@ -285,6 +287,81 @@ def test_load_knowledge_payload_does_not_create_missing_database(
     assert payload["db_exists"] is False
     assert payload["counts"] == {"entities": 0, "facts": 0}
     assert not db_path.exists()
+
+
+def test_hard_delete_knowledge_entity_payload_cascades_attached_facts(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "config.json"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db_path = tmp_path / "knowledge.db"
+    config_path.write_text(
+        json.dumps(
+            {
+                "agents": {"defaults": {"workspace": str(workspace)}},
+                "knowledge": {"enabled": True, "dbPath": str(db_path)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = KnowledgeStore(db_path)
+    try:
+        backend = KnowledgeBackend(store)
+        backend.remember_facts(
+            facts=[
+                {"subject": "self", "key": "family.child.name", "value": "Huddy"},
+                {"subject": "Huddy", "key": "profile.gender", "value": "male"},
+            ]
+        )
+        child = backend.search_entities(query="Huddy", entity_types=["person"])[0]
+    finally:
+        store.close()
+
+    result = hard_delete_knowledge_entity_payload(
+        child.entity_id,
+        config_path=config_path,
+    )
+    payload = load_knowledge_payload(config_path=config_path, include_sensitive=True)
+
+    assert result["deleted"] is True
+    assert result["counts"] == {"entities": 1, "facts": 3}
+    assert payload["counts"] == {"entities": 1, "facts": 1}
+    assert [fact["predicate"] for fact in payload["facts"]] == ["account.user_id"]
+
+
+def test_hard_delete_knowledge_fact_payload_removes_one_fact(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "config.json"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db_path = tmp_path / "knowledge.db"
+    config_path.write_text(
+        json.dumps(
+            {
+                "agents": {"defaults": {"workspace": str(workspace)}},
+                "knowledge": {"enabled": True, "dbPath": str(db_path)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = KnowledgeStore(db_path)
+    try:
+        backend = KnowledgeBackend(store)
+        backend.remember_fact(subject="home", key="address.city", value="Santa Clara")
+        fact = backend.list_facts(
+            subject="home",
+            predicates=["address.city"],
+        )[0]
+    finally:
+        store.close()
+
+    result = hard_delete_knowledge_fact_payload(fact.fact_id, config_path=config_path)
+    payload = load_knowledge_payload(config_path=config_path, include_sensitive=True)
+
+    assert result["deleted"] is True
+    assert payload["counts"] == {"entities": 1, "facts": 0}
 
 
 def test_load_sessions_payload_lists_sessions(tmp_path: Path) -> None:

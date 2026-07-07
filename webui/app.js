@@ -2544,6 +2544,55 @@ function createKnowledgeCardField(label, value) {
   return row;
 }
 
+async function hardDeleteKnowledgeItem(type, item) {
+  const isFact = type === "fact";
+  const id = isFact ? item?.fact_id : item?.entity_id;
+  if (!id) {
+    return;
+  }
+  const label = isFact
+    ? `${item.subject_name || item.subject_entity_id || "Fact"} · ${item.predicate || ""}`
+    : item.canonical_name || item.entity_id || "Entity";
+  const prompt = isFact
+    ? `Hard delete this fact?\n\n${label}\n\nThis physically removes the row from the local knowledge database.`
+    : `Hard delete this entity?\n\n${label}\n\nThis also physically removes every fact where this entity is the subject or object.`;
+  if (!window.confirm(prompt)) {
+    return;
+  }
+
+  const endpoint = isFact
+    ? "/debug/knowledge/delete_fact"
+    : "/debug/knowledge/delete_entity";
+  const body = isFact ? { fact_id: id } : { entity_id: id };
+  setKnowledgeStatus("connecting", "Deleting...");
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers: {
+        Accept: "application/json",
+        "Content-Type": "application/json",
+      },
+      cache: "no-store",
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to delete knowledge item (${response.status})`);
+    }
+    const result = await response.json();
+    state.knowledgeSelection = {
+      entityId: isFact ? state.knowledgeSelection?.entityId || null : null,
+      factId: isFact ? null : state.knowledgeSelection?.factId || null,
+    };
+    await loadKnowledge();
+    setKnowledgeStatus(
+      "connected",
+      result.deleted ? "Deleted" : "No matching knowledge row",
+    );
+  } catch (error) {
+    setKnowledgeStatus("disconnected", error.message || "Failed to delete knowledge item.");
+  }
+}
+
 function renderKnowledgeDetailCard(selected) {
   if (!selected) {
     return null;
@@ -2604,6 +2653,23 @@ function renderKnowledgeDetailCard(selected) {
   titleWrap.appendChild(subtitleEl);
   header.appendChild(titleWrap);
 
+  const actions = document.createElement("div");
+  actions.className = "knowledge-detail-actions";
+
+  const deleteBtn = document.createElement("button");
+  deleteBtn.type = "button";
+  deleteBtn.className = "button button-danger";
+  deleteBtn.textContent = "Hard delete";
+  deleteBtn.title = isFact
+    ? "Permanently delete this fact row from the local knowledge database."
+    : "Permanently delete this entity and every attached fact from the local knowledge database.";
+  deleteBtn.addEventListener("click", () => {
+    hardDeleteKnowledgeItem(type, item).catch((error) => {
+      setKnowledgeStatus("disconnected", error.message || "Failed to delete knowledge item.");
+    });
+  });
+  actions.appendChild(deleteBtn);
+
   const clearBtn = document.createElement("button");
   clearBtn.type = "button";
   clearBtn.className = "button button-subtle";
@@ -2616,7 +2682,8 @@ function renderKnowledgeDetailCard(selected) {
     };
     renderKnowledgeView();
   });
-  header.appendChild(clearBtn);
+  actions.appendChild(clearBtn);
+  header.appendChild(actions);
   card.appendChild(header);
 
   const grid = document.createElement("div");
@@ -2727,7 +2794,7 @@ function renderKnowledgeView() {
   const note = document.createElement("p");
   note.className = "settings-note";
   note.textContent = payload.include_sensitive
-    ? "Showing active facts including private/secret facts. This panel is local and read-only."
+    ? "Showing active facts including private/secret facts. Hard delete is for local debug cleanup only."
     : "Showing active public/normal facts. Click any row to inspect details inside its section.";
   elements.knowledgeContent.appendChild(note);
 

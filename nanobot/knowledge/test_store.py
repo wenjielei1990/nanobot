@@ -104,6 +104,17 @@ def test_multi_edge_facts_coexist(store):
     assert {f.object_entity_id for f in facts} == {"person:c1", "person:c2"}
 
 
+def test_multi_literal_facts_coexist(store):
+    n1 = store.upsert_fact(_fact("person:p1", "profile.nickname", "Huddy"))
+    n2 = store.upsert_fact(_fact("person:p1", "profile.nickname", "Huddie"))
+
+    assert n1.slot_key == "profile.nickname:huddy"
+    assert n2.slot_key == "profile.nickname:huddie"
+
+    facts = store.search_facts(subject_entity_id="person:p1", predicates=["profile.nickname"])
+    assert {f.value for f in facts} == {"Huddy", "Huddie"}
+
+
 def test_single_edge_supersedes(store):
     a = store.upsert_fact(
         _fact("person:mom", "work.place", value_type="entity_ref", object_entity_id="place:w1")
@@ -126,6 +137,75 @@ def test_delete_frees_slot(store):
     # slot is free again
     f2 = store.upsert_fact(_fact("place:home", "address.city", "Palo Alto"))
     assert f2.value == "Palo Alto"
+
+
+def test_store_migrates_legacy_baby_dob_to_profile_birth_date(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    legacy = store.upsert_fact(
+        _fact(
+            "person:baby",
+            "baby.dob",
+            "2026-06-03",
+            sensitivity="normal",
+            value_type="string",
+        )
+    )
+    store.close()
+
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        migrated = store.get_fact(
+            subject_entity_id="person:baby",
+            predicate="profile.birth_date",
+        )
+        assert migrated is not None
+        assert migrated.id == legacy.id
+        assert migrated.slot_key == "profile.birth_date"
+        assert migrated.value == "2026-06-03"
+        assert migrated.value_type == "date"
+        assert migrated.sensitivity == "private"
+        assert store.get_fact(subject_entity_id="person:baby", predicate="baby.dob") is None
+    finally:
+        store.close()
+
+
+def test_hard_delete_fact_removes_history_row(store):
+    f = store.upsert_fact(_fact("place:home", "address.city", "Santa Clara"))
+
+    assert store.hard_delete_fact(f.id) is True
+
+    assert store.get_fact(subject_entity_id="place:home", predicate="address.city") is None
+    assert store.history(subject_entity_id="place:home", predicate="address.city") == []
+    assert store.hard_delete_fact(f.id) is False
+
+
+def test_hard_delete_entity_removes_attached_facts(store):
+    home = store.upsert_entity(Entity(id="", entity_type="place", canonical_name="Home"))
+    child = store.upsert_entity(Entity(id="", entity_type="person", canonical_name="Huddy"))
+    other = store.upsert_entity(Entity(id="", entity_type="person", canonical_name="Alice"))
+    outgoing = store.upsert_fact(_fact(home.id, "address.city", "Santa Clara"))
+    incoming = store.upsert_fact(
+        _fact(
+            other.id,
+            "family.child",
+            value_type="entity_ref",
+            object_entity_id=child.id,
+        )
+    )
+    untouched = store.upsert_fact(_fact(other.id, "profile.name", "Alice"))
+    store.upsert_fact(_fact(child.id, "profile.name", "Huddy"))
+
+    home_counts = store.hard_delete_entity(home.id)
+    child_counts = store.hard_delete_entity(child.id)
+
+    assert home_counts == {"entities": 1, "facts": 1}
+    assert child_counts == {"entities": 1, "facts": 2}
+    assert store.get_entity(home.id) is None
+    assert store.get_entity(child.id) is None
+    assert {f.id for f in store.search_facts(include_sensitive=True)} == {untouched.id}
+    assert outgoing.id not in {f.id for f in store.search_facts(include_sensitive=True)}
+    assert incoming.id not in {f.id for f in store.search_facts(include_sensitive=True)}
+    assert store.get_entity(other.id) is not None
 
 
 def test_search_excludes_sensitive_by_default(store):
@@ -190,3 +270,4 @@ def test_derive_slot_key_by_cardinality():
     assert derive_slot_key("address.city", None) == "address.city"  # single_property
     assert derive_slot_key("work.place", "place:w1") == "work.place"  # single_edge
     assert derive_slot_key("family.child", "person:c1") == "family.child:person:c1"  # multi_edge
+    assert derive_slot_key("profile.nickname", None, "Huddy") == "profile.nickname:huddy"

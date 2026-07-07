@@ -68,6 +68,44 @@ def test_profile_gender_normalizes_chinese_baby_phrase(writer):
     assert res.fact.subject_entity_id.startswith("person:")
 
 
+def test_profile_nickname_is_searchable_as_entity_alias(writer):
+    writer.remember_fact(subject="Hudson Asher Lei", key="profile.name", value="Hudson Asher Lei")
+    res = writer.remember_fact(
+        subject="Hudson Asher Lei",
+        key="profile.nickname",
+        value="Huddy",
+    )
+
+    assert res.status == "written"
+    entity = writer._store.get_entity(res.fact.subject_entity_id)
+    assert entity.canonical_name == "Hudson Asher Lei"
+    assert "Huddy" in entity.aliases
+
+
+def test_profile_birth_date_requires_full_year(writer):
+    partial = writer.remember_fact(
+        subject="Hudson Asher Lei",
+        key="profile.birth_date",
+        value="--06-03",
+    )
+    full = writer.remember_fact(
+        subject="Hudson Asher Lei",
+        key="profile.birth_date",
+        value="2024/06/03",
+    )
+
+    assert partial.status == "needs_clarification"
+    assert full.status == "needs_confirmation"
+    assert full.value == "2024-06-03"
+
+
+def test_unknown_entity_compound_key_needs_clarification(writer):
+    res = writer.remember_fact(subject="self", key="family.child.favorite_food", value="milk")
+
+    assert res.status == "needs_clarification"
+    assert "compound entity fact" in res.message
+
+
 # --- confirmation for sensitive facts ---------------------------------------
 
 

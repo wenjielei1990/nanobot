@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
+from datetime import date
 from typing import Callable
 
 # Cardinality: how many active facts a (subject, predicate) may hold at once.
@@ -72,6 +73,20 @@ def _norm_strip(raw: str) -> str | None:
     return v or None
 
 
+def _norm_iso_date(raw: str) -> str | None:
+    """Normalize full dates to YYYY-MM-DD; reject partial dates without a year."""
+    text = raw.strip()
+    match = re.fullmatch(r"(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})", text)
+    if not match:
+        return None
+    year, month, day = (int(part) for part in match.groups())
+    try:
+        parsed = date(year, month, day)
+    except ValueError:
+        return None
+    return parsed.isoformat()
+
+
 def _norm_passthrough(raw: str) -> str | None:
     # Edge predicates carry the target in object_entity_id; value is unused.
     return raw.strip() if isinstance(raw, str) else raw
@@ -102,6 +117,10 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
     ),
     "profile.birth_date": _spec(
         "profile.birth_date", "date", SINGLE_PROPERTY, "private",
+        normalize=_norm_iso_date, subject_types=("person",),
+    ),
+    "profile.nickname": _spec(
+        "profile.nickname", "string", MULTI_LITERAL, "normal",
         subject_types=("person",),
     ),
     "profile.gender": _spec(
@@ -151,13 +170,31 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
     ),
 }
 
+# Legacy stored predicates from early knowledge-store experiments. These are
+# migrated on store open so persisted rows use canonical full names.
+LEGACY_STORED_PREDICATE_MIGRATIONS = {
+    "baby.dob": "profile.birth_date",
+    "baby.birthdate": "profile.birth_date",
+    "baby.birthday": "profile.birth_date",
+}
+
 # A few non-dotted phrasings the agent might use, mapped to canonical predicates.
 _PREDICATE_ALIASES = {
     "name": "profile.name",
     "birthday": "profile.birth_date",
+    "birthdate": "profile.birth_date",
     "birth date": "profile.birth_date",
+    "date of birth": "profile.birth_date",
+    "生日": "profile.birth_date",
+    # Deprecated input aliases only: never store these as predicates.
+    "dob": "profile.birth_date",
+    "profile.dob": "profile.birth_date",
+    "baby.dob": "profile.birth_date",
     "gender": "profile.gender",
     "sex": "profile.gender",
+    "nickname": "profile.nickname",
+    "nick name": "profile.nickname",
+    "小名": "profile.nickname",
     "timezone": "profile.timezone",
     "city": "address.city",
     "state": "address.state",
@@ -210,7 +247,15 @@ def cardinality_of(predicate: str) -> str:
     return spec.cardinality if spec else SINGLE_PROPERTY
 
 
-def derive_slot_key(predicate: str, object_entity_id: str | None) -> str:
+def _literal_slot_value(value: object) -> str:
+    return re.sub(r"\s+", " ", str(value).strip().lower())
+
+
+def derive_slot_key(
+    predicate: str,
+    object_entity_id: str | None,
+    value: object | None = None,
+) -> str:
     """Derive the uniqueness slot from the predicate's cardinality.
 
     single_* → one active per (subject, predicate); multi_edge → one active per
@@ -219,5 +264,6 @@ def derive_slot_key(predicate: str, object_entity_id: str | None) -> str:
     cardinality = cardinality_of(predicate)
     if cardinality == MULTI_EDGE and object_entity_id is not None:
         return f"{predicate}:{object_entity_id}"
-    # multi_literal is future work; treat as single for V1.
+    if cardinality == MULTI_LITERAL:
+        return f"{predicate}:{_literal_slot_value(value)}"
     return predicate

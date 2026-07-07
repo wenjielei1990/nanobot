@@ -10,6 +10,7 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass
 from typing import Any
 
+from nanobot.knowledge.fact_normalizer import normalize_facts
 from nanobot.knowledge.models import DEFAULT_NAMESPACE, DEFAULT_USER, Entity, Fact
 from nanobot.knowledge.predicates import resolve_predicate
 from nanobot.knowledge.resolver import EntityResolver
@@ -109,7 +110,7 @@ class KnowledgeBackend:
     ) -> list[WriteResult]:
         """Write several durable facts through the same normalization pipeline."""
         results: list[WriteResult] = []
-        for fact in facts[: max(limit, 1)]:
+        for fact in normalize_facts(facts)[: max(limit, 1)]:
             results.append(
                 self.remember_fact(
                     subject=str(fact.get("subject", "")),
@@ -122,6 +123,11 @@ class KnowledgeBackend:
             )
         return results
 
+    @staticmethod
+    def normalize_facts(facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Compatibility wrapper around the knowledge fact normalizer."""
+        return normalize_facts(facts)
+
     def confirm_fact(
         self,
         *,
@@ -133,6 +139,14 @@ class KnowledgeBackend:
             confirmation_id,
             request_user_id=request_user_id,
         )
+
+    def hard_delete_fact(self, *, fact_id: str) -> bool:
+        """Physically delete a fact row for local debug cleanup."""
+        return self._store.hard_delete_fact(fact_id)
+
+    def hard_delete_entity(self, *, entity_id: str) -> dict[str, int]:
+        """Physically delete an entity and all facts attached to it."""
+        return self._store.hard_delete_entity(entity_id)
 
     def search_entities(
         self,

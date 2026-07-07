@@ -1,4 +1,7 @@
+from types import SimpleNamespace
+
 from nanobot.providers.base import normalize_usage, usage_to_dict
+from nanobot.providers.litellm_provider import LiteLLMProvider
 
 
 def test_usage_to_dict_preserves_openai_cached_tokens() -> None:
@@ -59,3 +62,18 @@ def test_normalize_usage_reads_anthropic_cache_tokens() -> None:
         "uncached_prompt_tokens": 300,
         "cache_hit_ratio": 600 / 900,
     }
+
+
+def test_litellm_parse_response_handles_empty_choices() -> None:
+    provider = LiteLLMProvider(default_model="gemini/gemini-2.5-flash")
+    response = SimpleNamespace(
+        choices=[],
+        usage=SimpleNamespace(prompt_tokens=314, completion_tokens=0, total_tokens=314),
+    )
+
+    parsed = provider._parse_response(response)
+
+    assert parsed.finish_reason == "error"
+    assert parsed.content == "Error calling LLM: provider returned no choices"
+    assert parsed.usage["prompt_tokens"] == 314
+    assert parsed.usage_normalized["prompt_tokens"] == 314

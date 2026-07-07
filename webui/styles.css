@@ -590,6 +590,13 @@ body {
   gap: 12px;
 }
 
+.knowledge-detail-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
 .knowledge-detail-header h3 {
   margin: 3px 0 0;
   font-size: 1rem;
@@ -2101,6 +2108,12 @@ body {
 
 .button-subtle {
   background: rgba(255, 255, 255, 0.62);
+}
+
+.button-danger {
+  border-color: rgba(168, 55, 55, 0.28);
+  background: rgba(255, 244, 244, 0.72);
+  color: #a83737;
 }
 
 .icon-button {

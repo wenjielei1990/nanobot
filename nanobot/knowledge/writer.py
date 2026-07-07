@@ -11,6 +11,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from nanobot.knowledge.fact_normalizer import ENTITY_COMPOUND_PREFIXES
 from nanobot.knowledge.models import DEFAULT_USER, Fact
 from nanobot.knowledge.pending import PendingFact, PendingStore
 from nanobot.knowledge.policy import classify_sensitivity, decide
@@ -83,6 +84,30 @@ class KnowledgeWriter:
             message=f"{predicate} expects object type {spec.object_type}, got {got}",
         )
 
+    def _apply_profile_to_entity(
+        self,
+        *,
+        subject_id: str,
+        predicate: str,
+        value: Any,
+    ) -> None:
+        """Keep profile name/nickname facts searchable through entity labels."""
+        if predicate not in ("profile.name", "profile.nickname"):
+            return
+        if not isinstance(value, str) or not value.strip():
+            return
+        entity = self._store.get_entity(subject_id)
+        if entity is None:
+            return
+        label = value.strip()
+        aliases = list(entity.aliases)
+        if not any(alias.lower() == label.lower() for alias in aliases):
+            aliases.append(label)
+        if predicate == "profile.name" and label:
+            entity.canonical_name = label
+        entity.aliases = aliases
+        self._store.upsert_entity(entity)
+
     def remember_fact(
         self,
         *,
@@ -134,6 +159,19 @@ class KnowledgeWriter:
                 )
             store_value, value_type, sensitivity = canonical, spec.value_type, spec.sensitivity
         else:
+            if any(
+                predicate.startswith(f"{prefix}.")
+                for prefix in ENTITY_COMPOUND_PREFIXES
+            ):
+                return WriteResult(
+                    status="needs_clarification",
+                    predicate=predicate,
+                    value=value,
+                    message=(
+                        f"{predicate} looks like a compound entity fact; write "
+                        "the relationship edge plus profile facts on the target entity"
+                    ),
+                )
             # Learned property: keep the value, classify sensitivity conservatively.
             store_value, value_type = value, "string"
             sensitivity = classify_sensitivity(predicate, value)
@@ -163,6 +201,11 @@ class KnowledgeWriter:
                 namespace_id=namespace, owner_user_id=request_user_id,
                 source_turn_id=source_turn_id, source_item_id=source_item_id,
             )
+        )
+        self._apply_profile_to_entity(
+            subject_id=subject_id,
+            predicate=predicate,
+            value=store_value,
         )
         return WriteResult(status="written", fact=fact, predicate=predicate, value=store_value)
 

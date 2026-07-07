@@ -23,7 +23,11 @@ from nanobot.knowledge.models import (
     new_fact_id,
     utcnow,
 )
-from nanobot.knowledge.predicates import derive_slot_key
+from nanobot.knowledge.predicates import (
+    CURATED_PREDICATES,
+    LEGACY_STORED_PREDICATE_MIGRATIONS,
+    derive_slot_key,
+)
 
 _PRIVATE = ("private", "secret")
 
@@ -112,11 +116,79 @@ class KnowledgeStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
+        self._migrate_legacy_predicates()
 
     def close(self) -> None:
         self._conn.close()
 
+    def _migrate_legacy_predicates(self) -> None:
+        """Move old experimental predicate names onto canonical curated keys."""
+        if not LEGACY_STORED_PREDICATE_MIGRATIONS:
+            return
+        placeholders = ",".join("?" for _ in LEGACY_STORED_PREDICATE_MIGRATIONS)
+        rows = self._conn.execute(
+            f"SELECT * FROM knowledge_facts WHERE predicate IN ({placeholders})",
+            tuple(LEGACY_STORED_PREDICATE_MIGRATIONS),
+        ).fetchall()
+        if not rows:
+            return
+
+        now = utcnow()
+        with self._conn:
+            for row in rows:
+                canonical = LEGACY_STORED_PREDICATE_MIGRATIONS[row["predicate"]]
+                spec = CURATED_PREDICATES.get(canonical)
+                value = json.loads(row["value"]) if row["value"] is not None else None
+                if spec is not None and value is not None and row["object_entity_id"] is None:
+                    normalized = spec.normalize(str(value))
+                    if normalized is None:
+                        continue
+                    value = normalized
+                slot_key = derive_slot_key(canonical, row["object_entity_id"], value)
+
+                if row["status"] == STATUS_ACTIVE:
+                    conflict = self._conn.execute(
+                        "SELECT id FROM knowledge_facts WHERE namespace_id = ? AND "
+                        "subject_entity_id = ? AND slot_key = ? AND status = ? "
+                        "AND id != ?",
+                        (
+                            row["namespace_id"],
+                            row["subject_entity_id"],
+                            slot_key,
+                            STATUS_ACTIVE,
+                            row["id"],
+                        ),
+                    ).fetchone()
+                    if conflict is not None:
+                        self._conn.execute(
+                            "UPDATE knowledge_facts SET status = ?, valid_to = ?, "
+                            "updated_at = ?, supersedes_fact_id = ? WHERE id = ?",
+                            (
+                                STATUS_SUPERSEDED,
+                                now,
+                                now,
+                                conflict["id"],
+                                row["id"],
+                            ),
+                        )
+                        continue
+
+                self._conn.execute(
+                    "UPDATE knowledge_facts SET predicate = ?, slot_key = ?, value = ?, "
+                    "value_type = ?, sensitivity = ?, updated_at = ? WHERE id = ?",
+                    (
+                        canonical,
+                        slot_key,
+                        json.dumps(value, ensure_ascii=False),
+                        spec.value_type if spec else row["value_type"],
+                        spec.sensitivity if spec else row["sensitivity"],
+                        now,
+                        row["id"],
+                    ),
+                )
+
     # --- entities ---------------------------------------------------------
+
 
     def upsert_entity(self, entity: Entity) -> Entity:
         now = utcnow()
@@ -182,7 +254,7 @@ class KnowledgeStore:
         No-op (returns the existing fact) when the active fact already holds the
         same value/object — avoids churning history on idempotent writes.
         """
-        fact.slot_key = derive_slot_key(fact.predicate, fact.object_entity_id)
+        fact.slot_key = derive_slot_key(fact.predicate, fact.object_entity_id, fact.value)
         now = utcnow()
         with self._conn:  # single transaction
             prior = self._conn.execute(
@@ -281,6 +353,36 @@ class KnowledgeStore:
             (STATUS_DELETED, now, now, fact_id),
         )
         self._conn.commit()
+
+    def hard_delete_fact(self, fact_id: str) -> bool:
+        """Physically remove one fact row. Intended for local debug cleanup."""
+        with self._conn:
+            cursor = self._conn.execute(
+                "DELETE FROM knowledge_facts WHERE id = ?",
+                (fact_id,),
+            )
+        return cursor.rowcount > 0
+
+    def hard_delete_entity(self, entity_id: str) -> dict[str, int]:
+        """Physically remove an entity and every fact attached to it.
+
+        Attached facts include both outgoing facts where the entity is the
+        subject and edge facts where the entity is the object.
+        """
+        with self._conn:
+            fact_cursor = self._conn.execute(
+                "DELETE FROM knowledge_facts "
+                "WHERE subject_entity_id = ? OR object_entity_id = ?",
+                (entity_id, entity_id),
+            )
+            entity_cursor = self._conn.execute(
+                "DELETE FROM knowledge_entities WHERE id = ?",
+                (entity_id,),
+            )
+        return {
+            "entities": max(entity_cursor.rowcount, 0),
+            "facts": max(fact_cursor.rowcount, 0),
+        }
 
     def history(
         self,

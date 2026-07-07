@@ -309,6 +309,115 @@ def load_knowledge_payload(
         store.close()
 
 
+def hard_delete_knowledge_entity_payload(
+    entity_id: str,
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+) -> dict[str, object]:
+    """Physically delete a knowledge entity and attached facts for local debug UI."""
+    if not isinstance(entity_id, str) or not entity_id.strip():
+        raise ValueError("entity_id is required")
+    entity_id = entity_id.strip()
+
+    resolved_config_path = (config_path or get_config_path()).expanduser().resolve()
+    config = load_config(resolved_config_path)
+    workspace = (workspace_path or config.workspace_path).expanduser().resolve()
+    knowledge_config = config.knowledge
+    db_path = Path(knowledge_config.db_path).expanduser()
+
+    if not knowledge_config.enabled:
+        return {
+            "enabled": False,
+            "db_path": str(db_path),
+            "workspace_path": str(workspace),
+            "entity_id": entity_id,
+            "deleted": False,
+            "counts": {"entities": 0, "facts": 0},
+        }
+
+    if not db_path.exists():
+        return {
+            "enabled": True,
+            "db_path": str(db_path),
+            "workspace_path": str(workspace),
+            "entity_id": entity_id,
+            "deleted": False,
+            "counts": {"entities": 0, "facts": 0},
+        }
+
+    from nanobot.knowledge.backend import KnowledgeBackend
+    from nanobot.knowledge.store import KnowledgeStore
+
+    store = KnowledgeStore(db_path)
+    try:
+        backend = KnowledgeBackend(store)
+        counts = backend.hard_delete_entity(entity_id=entity_id)
+        return {
+            "enabled": True,
+            "db_path": str(db_path),
+            "workspace_path": str(workspace),
+            "entity_id": entity_id,
+            "deleted": counts["entities"] > 0 or counts["facts"] > 0,
+            "counts": counts,
+        }
+    finally:
+        store.close()
+
+
+def hard_delete_knowledge_fact_payload(
+    fact_id: str,
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+) -> dict[str, object]:
+    """Physically delete a knowledge fact for local debug UI."""
+    if not isinstance(fact_id, str) or not fact_id.strip():
+        raise ValueError("fact_id is required")
+    fact_id = fact_id.strip()
+
+    resolved_config_path = (config_path or get_config_path()).expanduser().resolve()
+    config = load_config(resolved_config_path)
+    workspace = (workspace_path or config.workspace_path).expanduser().resolve()
+    knowledge_config = config.knowledge
+    db_path = Path(knowledge_config.db_path).expanduser()
+
+    if not knowledge_config.enabled:
+        return {
+            "enabled": False,
+            "db_path": str(db_path),
+            "workspace_path": str(workspace),
+            "fact_id": fact_id,
+            "deleted": False,
+        }
+
+    if not db_path.exists():
+        return {
+            "enabled": True,
+            "db_path": str(db_path),
+            "workspace_path": str(workspace),
+            "fact_id": fact_id,
+            "deleted": False,
+        }
+
+    from nanobot.knowledge.backend import KnowledgeBackend
+    from nanobot.knowledge.store import KnowledgeStore
+
+    store = KnowledgeStore(db_path)
+    try:
+        backend = KnowledgeBackend(store)
+        deleted = backend.hard_delete_fact(fact_id=fact_id)
+        return {
+            "enabled": True,
+            "db_path": str(db_path),
+            "workspace_path": str(workspace),
+            "fact_id": fact_id,
+            "deleted": deleted,
+        }
+    finally:
+        store.close()
+
+
 def _resolve_runtime_paths(
     *,
     config_path: Path | None = None,
@@ -686,6 +795,49 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
             {"path": str(staged_path), "size": len(body), "content_type": content_type},
         )
 
+    def _read_json_body(self) -> dict[str, object] | None:
+        length_header = self.headers.get("Content-Length")
+        try:
+            content_length = int(length_header or "0")
+        except ValueError:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid Content-Length"})
+            return None
+        if content_length <= 0:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Empty request body"})
+            return None
+        body = self.rfile.read(content_length)
+        try:
+            payload = json.loads(body.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body"})
+            return None
+        if not isinstance(payload, dict):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "JSON body must be an object"})
+            return None
+        return payload
+
+    def _handle_delete_knowledge_entity(self) -> None:
+        payload = self._read_json_body()
+        if payload is None:
+            return
+        try:
+            result = hard_delete_knowledge_entity_payload(str(payload.get("entity_id", "")))
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        self._send_json(HTTPStatus.OK, result)
+
+    def _handle_delete_knowledge_fact(self) -> None:
+        payload = self._read_json_body()
+        if payload is None:
+            return
+        try:
+            result = hard_delete_knowledge_fact_payload(str(payload.get("fact_id", "")))
+        except ValueError as exc:
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+            return
+        self._send_json(HTTPStatus.OK, result)
+
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         if parsed.path == "/voice/transcribe":
@@ -693,6 +845,12 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/upload/audio":
             self._handle_upload_audio()
+            return
+        if parsed.path == "/debug/knowledge/delete_entity":
+            self._handle_delete_knowledge_entity()
+            return
+        if parsed.path == "/debug/knowledge/delete_fact":
+            self._handle_delete_knowledge_fact()
             return
         if parsed.path != "/debug/upload":
             self.send_error(HTTPStatus.NOT_FOUND, "Unknown endpoint")

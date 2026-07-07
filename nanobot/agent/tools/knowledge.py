@@ -15,14 +15,20 @@ from typing import Any
 from nanobot.agent.context_vars import ctx_message_id, ctx_request_user_id
 from nanobot.agent.tools.base import Tool
 from nanobot.knowledge.backend import KnowledgeBackend
+from nanobot.knowledge.predicates import CURATED_PREDICATES, resolve_predicate
 from nanobot.knowledge.writer import WriteResult
 
 _REMEMBER_FACTS_DESC = (
     "Record one or more durable personal or household facts the user explicitly "
     "states (home location, a preference, a family member, a contact, a birthday). "
-    "Put each clear fact as one {subject, key, value} item — a single fact is a "
-    "one-item list, e.g. {subject:'home', key:'address.city', value:'Santa Clara'} "
-    "or {subject:'self', key:'preferences.temperature_unit', value:'celsius'}. "
+    "Pass facts_json as a JSON array string. Put each clear fact as one "
+    "{subject, key, value} object — a single fact is a one-item array, e.g. "
+    """[{"subject":"home","key":"address.city","value":"Santa Clara"}] """
+    "or "
+    """[{"subject":"self","key":"preferences.temperature_unit","value":"celsius"}]. """
+    "For new people or organizations, write the relationship edge plus profile.* "
+    "facts on the target entity; do not invent compound keys like "
+    "family.child.name or work.organization.name. "
     "Prefer existing dotted keys. Do NOT include guesses, transient facts "
     "(current weather/time/traffic/locations), or anything merely implied. "
     "Sensitive facts (address, phone, email) come back needing confirmation — ask "
@@ -81,48 +87,68 @@ class RememberFactsTool(Tool):
 
     @property
     def parameters(self) -> dict[str, Any]:
-        fact_schema = {
-            "type": "object",
-            "properties": {
-                "subject": {
-                    "type": "string",
-                    "description": "Whose/what the fact is about: self, home, "
-                    "a person's name, or an existing entity.",
-                },
-                "key": {
-                    "type": "string",
-                    "description": "The dotted fact key, e.g. profile.name, "
-                    "profile.birth_date, profile.gender, family.child.",
-                },
-                "value": {
-                    "type": "string",
-                    "description": "The value; for relationship keys, the target "
-                    "entity's name.",
-                },
-            },
-            "required": ["subject", "key", "value"],
-        }
         return {
             "type": "object",
             "properties": {
-                "facts": {
-                    "type": "array",
-                    "items": fact_schema,
-                    "minItems": 1,
-                    "maxItems": 20,
-                    "description": "Facts to remember from the current user message.",
+                "facts_json": {
+                    "type": "string",
+                    "description": (
+                        "A JSON array string of fact objects from the current user "
+                        "message. Each object must have subject, key, and value. "
+                        "Example: "
+                        '[{"subject":"self","key":"family.child","value":"Huddy"}]'
+                    ),
                 },
             },
-            "required": ["facts"],
+            "required": ["facts_json"],
         }
 
-    async def execute(self, facts: list[dict[str, Any]], **kwargs: Any) -> str:
+    @staticmethod
+    def _parse_facts(
+        *,
+        facts_json: str | None = None,
+        facts: list[dict[str, Any]] | None = None,
+    ) -> list[dict[str, Any]]:
+        """Parse agent-facing JSON-string input while preserving internal list calls."""
+        if facts is not None:
+            parsed: Any = facts
+        else:
+            if not facts_json or not facts_json.strip():
+                raise ValueError("facts_json must be a non-empty JSON array string")
+            parsed = json.loads(facts_json)
+            if isinstance(parsed, dict) and isinstance(parsed.get("facts"), list):
+                parsed = parsed["facts"]
+
+        if not isinstance(parsed, list):
+            raise ValueError("facts_json must decode to a JSON array")
+        for index, item in enumerate(parsed):
+            if not isinstance(item, dict):
+                raise ValueError(f"facts_json item {index} must be an object")
+            for key in ("subject", "key", "value"):
+                if key not in item:
+                    raise ValueError(f"facts_json item {index} is missing {key!r}")
+        return parsed
+
+    async def execute(
+        self,
+        facts_json: str | None = None,
+        facts: list[dict[str, Any]] | None = None,
+        **kwargs: Any,
+    ) -> str:
         del kwargs
+        try:
+            facts = self._parse_facts(facts_json=facts_json, facts=facts)
+        except (TypeError, ValueError, json.JSONDecodeError) as exc:
+            return f"Error: Invalid facts_json for remember_facts: {exc}"
+
+        facts = self._backend.normalize_facts(facts)
         results = []
         counts: dict[str, int] = {}
         request_user_id = ctx_request_user_id.get()
         source_item_id = ctx_message_id.get()
         limited_facts = facts[:20]
+        if not limited_facts:
+            return "Error: Invalid facts_json for remember_facts: at least one fact is required"
 
         write_results = self._backend.remember_facts(
             facts=limited_facts,
@@ -276,6 +302,7 @@ class SearchKnowledgeTool(Tool):
         subject_entity_id = (subject_entity_id or "").strip() or None
         limit = max(1, min(int(limit or 10), 20))
         predicates = [p for p in (predicates or []) if p]
+        canonical_predicates = [resolve_predicate(p)[0] for p in predicates]
 
         if not query and subject_entity_id is None and not predicates:
             return _json({
@@ -296,13 +323,25 @@ class SearchKnowledgeTool(Tool):
         if fact_subject_id is None and len(entities) == 1:
             fact_subject_id = entities[0].entity_id
 
+        if not include_sensitive and canonical_predicates and (
+            fact_subject_id is not None or not query
+        ):
+            include_sensitive = any(
+                (spec := CURATED_PREDICATES.get(predicate)) is not None
+                and spec.sensitivity in {"private", "secret"}
+                for predicate in canonical_predicates
+            )
+
+        should_list_facts = fact_subject_id is not None or (
+            not query and bool(canonical_predicates)
+        )
         facts = self._backend.list_facts(
             subject_entity_id=fact_subject_id,
-            predicates=predicates or None,
+            predicates=canonical_predicates or None,
             request_user_id=request_user_id,
             include_sensitive=include_sensitive,
             limit=limit,
-        ) if (fact_subject_id is not None or predicates) else []
+        ) if should_list_facts else []
 
         status = "ok"
         if query and not entities and not facts:
