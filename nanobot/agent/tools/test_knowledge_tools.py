@@ -144,6 +144,67 @@ async def test_remember_graph_accepts_entity_card_patch_shape(backend):
 
 
 @pytest.mark.asyncio
+async def test_remember_graph_accepts_delete_patch_shape(backend):
+    tool = RememberGraphTool(backend)
+    await tool.execute(
+        graph_json=json.dumps(
+            {
+                "entities": [
+                    {"ref": "child", "type": "person", "name": "Baby Example"},
+                ],
+                "set": {
+                    "properties": [
+                        {
+                            "entity_ref": "child",
+                            "key": "profile.nickname",
+                            "value": "Baby",
+                        }
+                    ],
+                    "relations": [
+                        {
+                            "subject_ref": "self",
+                            "relation_type": "family.child",
+                            "object_ref": "child",
+                        }
+                    ],
+                },
+            }
+        ),
+    )
+
+    output = await tool.execute(
+        graph_json=json.dumps(
+            {
+                "entities": [
+                    {"ref": "child", "type": "person", "name": "Baby Example"},
+                ],
+                "delete": {
+                    "properties": [
+                        {"entity_ref": "child", "key": "profile.nickname"}
+                    ],
+                    "relations": [
+                        {
+                            "subject_ref": "self",
+                            "relation_type": "family.child",
+                            "object_ref": "child",
+                        }
+                    ],
+                },
+            }
+        ),
+    )
+    payload = json.loads(output)
+
+    assert payload["status"] == "deleted"
+    assert payload["summary"] == {"deleted": 2}
+    assert [item["predicate"] for item in payload["delete_results"]] == [
+        "profile.nickname",
+        "family.child",
+    ]
+    assert backend.list_facts(predicates=["profile.nickname", "family.child"]) == []
+
+
+@pytest.mark.asyncio
 async def test_remember_graph_accepts_explicit_predicate_declarations(backend):
     tool = RememberGraphTool(backend)
 

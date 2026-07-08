@@ -39,6 +39,10 @@ Use local `ref` values only inside the graph JSON. `set.properties` writes
 literal properties on an entity; `set.relations` writes entity-to-entity edges.
 The legacy `facts[]` shape is still accepted, but prefer `set`.
 
+Use `delete.properties` / `delete.relations` only when the user explicitly asks
+to remove, forget, or correct durable knowledge. Delete by key/relation type and
+include a value or `object_ref` when needed to disambiguate.
+
 For legacy `facts[]`, every fact must include `predicate_source`:
 
 - `existing` — the predicate is already in the catalog or came from
@@ -317,6 +321,31 @@ Address details, phone, email, healthcare relationships, etc. are private:
           "predicate_source": "declared",
           "object_ref": "cleaner"
         }
+      ]
+    }
+  }')
+
+"忘记 Baby Example 的小名 Baby"
+  remember_graph(graph_json='{
+    "entities": [
+      {"ref": "child", "type": "person", "name": "Baby Example"}
+    ],
+    "delete": {
+      "properties": [
+        {"entity_ref": "child", "key": "profile.nickname", "value": "Baby"}
+      ]
+    }
+  }')
+
+"Dr. Jordan Example 不再是 Baby Example 的儿医"
+  remember_graph(graph_json='{
+    "entities": [
+      {"ref": "child", "type": "person", "name": "Baby Example"},
+      {"ref": "doctor", "type": "person", "name": "Dr. Jordan Example"}
+    ],
+    "delete": {
+      "relations": [
+        {"subject_ref": "child", "relation_type": "healthcare.pediatrician", "object_ref": "doctor"}
       ]
     }
   }')

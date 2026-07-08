@@ -732,3 +732,55 @@ def test_backend_projects_current_entity_cards_from_facts(tmp_path):
         assert pediatrician.object_entity.canonical_name == "Dr. Jordan Example"
     finally:
         store.close()
+
+
+def test_backend_graph_deletes_properties_and_inverse_relations(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        backend.remember_graph(
+            entities=[
+                {"ref": "child", "type": "person", "name": "Baby Example"},
+            ],
+            facts=[
+                {
+                    "subject": "self",
+                    "predicate": "family.child",
+                    "predicate_source": "existing",
+                    "object": "child",
+                },
+                {
+                    "subject": "child",
+                    "predicate": "profile.nickname",
+                    "predicate_source": "existing",
+                    "value": "Baby",
+                },
+            ],
+        )
+
+        result = backend.remember_graph(
+            entities=[
+                {"ref": "child", "type": "person", "name": "Baby Example"},
+            ],
+            facts=[],
+            deletes=[
+                {"subject": "child", "predicate": "profile.nickname"},
+                {"subject": "self", "predicate": "family.child", "object": "child"},
+            ],
+        )
+
+        assert [item.status for item in result.deletes] == ["deleted", "deleted"]
+        assert result.deletes[1].value == {"deleted": 2}
+        child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
+        assert backend.list_facts(
+            subject_entity_id=child.entity_id,
+            predicates=["profile.nickname", "family.parent"],
+            include_sensitive=True,
+        ) == []
+        assert backend.list_facts(
+            subject="self",
+            predicates=["family.child"],
+            include_sensitive=True,
+        ) == []
+    finally:
+        store.close()

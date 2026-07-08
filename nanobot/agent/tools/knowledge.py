@@ -23,7 +23,7 @@ _REMEMBER_GRAPH_DESC = (
     "decide the entity nodes and relationship/property facts; the backend only "
     "resolves/creates entities, validates predicates/types, and asks for "
     "confirmation on sensitive facts. Pass graph_json as one JSON object string "
-    'with optional "predicates", plus "entities" and a "set" patch. Entities use '
+    'with optional "predicates", plus "entities", "set", and "delete" patches. Entities use '
     '{"ref":"child","type":"person","name":"Baby Example","aliases":["Baby"]}. '
     "If search_knowledge returned an entity_id for an existing entity, include it "
     "in the entity declaration. If a predicate is not in the catalog, explicitly "
@@ -32,7 +32,9 @@ _REMEMBER_GRAPH_DESC = (
     '{"entity_ref":"child","key":"profile.name","value":"Baby Example"} '
     "for properties, or "
     '{"subject_ref":"child","relation_type":"healthcare.pediatrician",'
-    '"object_ref":"doctor"} for edges. The older facts[] shape is still accepted; '
+    '"object_ref":"doctor"} for edges. Use delete.properties/delete.relations only '
+    "when the user explicitly asks to remove, forget, or correct durable "
+    "knowledge. The older facts[] shape is still accepted; "
     "when using facts[], every fact must include predicate_source: use existing "
     "for catalog/search_knowledge predicates, and declared only for predicates "
     "declared in this graph_json. "
@@ -69,6 +71,16 @@ def _write_result_payload(result: WriteResult) -> dict[str, Any]:
             "status": "needs_clarification",
             "predicate": result.predicate,
             "value": result.value,
+            "message": result.message,
+        }
+    if result.status == "deleted":
+        return {
+            "status": "deleted",
+            "predicate": result.predicate,
+            "value": result.value,
+            "fact_id": result.fact.id if result.fact else None,
+            "subject_entity_id": result.fact.subject_entity_id if result.fact else None,
+            "object_entity_id": result.fact.object_entity_id if result.fact else None,
             "message": result.message,
         }
     return {"status": result.status, "message": result.message or "Nothing to do."}
@@ -144,7 +156,7 @@ class RememberGraphTool(Tool):
                 "graph_json": {
                     "type": "string",
                     "description": (
-                        "A JSON object string with entities and a set patch. "
+                        "A JSON object string with entities plus set/delete patches. "
                         'Optionally include predicates for new predicate declarations. '
                         'Example: {"entities":[{"ref":"child","type":"person",'
                         '"name":"Baby Example"}],"set":{"relations":[{"subject_ref":'
@@ -193,8 +205,6 @@ class RememberGraphTool(Tool):
             raise ValueError("graph_json.set must be an object")
         if not isinstance(delete_patch, dict):
             raise ValueError("graph_json.delete must be an object")
-        if any(delete_patch.get(key) for key in ("properties", "relations", "notes", "narrative_links")):
-            raise ValueError("graph_json.delete is not supported by remember_graph yet")
         if any(set_patch.get(key) for key in ("notes", "narrative_links")):
             raise ValueError(
                 "graph_json.set.notes and set.narrative_links are not supported yet"
@@ -273,11 +283,86 @@ class RememberGraphTool(Tool):
         return facts
 
     @staticmethod
+    def _patch_deletes(parsed: dict[str, Any]) -> list[dict[str, Any]]:
+        """Convert delete patch syntax into backend graph delete items."""
+        delete_patch = parsed.get("delete", {})
+        if delete_patch in (None, ""):
+            delete_patch = {}
+        if not isinstance(delete_patch, dict):
+            raise ValueError("graph_json.delete must be an object")
+        if any(delete_patch.get(key) for key in ("notes", "narrative_links")):
+            raise ValueError(
+                "graph_json.delete.notes and delete.narrative_links are not supported yet"
+            )
+
+        deletes: list[dict[str, Any]] = []
+        properties = delete_patch.get("properties", [])
+        relations = delete_patch.get("relations", [])
+        if not isinstance(properties, list):
+            raise ValueError("graph_json.delete.properties must be an array")
+        if not isinstance(relations, list):
+            raise ValueError("graph_json.delete.relations must be an array")
+
+        for index, item in enumerate(properties):
+            if not isinstance(item, dict):
+                raise ValueError(
+                    f"graph_json.delete.properties[{index}] must be an object"
+                )
+            subject = item.get("entity_ref") or item.get("subject") or item.get("subject_ref")
+            predicate = str(item.get("key") or item.get("predicate") or "").strip()
+            if not subject:
+                raise ValueError(
+                    f"graph_json.delete.properties[{index}] is missing 'entity_ref'"
+                )
+            if not predicate:
+                raise ValueError(
+                    f"graph_json.delete.properties[{index}] is missing 'key'"
+                )
+            delete_item = {
+                "subject": str(subject),
+                "predicate": predicate,
+            }
+            if "value" in item:
+                delete_item["value"] = item.get("value")
+            deletes.append(delete_item)
+
+        for index, item in enumerate(relations):
+            if not isinstance(item, dict):
+                raise ValueError(
+                    f"graph_json.delete.relations[{index}] must be an object"
+                )
+            subject = item.get("subject_ref") or item.get("subject")
+            predicate = str(item.get("relation_type") or item.get("predicate") or "").strip()
+            object_ref = item.get("object_ref") or item.get("object")
+            if not subject:
+                raise ValueError(
+                    f"graph_json.delete.relations[{index}] is missing 'subject_ref'"
+                )
+            if not predicate:
+                raise ValueError(
+                    f"graph_json.delete.relations[{index}] is missing 'relation_type'"
+                )
+            delete_item = {
+                "subject": str(subject),
+                "predicate": predicate,
+            }
+            if object_ref:
+                delete_item["object"] = str(object_ref)
+            deletes.append(delete_item)
+
+        return deletes
+
+    @staticmethod
     def _parse_graph(
         *,
         graph_json: str | None = None,
         graph: dict[str, Any] | None = None,
-    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+    ) -> tuple[
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+        list[dict[str, Any]],
+    ]:
         """Parse agent-facing JSON-string input while preserving internal dict calls."""
         parsed: Any
         if graph is not None:
@@ -299,10 +384,12 @@ class RememberGraphTool(Tool):
         if not isinstance(legacy_facts, list):
             raise ValueError("graph_json.facts must be an array")
         facts = list(legacy_facts)
+        deletes: list[dict[str, Any]] = []
         if "set" in parsed or "delete" in parsed:
             facts.extend(
                 RememberGraphTool._patch_facts(parsed, predicates=predicates)
             )
+            deletes.extend(RememberGraphTool._patch_deletes(parsed))
         for index, item in enumerate(predicates):
             if not isinstance(item, dict):
                 raise ValueError(f"graph_json.predicates[{index}] must be an object")
@@ -333,7 +420,16 @@ class RememberGraphTool(Tool):
                 raise ValueError(
                     f"graph_json.facts[{index}] must include value or object"
                 )
-        return predicates, entities, facts
+        for index, item in enumerate(deletes):
+            if not isinstance(item, dict):
+                raise ValueError(f"graph_json.delete item {index} must be an object")
+            if "subject" not in item:
+                raise ValueError(f"graph_json.delete item {index} is missing 'subject'")
+            if "predicate" not in item and "key" not in item:
+                raise ValueError(
+                    f"graph_json.delete item {index} is missing 'predicate'"
+                )
+        return predicates, entities, facts, deletes
 
     async def execute(
         self,
@@ -343,7 +439,7 @@ class RememberGraphTool(Tool):
     ) -> str:
         del kwargs
         try:
-            predicates, entities, facts = self._parse_graph(
+            predicates, entities, facts, deletes = self._parse_graph(
                 graph_json=graph_json,
                 graph=graph,
             )
@@ -356,6 +452,7 @@ class RememberGraphTool(Tool):
             predicates=predicates,
             entities=entities,
             facts=facts,
+            deletes=deletes,
             request_user_id=request_user_id,
             source_item_id=source_item_id,
         )
@@ -378,6 +475,22 @@ class RememberGraphTool(Tool):
                 },
                 **payload,
             })
+        delete_results = []
+        for index, (delete, write_result) in enumerate(
+            zip(deletes, result.deletes, strict=False)
+        ):
+            payload = _write_result_payload(write_result)
+            counts[payload["status"]] = counts.get(payload["status"], 0) + 1
+            delete_results.append({
+                "index": index,
+                "input": {
+                    "subject": delete.get("subject", ""),
+                    "predicate": delete.get("predicate") or delete.get("key") or "",
+                    "value": delete.get("value"),
+                    "object": delete.get("object"),
+                },
+                **payload,
+            })
 
         if counts.get("needs_confirmation"):
             status = "needs_confirmation"
@@ -388,6 +501,9 @@ class RememberGraphTool(Tool):
         elif counts.get("written"):
             status = "written"
             message = "Graph facts saved."
+        elif counts.get("deleted"):
+            status = "deleted"
+            message = "Graph facts deleted."
         else:
             status = "noop"
             message = "No graph facts were saved."
@@ -419,6 +535,7 @@ class RememberGraphTool(Tool):
             "predicates": predicate_payloads,
             "entities": entity_payloads,
             "results": fact_results,
+            "delete_results": delete_results,
         })
 
 

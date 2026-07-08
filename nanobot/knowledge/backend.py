@@ -8,7 +8,7 @@ read/write API; tools are only adapters for LLM interaction.
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from nanobot.knowledge.fact_normalizer import normalize_facts
@@ -28,6 +28,7 @@ from nanobot.knowledge.predicates import (
     SINGLE_PROPERTY,
     PredicateSpec,
     canonicalize_learned_predicate_key,
+    namespace_for,
     predicate_spec_from_record,
 )
 from nanobot.knowledge.resolver import EntityResolver
@@ -185,6 +186,7 @@ class GraphWriteResult:
     predicates: list[GraphPredicateResult]
     entities: list[GraphEntityResult]
     facts: list[WriteResult]
+    deletes: list[WriteResult] = field(default_factory=list)
 
 
 class KnowledgeBackend:
@@ -264,6 +266,7 @@ class KnowledgeBackend:
         predicates: list[dict[str, Any]] | None = None,
         entities: list[dict[str, Any]],
         facts: list[dict[str, Any]],
+        deletes: list[dict[str, Any]] | None = None,
         request_user_id: str = DEFAULT_USER,
         source_turn_id: str | None = None,
         source_item_id: str | None = None,
@@ -398,10 +401,21 @@ class KnowledgeBackend:
                     allow_learned_predicate=False,
                 )
             )
+        delete_results: list[WriteResult] = []
+        for item in (deletes or [])[: max(fact_limit, 1)]:
+            delete_results.append(
+                self._delete_graph_fact(
+                    item,
+                    ref_map=ref_map,
+                    declared_refs=declared_refs,
+                    request_user_id=request_user_id,
+                )
+            )
         return GraphWriteResult(
             predicates=predicate_results,
             entities=entity_results,
             facts=fact_results,
+            deletes=delete_results,
         )
 
     def confirm_fact(
@@ -628,6 +642,169 @@ class KnowledgeBackend:
                     message=f"could not interpret {value!r} for {predicate}",
                 )
         return None
+
+    def _delete_graph_fact(
+        self,
+        item: dict[str, Any],
+        *,
+        ref_map: dict[str, str],
+        declared_refs: set[str],
+        request_user_id: str,
+    ) -> WriteResult:
+        key = str(
+            item.get("predicate") or item.get("key") or item.get("relation_type") or ""
+        ).strip()
+        predicate, spec = self.resolve_predicate(key)
+        if spec is None:
+            return WriteResult(
+                status="needs_clarification",
+                predicate=predicate,
+                message=f"predicate {predicate!r} is not registered",
+            )
+        subject_raw = str(
+            item.get("subject")
+            or item.get("subject_ref")
+            or item.get("entity_ref")
+            or ""
+        ).strip()
+        if subject_raw in declared_refs and subject_raw not in ref_map:
+            return WriteResult(
+                status="needs_clarification",
+                predicate=predicate,
+                message=f"entity ref {subject_raw!r} did not resolve",
+            )
+        subject = self._graph_ref_value(subject_raw, ref_map)
+        expected_subject = spec.subject_types[0] if len(spec.subject_types) == 1 else None
+        subject_id = self._resolver.resolve(
+            subject,
+            request_user_id=request_user_id,
+            expected_type=expected_subject,
+            create=False,
+        )
+        if subject_id is None:
+            return WriteResult(
+                status="needs_clarification",
+                predicate=predicate,
+                message=f"could not resolve subject {subject_raw!r} for {predicate}",
+            )
+
+        namespace = namespace_for(predicate, request_user_id)
+        candidates = self._store.search_facts(
+            subject_entity_id=subject_id,
+            predicates=[predicate],
+            namespace_ids=[namespace],
+            include_sensitive=True,
+            limit=200,
+        )
+        if spec.value_type == "entity_ref":
+            candidates = self._filter_delete_edge_candidates(
+                candidates,
+                item,
+                ref_map=ref_map,
+                declared_refs=declared_refs,
+                predicate=predicate,
+                spec=spec,
+                request_user_id=request_user_id,
+            )
+            if len(candidates) > 1 and not item.get("object_ref") and not item.get("object"):
+                return WriteResult(
+                    status="needs_clarification",
+                    predicate=predicate,
+                    message=(
+                        f"multiple active {predicate} relations match; include "
+                        "object_ref to delete one"
+                    ),
+                )
+        elif "value" in item:
+            value = item.get("value")
+            if spec is not None:
+                canonical = spec.normalize(str(value))
+                if canonical is None or (spec.values and canonical not in spec.values):
+                    return WriteResult(
+                        status="needs_clarification",
+                        predicate=predicate,
+                        value=value,
+                        message=f"could not interpret {value!r} for {predicate}",
+                    )
+                value = canonical
+            candidates = [fact for fact in candidates if fact.value == value]
+
+        if not candidates:
+            return WriteResult(
+                status="noop",
+                predicate=predicate,
+                message=f"no active fact matched {predicate}",
+            )
+
+        deleted_count = 0
+        for fact in candidates:
+            self._store.delete_fact(fact.id)
+            deleted_count += 1
+            deleted_count += self._delete_inverse_edge(fact, spec)
+        return WriteResult(
+            status="deleted",
+            fact=candidates[0],
+            predicate=predicate,
+            value={"deleted": deleted_count},
+            message=f"Deleted {deleted_count} active fact(s).",
+        )
+
+    def _filter_delete_edge_candidates(
+        self,
+        candidates: list[Fact],
+        item: dict[str, Any],
+        *,
+        ref_map: dict[str, str],
+        declared_refs: set[str],
+        predicate: str,
+        spec: PredicateSpec,
+        request_user_id: str,
+    ) -> list[Fact]:
+        object_raw = str(item.get("object_ref") or item.get("object") or "").strip()
+        if not object_raw:
+            return candidates
+        if object_raw in declared_refs and object_raw not in ref_map:
+            return []
+        object_value = self._graph_ref_value(object_raw, ref_map)
+        object_id = self._resolver.resolve(
+            object_value,
+            request_user_id=request_user_id,
+            expected_type=spec.object_type,
+            create=False,
+        )
+        if object_id is None:
+            return []
+        return [fact for fact in candidates if fact.object_entity_id == object_id]
+
+    def _delete_inverse_edge(
+        self,
+        fact: Fact,
+        spec: PredicateSpec | None,
+    ) -> int:
+        if (
+            spec is None
+            or not spec.auto_inverse
+            or not spec.inverse_predicate
+            or fact.object_entity_id is None
+        ):
+            return 0
+        inverse_predicate, inverse_spec = self.resolve_predicate(spec.inverse_predicate)
+        if inverse_spec is None:
+            return 0
+        candidates = self._store.search_facts(
+            subject_entity_id=fact.object_entity_id,
+            predicates=[inverse_predicate],
+            namespace_ids=[fact.namespace_id],
+            include_sensitive=True,
+            limit=200,
+        )
+        deleted = 0
+        for candidate in candidates:
+            if candidate.object_entity_id != fact.subject_entity_id:
+                continue
+            self._store.delete_fact(candidate.id)
+            deleted += 1
+        return deleted
 
     @staticmethod
     def _canonical_graph_predicate(item: dict[str, Any]) -> str:
