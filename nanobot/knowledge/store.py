@@ -21,7 +21,9 @@ from nanobot.knowledge.models import (
     STATUS_SUPERSEDED,
     Entity,
     Fact,
+    KnowledgeChange,
     PredicateRecord,
+    new_change_id,
     new_entity_id,
     new_fact_id,
     utcnow,
@@ -108,6 +110,23 @@ CREATE TABLE IF NOT EXISTS knowledge_predicates (
   source_turn_id TEXT,
   PRIMARY KEY (predicate, namespace_id)
 );
+
+CREATE TABLE IF NOT EXISTS knowledge_changes (
+  id TEXT PRIMARY KEY,
+  target_type TEXT NOT NULL,
+  target_id TEXT NOT NULL,
+  operation TEXT NOT NULL,
+  key TEXT NOT NULL,
+  before_json TEXT,
+  after_json TEXT,
+  source_turn_id TEXT,
+  source_item_id TEXT,
+  actor_user_id TEXT,
+  created_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS ix_changes_target
+  ON knowledge_changes(target_type, target_id, created_at);
 """
 
 _ENTITY_COLUMNS = (
@@ -126,6 +145,11 @@ _PREDICATE_COLUMNS = (
     "predicate namespace_id tier owner_user_id value_type cardinality "
     "default_sensitivity object_type subject_types values_json aliases description "
     "inverse_predicate auto_inverse created_at source_turn_id"
+).split()
+
+_CHANGE_COLUMNS = (
+    "id target_type target_id operation key before_json after_json "
+    "source_turn_id source_item_id actor_user_id created_at"
 ).split()
 
 _PREDICATE_SCHEMA_ADDITIONS = {
@@ -436,6 +460,21 @@ class KnowledgeStore:
                 f"VALUES ({','.join('?' for _ in _FACT_COLUMNS)})",
                 self._fact_row(fact),
             )
+            self._insert_change(
+                KnowledgeChange(
+                    id="",
+                    target_type="fact",
+                    target_id=fact.id,
+                    operation="set",
+                    key=fact.predicate,
+                    before=self._fact_snapshot(prior_fact) if prior is not None else None,
+                    after=self._fact_snapshot(fact),
+                    source_turn_id=fact.source_turn_id,
+                    source_item_id=fact.source_item_id,
+                    actor_user_id=fact.owner_user_id,
+                    created_at=now,
+                )
+            )
         return fact
 
     def get_fact(
@@ -497,12 +536,40 @@ class KnowledgeStore:
     def delete_fact(self, fact_id: str) -> None:
         """Soft delete: mark the fact ``deleted`` (frees its active slot)."""
         now = utcnow()
-        self._conn.execute(
-            "UPDATE knowledge_facts SET status = ?, valid_to = ?, updated_at = ? "
-            "WHERE id = ?",
-            (STATUS_DELETED, now, now, fact_id),
-        )
-        self._conn.commit()
+        with self._conn:
+            prior = self._conn.execute(
+                "SELECT * FROM knowledge_facts WHERE id = ?",
+                (fact_id,),
+            ).fetchone()
+            if prior is None:
+                return
+            prior_fact = self._row_to_fact(prior)
+            self._conn.execute(
+                "UPDATE knowledge_facts SET status = ?, valid_to = ?, updated_at = ? "
+                "WHERE id = ?",
+                (STATUS_DELETED, now, now, fact_id),
+            )
+            after_fact = self._row_to_fact(
+                self._conn.execute(
+                    "SELECT * FROM knowledge_facts WHERE id = ?",
+                    (fact_id,),
+                ).fetchone()
+            )
+            self._insert_change(
+                KnowledgeChange(
+                    id="",
+                    target_type="fact",
+                    target_id=fact_id,
+                    operation="delete",
+                    key=prior_fact.predicate,
+                    before=self._fact_snapshot(prior_fact),
+                    after=self._fact_snapshot(after_fact),
+                    source_turn_id=after_fact.source_turn_id,
+                    source_item_id=after_fact.source_item_id,
+                    actor_user_id=after_fact.owner_user_id,
+                    created_at=now,
+                )
+            )
 
     def hard_delete_fact(self, fact_id: str) -> bool:
         """Physically remove one fact row. Intended for local debug cleanup."""
@@ -549,7 +616,60 @@ class KnowledgeStore:
         ).fetchall()
         return [self._row_to_fact(r) for r in rows]
 
+    def list_changes(
+        self,
+        *,
+        target_type: str | None = None,
+        target_id: str | None = None,
+        limit: int = 100,
+    ) -> list[KnowledgeChange]:
+        """List append-only knowledge changes, newest first."""
+        sql = ["SELECT * FROM knowledge_changes WHERE 1 = 1"]
+        params: list[Any] = []
+        if target_type is not None:
+            sql.append("AND target_type = ?")
+            params.append(target_type)
+        if target_id is not None:
+            sql.append("AND target_id = ?")
+            params.append(target_id)
+        sql.append("ORDER BY created_at DESC LIMIT ?")
+        params.append(max(limit, 1))
+        rows = self._conn.execute(" ".join(sql), params).fetchall()
+        return [self._row_to_change(row) for row in rows]
+
     # --- row (de)serialization -------------------------------------------
+
+    def _insert_change(self, change: KnowledgeChange) -> KnowledgeChange:
+        change.id = change.id or new_change_id()
+        change.created_at = change.created_at or utcnow()
+        self._conn.execute(
+            f"INSERT INTO knowledge_changes "
+            f"({','.join(_CHANGE_COLUMNS)}) "
+            f"VALUES ({','.join('?' for _ in _CHANGE_COLUMNS)})",
+            self._change_row(change),
+        )
+        return change
+
+    @staticmethod
+    def _fact_snapshot(f: Fact) -> dict[str, Any]:
+        return {
+            "id": f.id,
+            "subject_entity_id": f.subject_entity_id,
+            "predicate": f.predicate,
+            "slot_key": f.slot_key,
+            "value": f.value,
+            "value_type": f.value_type,
+            "object_entity_id": f.object_entity_id,
+            "sensitivity": f.sensitivity,
+            "status": f.status,
+            "namespace_id": f.namespace_id,
+            "owner_user_id": f.owner_user_id,
+            "supersedes_fact_id": f.supersedes_fact_id,
+            "valid_from": f.valid_from,
+            "valid_to": f.valid_to,
+            "created_at": f.created_at,
+            "updated_at": f.updated_at,
+        }
 
     @staticmethod
     def _entity_row(e: Entity) -> tuple:
@@ -641,4 +761,36 @@ class KnowledgeStore:
             auto_inverse=bool(r["auto_inverse"]),
             created_at=r["created_at"] or "",
             source_turn_id=r["source_turn_id"],
+        )
+
+    @staticmethod
+    def _change_row(c: KnowledgeChange) -> tuple:
+        return (
+            c.id,
+            c.target_type,
+            c.target_id,
+            c.operation,
+            c.key,
+            json.dumps(c.before, ensure_ascii=False),
+            json.dumps(c.after, ensure_ascii=False),
+            c.source_turn_id,
+            c.source_item_id,
+            c.actor_user_id,
+            c.created_at,
+        )
+
+    @staticmethod
+    def _row_to_change(r: sqlite3.Row) -> KnowledgeChange:
+        return KnowledgeChange(
+            id=r["id"],
+            target_type=r["target_type"],
+            target_id=r["target_id"],
+            operation=r["operation"],
+            key=r["key"],
+            before=json.loads(r["before_json"]) if r["before_json"] is not None else None,
+            after=json.loads(r["after_json"]) if r["after_json"] is not None else None,
+            source_turn_id=r["source_turn_id"],
+            source_item_id=r["source_item_id"],
+            actor_user_id=r["actor_user_id"],
+            created_at=r["created_at"] or "",
         )

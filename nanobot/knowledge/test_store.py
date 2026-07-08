@@ -109,6 +109,12 @@ def test_update_supersedes_prior_active(store):
     assert [h.value for h in hist] == ["Previous Example City", "Example City"]
     assert sum(1 for h in hist if h.status == "active") == 1  # at most one active
 
+    changes = store.list_changes(target_type="fact", target_id=f2.id)
+    assert len(changes) == 1
+    assert changes[0].operation == "set"
+    assert changes[0].before["value"] == "Example City"
+    assert changes[0].after["value"] == "Previous Example City"
+
 
 def test_idempotent_write_is_noop(store):
     f1 = _upsert_fact(store, "place:home", "address.city", "Example City")
@@ -164,6 +170,10 @@ def test_delete_frees_slot(store):
     f = _upsert_fact(store, "place:home", "address.city", "Example City")
     store.delete_fact(f.id)
     assert store.get_fact(subject_entity_id="place:home", predicate="address.city") is None
+    changes = store.list_changes(target_type="fact", target_id=f.id)
+    assert changes[0].operation == "delete"
+    assert changes[0].before["status"] == "active"
+    assert changes[0].after["status"] == "deleted"
     # slot is free again
     f2 = _upsert_fact(store, "place:home", "address.city", "Previous Example City")
     assert f2.value == "Previous Example City"

@@ -37,6 +37,10 @@ def new_fact_id() -> str:
     return f"fact:{uuid4().hex[:16]}"
 
 
+def new_change_id() -> str:
+    return f"change:{uuid4().hex[:16]}"
+
+
 @dataclass
 class Entity:
     """A stable node in the graph — a person, place, organization, or custom entity.
@@ -160,3 +164,20 @@ class PredicateRecord:
     auto_inverse: bool = False
     created_at: str = ""
     source_turn_id: str | None = None
+
+
+@dataclass
+class KnowledgeChange:
+    """Append-only history row for current-view knowledge mutations."""
+
+    id: str
+    target_type: str  # fact in the current facts-backed V1
+    target_id: str
+    operation: str  # set | delete
+    key: str
+    before: Any = None
+    after: Any = None
+    source_turn_id: str | None = None
+    source_item_id: str | None = None
+    actor_user_id: str | None = None
+    created_at: str = ""
