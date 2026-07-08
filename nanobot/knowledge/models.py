@@ -132,3 +132,31 @@ class Fact:
     def is_edge(self) -> bool:
         """True for an edge fact (points to another entity), False for a property."""
         return self.object_entity_id is not None
+
+
+@dataclass
+class PredicateRecord:
+    """A predicate registry row.
+
+    Curated predicates are seeded from code into SQLite so tools can expose the
+    current inventory to the model. Learned predicates are registered when the
+    user writes a clear fact with a non-curated key; V1 learned predicates are
+    literal properties only.
+    """
+
+    predicate: str
+    namespace_id: str = DEFAULT_NAMESPACE
+    tier: str = "curated"  # curated | learned
+    owner_user_id: str | None = DEFAULT_USER
+    value_type: str = "string"
+    cardinality: str = "single_property"
+    default_sensitivity: str = "normal"
+    object_type: str | None = None
+    subject_types: list[str] = field(default_factory=list)
+    values: list[str] = field(default_factory=list)
+    aliases: list[str] = field(default_factory=list)
+    description: str = ""
+    inverse_predicate: str | None = None
+    auto_inverse: bool = False
+    created_at: str = ""
+    source_turn_id: str | None = None

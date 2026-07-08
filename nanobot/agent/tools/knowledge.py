@@ -1,10 +1,9 @@
 """Agent tools for reading/writing the personal knowledge backend.
 
-``remember_facts`` records one or more durable personal/household facts; sensitive
-facts come back needing confirmation, which ``confirm_fact`` finalizes. The tool
-description
-is intentionally minimal (the full predicate guide is loaded on demand, not kept
-in every prompt); the server resolves/normalizes/validates.
+``remember_graph`` records explicit entity declarations plus property/edge facts;
+sensitive facts come back needing confirmation, which ``confirm_fact`` finalizes.
+The server resolves/creates entities, validates predicates, and enforces storage
+policy.
 """
 
 from __future__ import annotations
@@ -15,26 +14,31 @@ from typing import Any
 from nanobot.agent.context_vars import ctx_message_id, ctx_request_user_id
 from nanobot.agent.tools.base import Tool
 from nanobot.knowledge.backend import KnowledgeBackend
-from nanobot.knowledge.predicates import CURATED_PREDICATES, resolve_predicate
 from nanobot.knowledge.writer import WriteResult
 
-_REMEMBER_FACTS_DESC = (
-    "Record one or more durable personal or household facts the user explicitly "
-    "states (home location, a preference, a family member, a contact, a birthday). "
-    "Pass facts_json as a JSON array string. Put each clear fact as one "
-    "{subject, key, value} object — a single fact is a one-item array, e.g. "
-    """[{"subject":"home","key":"address.city","value":"Example City"}] """
-    "or "
-    """[{"subject":"self","key":"preferences.temperature_unit","value":"celsius"}]. """
-    "For new people or organizations, write the relationship edge plus profile.* "
-    "facts on the target entity; do not invent compound keys like "
-    "family.child.name or work.organization.name. "
-    "Prefer existing dotted keys. Do NOT include guesses, transient facts "
-    "(current weather/time/traffic/locations), or anything merely implied. "
-    "Sensitive facts (address, phone, email) come back needing confirmation — ask "
-    "the user, then call confirm_fact. If you're unsure which keys to use or how "
-    "to model a relationship (address, residence, work, family), read the "
-    "'knowledge-facts' skill first."
+_REMEMBER_GRAPH_DESC = (
+    "Record an explicit knowledge graph chosen from the user's current message. "
+    "Use this when the user introduces people, places, organizations, providers, "
+    "family members, addresses, or relationships among multiple entities. You "
+    "decide the entity nodes and relationship/property facts; the backend only "
+    "resolves/creates entities, validates predicates/types, and asks for "
+    "confirmation on sensitive facts. Pass graph_json as one JSON object string "
+    'with optional "predicates", plus "entities" and "facts" arrays. Entities use '
+    '{"ref":"child","type":"person","name":"Baby Example","aliases":["Baby"]}. '
+    "If search_knowledge returned an entity_id for an existing entity, include it "
+    "in the entity declaration. If a predicate is not in the catalog, explicitly "
+    "declare it in predicates[] with value_type/cardinality/sensitivity and type "
+    "metadata before using it. "
+    "Facts use local refs: "
+    '{"subject":"child","predicate":"profile.name","predicate_source":"existing",'
+    '"value":"Baby Example"} '
+    "for properties, or "
+    '{"subject":"child","predicate":"healthcare.pediatrician",'
+    '"predicate_source":"existing","object":"doctor"} for edges. Every fact must '
+    "include predicate_source: use existing for catalog/search_knowledge "
+    "predicates, and declared only for predicates declared in this graph_json. "
+    "Do not invent compound predicates like family.child.name; create a child "
+    "entity, a family.child edge, and profile.* facts on the child."
 )
 
 
@@ -90,100 +94,167 @@ def _predicate_inventory(facts: list[Any]) -> list[dict[str, Any]]:
     return sorted(by_predicate.values(), key=lambda item: item["predicate"])
 
 
-class RememberFactsTool(Tool):
-    """Write multiple typed facts to the knowledge store."""
+def _predicate_catalog(backend: KnowledgeBackend, *, limit: int = 80) -> str:
+    """Render available predicates compactly for the tool schema."""
+    records = backend.list_predicates(include_learned=True, limit=limit)
+    if not records:
+        return ""
+    lines = ["Available predicate keys:"]
+    for record in records:
+        if record.value_type == "entity_ref":
+            shape = f"{','.join(record.subject_types) or '*'} -> {record.object_type or 'entity'}"
+        else:
+            shape = record.value_type
+            if record.values:
+                shape = f"{shape}({', '.join(record.values)})"
+        tier = "" if record.tier == "curated" else " learned"
+        aliases = f"; aliases: {', '.join(record.aliases[:4])}" if record.aliases else ""
+        inverse = ""
+        if record.inverse_predicate:
+            inverse = f"; inverse: {record.inverse_predicate}"
+            if record.auto_inverse:
+                inverse += " (repair fallback)"
+        description = f"; {record.description}" if record.description else ""
+        lines.append(
+            f"- {record.predicate}: {shape}; {record.cardinality}; "
+            f"{record.default_sensitivity}{tier}{aliases}{inverse}{description}"
+        )
+    return "\n".join(lines)
+
+
+class RememberGraphTool(Tool):
+    """Write explicit entity declarations plus property/edge facts."""
 
     def __init__(self, backend: KnowledgeBackend) -> None:
         self._backend = backend
 
     @property
     def name(self) -> str:
-        return "remember_facts"
+        return "remember_graph"
 
     @property
     def description(self) -> str:
-        return _REMEMBER_FACTS_DESC
+        catalog = _predicate_catalog(self._backend)
+        return f"{_REMEMBER_GRAPH_DESC}\n\n{catalog}" if catalog else _REMEMBER_GRAPH_DESC
 
     @property
     def parameters(self) -> dict[str, Any]:
         return {
             "type": "object",
             "properties": {
-                "facts_json": {
+                "graph_json": {
                     "type": "string",
                     "description": (
-                        "A JSON array string of fact objects from the current user "
-                        "message. Each object must have subject, key, and value. "
-                        "Example: "
-                        '[{"subject":"self","key":"family.child","value":"Baby Example"}]'
+                        "A JSON object string with entities and facts arrays. "
+                        'Optionally include predicates for new predicate declarations. '
+                        'Example: {"entities":[{"ref":"child","type":"person",'
+                        '"name":"Baby Example"}],"facts":[{"subject":"self",'
+                        '"predicate":"family.child","predicate_source":"existing",'
+                        '"object":"child"}]}'
                     ),
                 },
             },
-            "required": ["facts_json"],
+            "required": ["graph_json"],
         }
 
     @staticmethod
-    def _parse_facts(
+    def _parse_graph(
         *,
-        facts_json: str | None = None,
-        facts: list[dict[str, Any]] | None = None,
-    ) -> list[dict[str, Any]]:
-        """Parse agent-facing JSON-string input while preserving internal list calls."""
-        if facts is not None:
-            parsed: Any = facts
+        graph_json: str | None = None,
+        graph: dict[str, Any] | None = None,
+    ) -> tuple[list[dict[str, Any]], list[dict[str, Any]], list[dict[str, Any]]]:
+        """Parse agent-facing JSON-string input while preserving internal dict calls."""
+        parsed: Any
+        if graph is not None:
+            parsed = graph
         else:
-            if not facts_json or not facts_json.strip():
-                raise ValueError("facts_json must be a non-empty JSON array string")
-            parsed = json.loads(facts_json)
-            if isinstance(parsed, dict) and isinstance(parsed.get("facts"), list):
-                parsed = parsed["facts"]
+            if not graph_json or not graph_json.strip():
+                raise ValueError("graph_json must be a non-empty JSON object string")
+            parsed = json.loads(graph_json)
 
-        if not isinstance(parsed, list):
-            raise ValueError("facts_json must decode to a JSON array")
-        for index, item in enumerate(parsed):
+        if not isinstance(parsed, dict):
+            raise ValueError("graph_json must decode to an object")
+        predicates = parsed.get("predicates", [])
+        entities = parsed.get("entities", [])
+        facts = parsed.get("facts", [])
+        if not isinstance(predicates, list):
+            raise ValueError("graph_json.predicates must be an array")
+        if not isinstance(entities, list):
+            raise ValueError("graph_json.entities must be an array")
+        if not isinstance(facts, list):
+            raise ValueError("graph_json.facts must be an array")
+        for index, item in enumerate(predicates):
             if not isinstance(item, dict):
-                raise ValueError(f"facts_json item {index} must be an object")
-            for key in ("subject", "key", "value"):
+                raise ValueError(f"graph_json.predicates[{index}] must be an object")
+            if "predicate" not in item and "key" not in item:
+                raise ValueError(
+                    f"graph_json.predicates[{index}] is missing 'predicate'"
+                )
+        for index, item in enumerate(entities):
+            if not isinstance(item, dict):
+                raise ValueError(f"graph_json.entities[{index}] must be an object")
+            for key in ("ref", "type"):
                 if key not in item:
-                    raise ValueError(f"facts_json item {index} is missing {key!r}")
-        return parsed
+                    raise ValueError(f"graph_json.entities[{index}] is missing {key!r}")
+        for index, item in enumerate(facts):
+            if not isinstance(item, dict):
+                raise ValueError(f"graph_json.facts[{index}] must be an object")
+            if "subject" not in item:
+                raise ValueError(f"graph_json.facts[{index}] is missing 'subject'")
+            if "predicate" not in item and "key" not in item:
+                raise ValueError(
+                    f"graph_json.facts[{index}] is missing 'predicate'"
+                )
+            if "predicate_source" not in item and "predicateSource" not in item:
+                raise ValueError(
+                    f"graph_json.facts[{index}] is missing 'predicate_source'"
+                )
+            if "value" not in item and "object" not in item:
+                raise ValueError(
+                    f"graph_json.facts[{index}] must include value or object"
+                )
+        return predicates, entities, facts
 
     async def execute(
         self,
-        facts_json: str | None = None,
-        facts: list[dict[str, Any]] | None = None,
+        graph_json: str | None = None,
+        graph: dict[str, Any] | None = None,
         **kwargs: Any,
     ) -> str:
         del kwargs
         try:
-            facts = self._parse_facts(facts_json=facts_json, facts=facts)
+            predicates, entities, facts = self._parse_graph(
+                graph_json=graph_json,
+                graph=graph,
+            )
         except (TypeError, ValueError, json.JSONDecodeError) as exc:
-            return f"Error: Invalid facts_json for remember_facts: {exc}"
+            return f"Error: Invalid graph_json for remember_graph: {exc}"
 
-        facts = self._backend.normalize_facts(facts)
-        results = []
-        counts: dict[str, int] = {}
         request_user_id = ctx_request_user_id.get()
         source_item_id = ctx_message_id.get()
-        limited_facts = facts[:20]
-        if not limited_facts:
-            return "Error: Invalid facts_json for remember_facts: at least one fact is required"
-
-        write_results = self._backend.remember_facts(
-            facts=limited_facts,
+        result = self._backend.remember_graph(
+            predicates=predicates,
+            entities=entities,
+            facts=facts,
             request_user_id=request_user_id,
             source_item_id=source_item_id,
-            limit=20,
         )
-        for index, (fact, result) in enumerate(zip(limited_facts, write_results, strict=False)):
-            payload = _write_result_payload(result)
+
+        counts: dict[str, int] = {}
+        fact_results = []
+        for index, (fact, write_result) in enumerate(zip(facts, result.facts, strict=False)):
+            payload = _write_result_payload(write_result)
             counts[payload["status"]] = counts.get(payload["status"], 0) + 1
-            results.append({
+            fact_results.append({
                 "index": index,
                 "input": {
                     "subject": fact.get("subject", ""),
-                    "key": fact.get("key", ""),
+                    "predicate": fact.get("predicate") or fact.get("key") or "",
+                    "predicate_source": (
+                        fact.get("predicate_source") or fact.get("predicateSource") or ""
+                    ),
                     "value": fact.get("value"),
+                    "object": fact.get("object"),
                 },
                 **payload,
             })
@@ -193,24 +264,46 @@ class RememberFactsTool(Tool):
             message = "Ask the user to confirm the sensitive facts, then call confirm_fact."
         elif counts.get("needs_clarification"):
             status = "partial" if counts.get("written") else "needs_clarification"
-            message = "Some facts need clarification before they can be saved."
+            message = "Some graph facts need clarification before they can be saved."
         elif counts.get("written"):
             status = "written"
-            message = "Facts saved."
+            message = "Graph facts saved."
         else:
             status = "noop"
-            message = "No facts were saved."
+            message = "No graph facts were saved."
+
+        entity_payloads = [entity.to_dict() for entity in result.entities]
+        predicate_payloads = [predicate.to_dict() for predicate in result.predicates]
+        entity_errors = [
+            entity for entity in entity_payloads if entity.get("status") != "resolved"
+        ]
+        predicate_errors = [
+            predicate
+            for predicate in predicate_payloads
+            if predicate.get("status") not in {"created", "existing", "unused"}
+        ]
+        if entity_errors or predicate_errors:
+            if status in {"written", "needs_confirmation"}:
+                status = "partial"
+            elif status == "noop":
+                status = "needs_clarification"
+            message = (
+                "Some predicates or entities need clarification before all graph "
+                "facts can be saved."
+            )
 
         return _json({
             "status": status,
             "summary": counts,
             "message": message,
-            "results": results,
+            "predicates": predicate_payloads,
+            "entities": entity_payloads,
+            "results": fact_results,
         })
 
 
 class ConfirmFactTool(Tool):
-    """Finalize a fact that ``remember_facts`` flagged as needing confirmation."""
+    """Finalize a fact that ``remember_graph`` flagged as needing confirmation."""
 
     def __init__(self, backend: KnowledgeBackend) -> None:
         self._backend = backend
@@ -222,7 +315,7 @@ class ConfirmFactTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Confirm and save a sensitive fact that a remember_facts result item "
+            "Confirm and save a sensitive fact that a remember_graph result item "
             "returned as needing confirmation. Only call after the user has agreed."
         )
 
@@ -233,7 +326,7 @@ class ConfirmFactTool(Tool):
             "properties": {
                 "confirmation_id": {
                     "type": "string",
-                    "description": "The confirmation_id from the remember_facts result item.",
+                    "description": "The confirmation_id from the remember_graph result item.",
                 }
             },
             "required": ["confirmation_id"],
@@ -267,6 +360,8 @@ class SearchKnowledgeTool(Tool):
             "need known entities or durable facts such as home/work locations, "
             "family members, contacts, preferences, or addresses. This is not "
             "for transient memories or current external facts like weather/time. "
+            "Results include entity_id; pass it into remember_graph when updating "
+            "or adding facts to a specific existing entity. "
             "If the result status is predicate_not_found, inspect "
             "available_predicates and retry with a relevant predicate or without "
             "a predicate filter."
@@ -324,7 +419,7 @@ class SearchKnowledgeTool(Tool):
         subject_entity_id = (subject_entity_id or "").strip() or None
         limit = max(1, min(int(limit or 10), 20))
         predicates = [p for p in (predicates or []) if p]
-        canonical_predicates = [resolve_predicate(p)[0] for p in predicates]
+        canonical_predicates = [self._backend.resolve_predicate(p)[0] for p in predicates]
 
         if not query and subject_entity_id is None and not predicates:
             return _json({
@@ -348,9 +443,12 @@ class SearchKnowledgeTool(Tool):
         if not include_sensitive and canonical_predicates and (
             fact_subject_id is not None or not query
         ):
+            predicate_sensitivity = {
+                record.predicate: record.default_sensitivity
+                for record in self._backend.list_predicates(include_learned=True, limit=500)
+            }
             include_sensitive = any(
-                (spec := CURATED_PREDICATES.get(predicate)) is not None
-                and spec.sensitivity in {"private", "secret"}
+                predicate_sensitivity.get(predicate) in {"private", "secret"}
                 for predicate in canonical_predicates
             )
 

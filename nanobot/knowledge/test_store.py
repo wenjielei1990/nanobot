@@ -169,35 +169,6 @@ def test_delete_frees_slot(store):
     assert f2.value == "Previous Example City"
 
 
-def test_store_migrates_legacy_baby_dob_to_profile_birth_date(tmp_path):
-    store = KnowledgeStore(tmp_path / "knowledge.db")
-    legacy = _upsert_fact(
-        store,
-        "person:baby",
-        "baby.dob",
-        "2026-09-18",
-        sensitivity="normal",
-        value_type="string",
-    )
-    store.close()
-
-    store = KnowledgeStore(tmp_path / "knowledge.db")
-    try:
-        migrated = store.get_fact(
-            subject_entity_id="person:baby",
-            predicate="profile.birth_date",
-        )
-        assert migrated is not None
-        assert migrated.id == legacy.id
-        assert migrated.slot_key == "profile.birth_date"
-        assert migrated.value == "2026-09-18"
-        assert migrated.value_type == "date"
-        assert migrated.sensitivity == "private"
-        assert store.get_fact(subject_entity_id="person:baby", predicate="baby.dob") is None
-    finally:
-        store.close()
-
-
 def test_hard_delete_fact_removes_history_row(store):
     f = _upsert_fact(store, "place:home", "address.city", "Example City")
 
@@ -296,6 +267,150 @@ def test_resolve_predicate_curated_alias_and_learned():
 
     pred, spec = resolve_predicate("Favorite Grocery")  # not curated
     assert spec is None and pred == "favorite_grocery"
+
+
+def test_store_seeds_curated_predicates_and_resolves_alias(store):
+    records = store.list_predicates(include_learned=False, limit=100)
+    by_predicate = {record.predicate: record for record in records}
+
+    assert "address.city" in by_predicate
+    pediatrician = by_predicate["healthcare.pediatrician"]
+    assert pediatrician.value_type == "entity_ref"
+    assert pediatrician.object_type == "person"
+    assert pediatrician.default_sensitivity == "private"
+    assert "pediatrician" in pediatrician.description
+    assert "儿医" in pediatrician.aliases
+    dentist = by_predicate["healthcare.dentist"]
+    assert dentist.value_type == "entity_ref"
+    assert dentist.object_type == "person"
+    assert dentist.default_sensitivity == "private"
+    assert "牙医" in dentist.aliases
+    assert "relationship.person" not in by_predicate
+    assert by_predicate["family.child"].inverse_predicate == "family.parent"
+    assert by_predicate["family.child"].auto_inverse is True
+    assert by_predicate["family.parent"].inverse_predicate == "family.child"
+    assert by_predicate["family.parent"].auto_inverse is True
+    assert by_predicate["family.spouse"].inverse_predicate == "family.spouse"
+    assert by_predicate["family.spouse"].auto_inverse is True
+    assert "relationship.friend" in by_predicate
+    assert by_predicate["relationship.friend"].inverse_predicate is None
+    assert by_predicate["relationship.friend"].auto_inverse is False
+    assert "relationship.coworker" in by_predicate
+    assert "relationship.neighbor" in by_predicate
+    phone = by_predicate["contact.phone"]
+    assert phone.value_type == "phone"
+    assert phone.default_sensitivity == "private"
+    assert "电话" in phone.aliases
+    email = by_predicate["contact.email"]
+    assert email.value_type == "email"
+    assert email.default_sensitivity == "private"
+    assert "邮箱" in email.aliases
+    assert by_predicate["address.country"].value_type == "address"
+    assert by_predicate["contact.website"].value_type == "url"
+    assert by_predicate["contact.emergency_contact"].value_type == "entity_ref"
+    assert by_predicate["work.title"].value_type == "string"
+    assert by_predicate["healthcare.primary_care_doctor"].value_type == "entity_ref"
+    assert by_predicate["healthcare.pharmacy"].object_type == "place"
+    assert by_predicate["preferences.language"].value_type == "string"
+    assert by_predicate["preferences.distance_unit"].values == ["miles", "kilometers"]
+    assert by_predicate["preferences.weight_unit"].values == ["pounds", "kilograms"]
+
+    predicate, spec = store.resolve_predicate("儿医")
+    assert predicate == "healthcare.pediatrician"
+    assert spec is not None
+    assert spec.value_type == "entity_ref"
+
+    predicate, spec = store.resolve_predicate("牙医")
+    assert predicate == "healthcare.dentist"
+    assert spec is not None
+    assert spec.value_type == "entity_ref"
+
+    predicate, spec = store.resolve_predicate("朋友")
+    assert predicate == "relationship.friend"
+    assert spec is not None
+    assert spec.value_type == "entity_ref"
+
+    predicate, spec = store.resolve_predicate("colleague")
+    assert predicate == "relationship.coworker"
+    assert spec is not None
+    assert spec.value_type == "entity_ref"
+
+    predicate, spec = store.resolve_predicate("邻居")
+    assert predicate == "relationship.neighbor"
+    assert spec is not None
+    assert spec.value_type == "entity_ref"
+
+    predicate, spec = store.resolve_predicate("电话")
+    assert predicate == "contact.phone"
+    assert spec is not None
+    assert spec.value_type == "phone"
+
+    predicate, spec = store.resolve_predicate("email")
+    assert predicate == "contact.email"
+    assert spec is not None
+    assert spec.value_type == "email"
+
+    predicate, spec = store.resolve_predicate("website")
+    assert predicate == "contact.website"
+    assert spec is not None
+    assert spec.value_type == "url"
+
+    predicate, spec = store.resolve_predicate("emergency contact")
+    assert predicate == "contact.emergency_contact"
+    assert spec is not None
+    assert spec.value_type == "entity_ref"
+
+    predicate, spec = store.resolve_predicate("job title")
+    assert predicate == "work.title"
+    assert spec is not None
+    assert spec.value_type == "string"
+
+    predicate, spec = store.resolve_predicate("pcp")
+    assert predicate == "healthcare.primary_care_doctor"
+    assert spec is not None
+    assert spec.value_type == "entity_ref"
+
+    predicate, spec = store.resolve_predicate("药店")
+    assert predicate == "healthcare.pharmacy"
+    assert spec is not None
+    assert spec.object_type == "place"
+
+    predicate, spec = store.resolve_predicate("距离单位")
+    assert predicate == "preferences.distance_unit"
+    assert spec is not None
+    assert spec.values == ("miles", "kilometers")
+
+
+def test_curated_alias_wins_over_legacy_learned_predicate(store):
+    store.ensure_learned_predicate(
+        "provider.dentist",
+        owner_user_id="user_a",
+        value_type="entity_ref",
+        default_sensitivity="private",
+    )
+
+    predicate, spec = store.resolve_predicate("provider.dentist")
+
+    assert predicate == "healthcare.dentist"
+    assert spec is not None
+    assert spec.value_type == "entity_ref"
+
+
+def test_store_registers_learned_predicate(store):
+    record = store.ensure_learned_predicate(
+        "favorite grocery",
+        owner_user_id="user_a",
+        default_sensitivity="normal",
+    )
+
+    assert record.predicate == "favorite_grocery"
+    assert record.tier == "learned"
+    assert record.owner_user_id == "user_a"
+
+    predicate, spec = store.resolve_predicate("favorite grocery")
+    assert predicate == "favorite_grocery"
+    assert spec is not None
+    assert spec.value_type == "string"
 
 
 def test_derive_slot_key_by_cardinality():

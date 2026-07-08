@@ -8,7 +8,7 @@ import pytest
 
 from nanobot.agent.tools.factory import build_default_tools
 from nanobot.agent.tools.knowledge import (
-    RememberFactsTool,
+    RememberGraphTool,
     SearchKnowledgeTool,
 )
 from nanobot.bus.queue import MessageBus
@@ -25,113 +25,138 @@ def backend(tmp_path):
         store.close()
 
 
-@pytest.mark.asyncio
-async def test_remember_facts_single_item_normalizes(backend):
-    tool = RememberFactsTool(backend)
+def test_remember_graph_description_exposes_predicate_catalog(backend):
+    tool = RememberGraphTool(backend)
 
-    output = await tool.execute(
-        facts=[{"subject": "self", "key": "temperature unit", "value": "华氏"}],
-    )
-    payload = json.loads(output)
+    description = tool.description
 
-    assert payload["status"] == "written"
-    assert payload["results"][0]["predicate"] == "preferences.temperature_unit"
-    assert payload["results"][0]["value"] == "fahrenheit"
-    assert payload["results"][0]["fact_id"].startswith("fact:")
-
-
-@pytest.mark.asyncio
-async def test_remember_facts_records_multiple_explicit_facts(backend):
-    tool = RememberFactsTool(backend)
-
-    output = await tool.execute(
-        facts=[
-            {"subject": "self", "key": "family.child", "value": "Baby Example"},
-            {"subject": "Baby Example", "key": "family.parent", "value": "self"},
-            {"subject": "Baby Example", "key": "profile.name", "value": "Baby Example"},
-            {"subject": "Baby Example", "key": "profile.gender", "value": "男宝宝"},
-        ],
-    )
-    payload = json.loads(output)
-
-    assert payload["status"] == "written"
-    assert payload["summary"] == {"written": 4}
-    assert [item["predicate"] for item in payload["results"]] == [
-        "family.child",
-        "family.parent",
-        "profile.name",
-        "profile.gender",
-    ]
-    assert payload["results"][3]["value"] == "male"
+    assert "Available predicate keys:" in description
+    assert "healthcare.pediatrician" in description
+    assert "healthcare.dentist" in description
+    assert "relationship.friend" in description
+    assert "relationship.coworker" in description
+    assert "relationship.neighbor" in description
+    assert "relationship.person" not in description
+    assert "contact.phone" in description
+    assert "contact.email" in description
+    assert "contact.website" in description
+    assert "contact.emergency_contact" in description
+    assert "work.title" in description
+    assert "healthcare.primary_care_doctor" in description
+    assert "healthcare.pharmacy" in description
+    assert "preferences.distance_unit" in description
+    assert "preferences.weight_unit" in description
+    assert "pediatrician or primary child healthcare provider" in description
+    assert "address.city" in description
 
 
 @pytest.mark.asyncio
-async def test_remember_facts_accepts_agent_facing_json_string(backend):
-    tool = RememberFactsTool(backend)
+async def test_remember_graph_records_explicit_entities_and_edges(backend):
+    tool = RememberGraphTool(backend)
 
     output = await tool.execute(
-        facts_json=json.dumps(
-            [
-                {"subject": "self", "key": "family.child", "value": "Baby Example"},
-                {"subject": "Baby Example", "key": "profile.gender", "value": "男宝宝"},
-            ]
+        graph_json=json.dumps(
+            {
+                "entities": [
+                    {"ref": "child", "type": "person", "name": "Baby Example"},
+                    {"ref": "doctor", "type": "person", "name": "Dr. Jordan Example"},
+                ],
+                "facts": [
+                    {
+                        "subject": "self",
+                        "predicate": "family.child",
+                        "predicate_source": "existing",
+                        "object": "child",
+                    },
+                    {
+                        "subject": "child",
+                        "predicate": "profile.name",
+                        "predicate_source": "existing",
+                        "value": "Baby Example",
+                    },
+                    {
+                        "subject": "child",
+                        "predicate": "healthcare.pediatrician",
+                        "predicate_source": "existing",
+                        "object": "doctor",
+                    },
+                ],
+            }
         ),
     )
     payload = json.loads(output)
 
-    assert payload["status"] == "written"
-    assert payload["summary"] == {"written": 2}
-    assert payload["results"][1]["predicate"] == "profile.gender"
-    assert payload["results"][1]["value"] == "male"
-
-
-def test_remember_facts_schema_uses_json_string_for_gemini_compatibility(backend):
-    tool = RememberFactsTool(backend)
-
-    schema = tool.parameters
-
-    assert schema["required"] == ["facts_json"]
-    assert schema["properties"]["facts_json"]["type"] == "string"
-    assert "facts" not in schema["properties"]
+    assert payload["status"] == "needs_confirmation"
+    assert [entity["status"] for entity in payload["entities"]] == ["resolved", "resolved"]
+    assert [item["predicate"] for item in payload["results"]] == [
+        "family.child",
+        "profile.name",
+        "healthcare.pediatrician",
+    ]
+    assert payload["results"][2]["confirmation_id"]
 
 
 @pytest.mark.asyncio
-async def test_remember_facts_result_inputs_follow_normalized_child_facts(backend):
-    tool = RememberFactsTool(backend)
+async def test_remember_graph_accepts_explicit_predicate_declarations(backend):
+    tool = RememberGraphTool(backend)
 
     output = await tool.execute(
-        facts_json=json.dumps(
-            [
-                {
-                    "subject": "self",
-                    "key": "family.child.name",
-                    "value": "Example Child Fullname",
-                },
-                {"subject": "self", "key": "family.child.nickname", "value": "Baby Example"},
-                {"subject": "self", "key": "family.child.nickname", "value": "Baby Ex"},
-                {"subject": "self", "key": "family.child.birth_date", "value": "--06-03"},
-                {"subject": "self", "key": "family.child.gender", "value": "male"},
-            ]
+        graph_json=json.dumps(
+            {
+                "predicates": [
+                    {
+                        "predicate": "service.cleaner",
+                        "value_type": "entity_ref",
+                        "cardinality": "single_edge",
+                        "sensitivity": "private",
+                        "subject_types": ["person"],
+                        "object_type": "person",
+                        "description": "A person's house cleaner or cleaning service contact.",
+                    }
+                ],
+                "entities": [
+                    {"ref": "person", "type": "person", "name": "Example Person"},
+                    {"ref": "cleaner", "type": "person", "name": "Jordan Cleaner"},
+                ],
+                "facts": [
+                    {
+                        "subject": "person",
+                        "predicate": "service.cleaner",
+                        "predicate_source": "declared",
+                        "object": "cleaner",
+                    }
+                ],
+            }
         ),
     )
     payload = json.loads(output)
 
-    assert [item["input"]["key"] for item in payload["results"]] == [
-        "family.child",
-        "profile.name",
-        "profile.nickname",
-        "profile.nickname",
-        "profile.birth_date",
-        "profile.gender",
-    ]
-    assert [item["predicate"] for item in payload["results"]] == [
-        "family.child",
-        "profile.name",
-        "profile.nickname",
-        "profile.nickname",
-        "profile.birth_date",
-        "profile.gender",
-    ]
+    assert payload["status"] == "needs_confirmation"
+    assert payload["predicates"][0]["status"] == "created"
+    assert payload["results"][0]["predicate"] == "service.cleaner"
+
+
+@pytest.mark.asyncio
+async def test_remember_graph_requires_fact_predicate_source(backend):
+    tool = RememberGraphTool(backend)
+
+    output = await tool.execute(
+        graph_json=json.dumps(
+            {
+                "entities": [],
+                "facts": [
+                    {
+                        "subject": "self",
+                        "predicate": "profile.nickname",
+                        "value": "Example",
+                    }
+                ],
+            }
+        ),
+    )
+
+    assert output.startswith("Error: Invalid graph_json")
+    assert "predicate_source" in output
 
 
 @pytest.mark.asyncio
@@ -223,6 +248,7 @@ async def test_default_tools_register_knowledge_tools(tmp_path):
     )
 
     assert not tools.has("remember_fact")  # singular is backend-only now
-    assert tools.has("remember_facts")
+    assert tools.has("remember_graph")
+    assert not tools.has("remember_facts")
     assert tools.has("confirm_fact")
     assert tools.has("search_knowledge")

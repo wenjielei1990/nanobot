@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from nanobot.knowledge.backend import KnowledgeBackend
+from nanobot.knowledge.models import Entity
 from nanobot.knowledge.store import KnowledgeStore
 
 
@@ -97,7 +98,7 @@ def test_backend_hard_delete_entity_cascades_attached_facts(tmp_path):
 
         counts = backend.hard_delete_entity(entity_id=child.entity_id)
 
-        assert counts == {"entities": 1, "facts": 3}
+        assert counts == {"entities": 1, "facts": 4}
         assert backend.search_entities(query="Baby Example", entity_types=["person"]) == []
         facts = backend.list_facts(include_sensitive=True)
         assert {fact.predicate for fact in facts} == {"account.user_id"}
@@ -180,5 +181,487 @@ def test_backend_normalizes_spouse_compound_profile_facts(tmp_path):
         spouse = backend.search_entities(query="Ali", entity_types=["person"])[0]
         assert spouse.canonical_name == "Example Friend"
         assert "Ali" in spouse.aliases
+    finally:
+        store.close()
+
+
+def test_backend_records_pediatrician_edge_and_clinic_place(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        results = backend.remember_facts(
+            facts=[
+                {"subject": "Baby Example", "key": "profile.name", "value": "Baby Example"},
+                {
+                    "subject": "Baby Example",
+                    "key": "healthcare.pediatrician",
+                    "value": "Dr. Jordan Example",
+                },
+                {
+                    "subject": "Dr. Jordan Example",
+                    "key": "profile.name",
+                    "value": "Dr. Jordan Example",
+                },
+                {
+                    "subject": "Dr. Jordan Example",
+                    "key": "work.place",
+                    "value": "Example Medical Plaza",
+                },
+                {
+                    "subject": "Example Medical Plaza",
+                    "key": "address.street",
+                    "value": "123 Example Medical Plaza Suite 200",
+                },
+                {
+                    "subject": "Example Medical Plaza",
+                    "key": "address.city",
+                    "value": "Example City",
+                },
+                {
+                    "subject": "Example Medical Plaza",
+                    "key": "address.zip",
+                    "value": "99999",
+                },
+            ],
+        )
+
+        assert [result.predicate for result in results] == [
+            "profile.name",
+            "healthcare.pediatrician",
+            "profile.name",
+            "work.place",
+            "address.street",
+            "address.city",
+            "address.zip",
+        ]
+        assert [result.status for result in results] == [
+            "written",
+            "needs_confirmation",
+            "written",
+            "written",
+            "needs_confirmation",
+            "written",
+            "needs_confirmation",
+        ]
+        confirmed_provider = backend.confirm_fact(confirmation_id=results[1].pending_id or "")
+        assert confirmed_provider.status == "written"
+
+        child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
+        doctor = backend.search_entities(query="Dr. Jordan Example", entity_types=["person"])[0]
+        clinic = backend.search_entities(query="Example Medical Plaza", entity_types=["place"])[0]
+        child_facts = backend.list_facts(
+            subject_entity_id=child.entity_id,
+            predicates=["healthcare.pediatrician"],
+            include_sensitive=True,
+        )
+        doctor_facts = backend.list_facts(
+            subject_entity_id=doctor.entity_id,
+            predicates=["work.place"],
+        )
+        clinic_facts = backend.list_facts(
+            subject_entity_id=clinic.entity_id,
+            predicates=["address.city"],
+        )
+
+        assert child_facts[0].object_entity_id == doctor.entity_id
+        assert doctor_facts[0].object_entity_id == clinic.entity_id
+        assert clinic_facts[0].value == "Example City"
+    finally:
+        store.close()
+
+
+def test_backend_remembers_explicit_graph_entities_and_edges(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        result = backend.remember_graph(
+            entities=[
+                {
+                    "ref": "child",
+                    "type": "person",
+                    "name": "Baby Example",
+                    "aliases": ["Baby"],
+                },
+                {
+                    "ref": "doctor",
+                    "type": "person",
+                    "name": "Dr. Jordan Example",
+                },
+                {
+                    "ref": "clinic",
+                    "type": "place",
+                    "name": "Example Medical Plaza",
+                },
+            ],
+            facts=[
+                {
+                    "subject": "self",
+                    "predicate": "family.child",
+                    "predicate_source": "existing",
+                    "object": "child",
+                },
+                {
+                    "subject": "child",
+                    "predicate": "profile.name",
+                    "predicate_source": "existing",
+                    "value": "Baby Example",
+                },
+                {
+                    "subject": "child",
+                    "predicate": "healthcare.pediatrician",
+                    "predicate_source": "existing",
+                    "object": "doctor",
+                },
+                {
+                    "subject": "doctor",
+                    "predicate": "work.place",
+                    "predicate_source": "existing",
+                    "object": "clinic",
+                },
+                {
+                    "subject": "clinic",
+                    "predicate": "address.city",
+                    "predicate_source": "existing",
+                    "value": "Example City",
+                },
+            ],
+        )
+
+        assert [entity.status for entity in result.entities] == [
+            "resolved",
+            "resolved",
+            "resolved",
+        ]
+        assert [fact.status for fact in result.facts] == [
+            "written",
+            "written",
+            "needs_confirmation",
+            "written",
+            "written",
+        ]
+        confirmed = backend.confirm_fact(confirmation_id=result.facts[2].pending_id or "")
+        assert confirmed.status == "written"
+
+        child = backend.search_entities(query="Baby", entity_types=["person"])[0]
+        doctor = backend.search_entities(query="Dr. Jordan Example", entity_types=["person"])[0]
+        clinic = backend.search_entities(query="Example Medical Plaza", entity_types=["place"])[0]
+        child_provider = backend.list_facts(
+            subject_entity_id=child.entity_id,
+            predicates=["healthcare.pediatrician"],
+            include_sensitive=True,
+        )
+        doctor_work = backend.list_facts(
+            subject_entity_id=doctor.entity_id,
+            predicates=["work.place"],
+        )
+        clinic_city = backend.list_facts(
+            subject_entity_id=clinic.entity_id,
+            predicates=["address.city"],
+        )
+
+        assert child_provider[0].object_entity_id == doctor.entity_id
+        assert doctor_work[0].object_entity_id == clinic.entity_id
+        assert clinic_city[0].value == "Example City"
+    finally:
+        store.close()
+
+
+def test_backend_graph_does_not_write_facts_for_failed_entity_refs(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        result = backend.remember_graph(
+            entities=[
+                {"ref": "clinic", "type": "unknown_type", "name": "Example Clinic"},
+            ],
+            facts=[
+                {
+                    "subject": "clinic",
+                    "predicate": "address.city",
+                    "predicate_source": "existing",
+                    "value": "Example City",
+                },
+            ],
+        )
+
+        assert result.entities[0].status == "needs_clarification"
+        assert result.facts[0].status == "needs_clarification"
+        assert "did not resolve" in result.facts[0].message
+        assert backend.search_entities(query="Example Clinic") == []
+    finally:
+        store.close()
+
+
+def test_backend_graph_uses_entity_id_when_provided(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        first = store.upsert_entity(
+            Entity(id="", entity_type="person", canonical_name="Alex", aliases=["Alex"])
+        )
+        second = store.upsert_entity(
+            Entity(id="", entity_type="person", canonical_name="Alex", aliases=["Alex"])
+        )
+        backend = KnowledgeBackend(store)
+
+        result = backend.remember_graph(
+            entities=[
+                {
+                    "ref": "alex",
+                    "type": "person",
+                    "entity_id": second.id,
+                    "name": "Alex",
+                }
+            ],
+            facts=[
+                {
+                    "subject": "alex",
+                    "predicate": "profile.nickname",
+                    "predicate_source": "existing",
+                    "value": "Al",
+                },
+            ],
+        )
+
+        assert result.entities[0].status == "resolved"
+        assert result.entities[0].entity.entity_id == second.id
+        facts = backend.list_facts(
+            subject_entity_id=second.id,
+            predicates=["profile.nickname"],
+        )
+        assert [fact.value for fact in facts] == ["Al"]
+        assert backend.list_facts(
+            subject_entity_id=first.id,
+            predicates=["profile.nickname"],
+        ) == []
+    finally:
+        store.close()
+
+
+def test_backend_graph_returns_ambiguous_entity_candidates(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        store.upsert_entity(
+            Entity(id="", entity_type="person", canonical_name="Alex", aliases=["Alex"])
+        )
+        store.upsert_entity(
+            Entity(id="", entity_type="person", canonical_name="Alex", aliases=["Alex"])
+        )
+        backend = KnowledgeBackend(store)
+
+        result = backend.remember_graph(
+            entities=[
+                {"ref": "alex", "type": "person", "name": "Alex"},
+            ],
+            facts=[
+                {
+                    "subject": "alex",
+                    "predicate": "profile.nickname",
+                    "predicate_source": "existing",
+                    "value": "Al",
+                },
+            ],
+        )
+
+        assert result.entities[0].status == "ambiguous"
+        assert len(result.entities[0].candidates or []) == 2
+        assert result.facts[0].status == "needs_clarification"
+        assert backend.list_facts(predicates=["profile.nickname"]) == []
+    finally:
+        store.close()
+
+
+def test_backend_graph_requires_unknown_predicate_declaration(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+
+        result = backend.remember_graph(
+            entities=[
+                {"ref": "person", "type": "person", "name": "Example Person"},
+                {"ref": "cleaner", "type": "person", "name": "Jordan Cleaner"},
+            ],
+            facts=[
+                {
+                    "subject": "person",
+                    "predicate": "service.cleaner",
+                    "predicate_source": "declared",
+                    "object": "cleaner",
+                },
+            ],
+        )
+
+        assert result.facts[0].status == "needs_clarification"
+        assert "missing from graph predicates" in result.facts[0].message
+        assert store.get_predicate_record("service.cleaner") is None
+    finally:
+        store.close()
+
+
+def test_backend_graph_requires_fact_predicate_source(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+
+        result = backend.remember_graph(
+            entities=[],
+            facts=[
+                {"subject": "self", "predicate": "profile.nickname", "value": "Example"},
+            ],
+        )
+
+        assert result.facts[0].status == "needs_clarification"
+        assert "predicate_source" in result.facts[0].message
+        assert backend.list_facts(predicates=["profile.nickname"]) == []
+    finally:
+        store.close()
+
+
+def test_backend_graph_rejects_existing_predicate_marked_declared(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+
+        result = backend.remember_graph(
+            entities=[],
+            facts=[
+                {
+                    "subject": "self",
+                    "predicate": "profile.nickname",
+                    "predicate_source": "declared",
+                    "value": "Example",
+                },
+            ],
+        )
+
+        assert result.facts[0].status == "needs_clarification"
+        assert "already exists" in result.facts[0].message
+        assert backend.list_facts(predicates=["profile.nickname"]) == []
+    finally:
+        store.close()
+
+
+def test_backend_graph_rejects_declared_predicate_marked_existing(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+
+        result = backend.remember_graph(
+            predicates=[
+                {
+                    "predicate": "service.cleaner",
+                    "value_type": "entity_ref",
+                    "cardinality": "single_edge",
+                    "sensitivity": "private",
+                    "subject_types": ["person"],
+                    "object_type": "person",
+                    "description": "A person's house cleaner or cleaning service contact.",
+                }
+            ],
+            entities=[
+                {"ref": "person", "type": "person", "name": "Example Person"},
+                {"ref": "cleaner", "type": "person", "name": "Jordan Cleaner"},
+            ],
+            facts=[
+                {
+                    "subject": "person",
+                    "predicate": "service.cleaner",
+                    "predicate_source": "existing",
+                    "object": "cleaner",
+                },
+            ],
+        )
+
+        assert result.predicates[0].status == "unused"
+        assert result.facts[0].status == "needs_clarification"
+        assert "was declared in this graph" in result.facts[0].message
+        assert store.get_predicate_record("service.cleaner") is None
+        assert backend.list_facts(predicates=["service.cleaner"], include_sensitive=True) == []
+    finally:
+        store.close()
+
+
+def test_backend_graph_does_not_persist_declared_predicate_when_entity_ref_fails(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+
+        result = backend.remember_graph(
+            predicates=[
+                {
+                    "predicate": "service.cleaner",
+                    "value_type": "entity_ref",
+                    "cardinality": "single_edge",
+                    "sensitivity": "private",
+                    "subject_types": ["person"],
+                    "object_type": "person",
+                    "description": "A person's house cleaner or cleaning service contact.",
+                }
+            ],
+            entities=[
+                {"ref": "cleaner", "type": "unknown_type", "name": "Jordan Cleaner"},
+            ],
+            facts=[
+                {
+                    "subject": "self",
+                    "predicate": "service.cleaner",
+                    "predicate_source": "declared",
+                    "object": "cleaner",
+                },
+            ],
+        )
+
+        assert result.predicates[0].status == "unused"
+        assert result.entities[0].status == "needs_clarification"
+        assert result.facts[0].status == "needs_clarification"
+        assert "did not resolve" in result.facts[0].message
+        assert store.get_predicate_record("service.cleaner") is None
+    finally:
+        store.close()
+
+
+def test_backend_graph_declares_and_uses_new_edge_predicate(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+
+        result = backend.remember_graph(
+            predicates=[
+                {
+                    "predicate": "service.cleaner",
+                    "value_type": "entity_ref",
+                    "cardinality": "single_edge",
+                    "sensitivity": "private",
+                    "subject_types": ["person"],
+                    "object_type": "person",
+                    "description": "A person's house cleaner or cleaning service contact.",
+                }
+            ],
+            entities=[
+                {"ref": "person", "type": "person", "name": "Example Person"},
+                {"ref": "cleaner", "type": "person", "name": "Jordan Cleaner"},
+            ],
+            facts=[
+                {
+                    "subject": "person",
+                    "predicate": "service.cleaner",
+                    "predicate_source": "declared",
+                    "object": "cleaner",
+                },
+            ],
+        )
+
+        assert result.predicates[0].status == "created"
+        assert result.facts[0].status == "needs_confirmation"
+        confirmed = backend.confirm_fact(confirmation_id=result.facts[0].pending_id or "")
+        assert confirmed.status == "written"
+
+        person = backend.search_entities(query="Example Person", entity_types=["person"])[0]
+        cleaner = backend.search_entities(query="Jordan Cleaner", entity_types=["person"])[0]
+        facts = backend.list_facts(
+            subject_entity_id=person.entity_id,
+            predicates=["service.cleaner"],
+            include_sensitive=True,
+        )
+        assert facts[0].object_entity_id == cleaner.entity_id
     finally:
         store.close()

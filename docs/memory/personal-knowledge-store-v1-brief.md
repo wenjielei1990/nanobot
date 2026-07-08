@@ -89,7 +89,7 @@ person:p_01 preferences.temperature_unit = fahrenheit
 person:p_02 --work.place--> place:pl_02
 person:p_01 --family.child--> person:p_03
 person:p_03 --family.parent--> person:p_01
-person:p_01 --relationship.person--> person:p_04
+person:p_01 --relationship.friend--> person:p_04
 ```
 
 ---
@@ -143,7 +143,7 @@ person:p_01
   residence.place -> place:pl_01
   family.spouse -> person:p_02
   family.child -> person:p_03
-  relationship.person -> person:p_04 metadata.kind = friend
+  relationship.friend -> person:p_04
 
 person:p_02
   profile.name = ...
@@ -237,10 +237,10 @@ LLM key -> resolve_predicate -> predicate -> derive_slot_key -> unique constrain
 address.city                 -> slot_key = address.city
 work.place                   -> slot_key = work.place
 family.child person:p_03     -> slot_key = family.child:person:p_03
-relationship.person p_04     -> slot_key = relationship.person:person:p_04
+relationship.friend p_04     -> slot_key = relationship.friend:person:p_04
 ```
 
-这样一个人可以有多个 `family.child` / `relationship.person` active edge；但 `work.place`
+这样一个人可以有多个 `family.child` / `relationship.friend` active edge；但 `work.place`
 仍然只有一个 active 目标。
 因此 V1 不把 `object_entity_id` 直接塞进所有唯一约束；是否把 object 纳入唯一槽位，由
 `derive_slot_key` 按 predicate cardinality 决定。
@@ -284,7 +284,9 @@ work.place                   # single_edge
 family.spouse                # single_edge
 family.parent                # multi_edge
 family.child                 # multi_edge
-relationship.person          # multi_edge
+relationship.friend          # multi_edge
+relationship.coworker        # multi_edge
+relationship.neighbor        # multi_edge
 
 preferences.temperature_unit # single_property
 ```
@@ -295,7 +297,8 @@ preferences.temperature_unit # single_property
 2. 居住关系用 `person:* --residence.place--> place:*`。
 3. 工作关系拆成 `work.organization` 和 `work.place`。
 4. 家庭关系用 person-to-person edge，例如 `family.spouse`、`family.parent`、`family.child`。
-5. `relationship.person` 表示“谁认识谁”，关系类型放 metadata。
+5. 非家庭人际关系尽量用具体 edge，例如 `relationship.friend`、`relationship.coworker`、
+   `relationship.neighbor`；其他明确关系可用 learned `relationship.*`。
 6. agent 使用权限只由 `account.user_id` / session / voice speaker mapping 决定。
 
 ---

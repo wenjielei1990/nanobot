@@ -1,18 +1,54 @@
 ---
 name: knowledge-facts
-description: How to record durable personal/household facts with remember_facts - the predicate keys and the modeling rules for addresses, residence, work, and family.
+description: How to record durable personal/household knowledge with remember_graph - predicate keys and modeling rules for entities, addresses, residence, work, and family.
 metadata: {"nanobot":{"emoji":"🧠"}}
 ---
 
-# Recording facts (remember_facts)
+# Recording knowledge
 
-Use `remember_facts(facts_json="[...]")` only when the user **explicitly states
-durable facts** (a home, a preference, a family member, a contact). `facts_json`
-must be a JSON array string. Put each clear fact in its own
-`{"subject": "...", "key": "...", "value": "..."}` object. A single fact is a
-one-item array. Never call this tool for current weather/time/traffic, transient
-locations, or anything you're guessing. The server normalizes and validates; you
-just pick a good `subject` and `key`.
+Use `remember_graph(graph_json="{...}")` when the user **explicitly states
+durable knowledge** involving people, places, organizations, providers, family
+members, or relationships among multiple entities. You choose the entities and
+the edges/properties; the server resolves/creates nodes, validates predicates,
+and asks for confirmation on sensitive facts.
+
+Never call this tool for current weather/time/traffic, transient locations, or
+anything you're guessing.
+
+`remember_graph` shape:
+
+```text
+remember_graph(graph_json='{
+  "entities": [
+    {"ref": "child", "type": "person", "name": "Baby Example"},
+    {"ref": "doctor", "type": "person", "name": "Dr. Jordan Example"}
+  ],
+  "facts": [
+    {"subject": "self", "predicate": "family.child", "predicate_source": "existing", "object": "child"},
+    {"subject": "child", "predicate": "profile.name", "predicate_source": "existing", "value": "Baby Example"},
+    {"subject": "child", "predicate": "healthcare.pediatrician", "predicate_source": "existing", "object": "doctor"}
+  ]
+}')
+```
+
+Use local `ref` values only inside the graph JSON. Facts use `value` for literal
+properties and `object` for entity edges.
+Every fact must include `predicate_source`:
+
+- `existing` — the predicate is already in the catalog or came from
+  `search_knowledge` / the available predicate list.
+- `declared` — the predicate is declared in this same `graph_json.predicates[]`.
+
+If a predicate already exists, mark the fact as `existing`; do not redeclare it
+as if it were new.
+
+If you need to update a specific existing entity and there may be ambiguity,
+call `search_knowledge` first. If it returns the intended entity, include
+`entity_id` in the matching `entities[]` item:
+
+```text
+{"ref": "doctor", "type": "person", "entity_id": "person:abc123"}
+```
 
 ## Subject
 
@@ -32,40 +68,62 @@ just pick a good `subject` and `key`.
 | `profile.gender` | person | male / female / other | |
 | `profile.timezone` | person | IANA tz | |
 | `preferences.temperature_unit` | self/person | celsius / fahrenheit | personal |
-| `address.street` `address.city` `address.state` `address.zip` | **place** | the value | street/zip are private |
+| `preferences.language` | self/person | language | |
+| `preferences.distance_unit` | self/person | miles / kilometers | |
+| `preferences.weight_unit` | self/person | pounds / kilograms | |
+| `address.street` `address.city` `address.state` `address.zip` `address.country` | **place** | the value | street/zip are private |
+| `contact.phone` | person/place/organization | phone number | private, multi-value |
+| `contact.email` | person/place/organization | email address | private, multi-value |
+| `contact.website` | person/place/organization | website URL | multi-value |
+| `contact.emergency_contact` | person | **a person** | private edge |
 | `residence.place` | person | **a place** (e.g. `home`) | where they live (edge) |
 | `work.organization` | person | **an organization** | employer (edge) |
 | `work.place` | person | **a place** | office location (edge) |
-| `family.spouse` `family.parent` `family.child` | person | **a person** | family edges |
-| `relationship.person` | person | **a person** | friend/coworker; kind in context |
+| `work.title` | person | job title / role | |
+| `healthcare.primary_care_doctor` | person | **a person** | primary care doctor (edge, private) |
+| `healthcare.pediatrician` | person | **a person** | primary pediatrician (edge, private) |
+| `healthcare.dentist` | person | **a person** | dentist / dental care provider (edge, private) |
+| `healthcare.pharmacy` | person | **a place** | pharmacy (edge, private) |
+| `family.spouse` `family.parent` `family.child` | person | **a person** | family edges; write both directions when clear |
+| `relationship.friend` | person | **a person** | friend relationship |
+| `relationship.coworker` | person | **a person** | coworker / colleague relationship |
+| `relationship.neighbor` | person | **a person** | neighbor relationship |
 
 Keys marked "edge" link two entities: the `value` is the **target entity's name**
 (a place / person / organization), which is created if new.
 
 If a durable relationship or role is not in the curated table, use a clear
-dotted learned role key instead of hiding the relationship inside a compound
-subject string. Prefer these safe prefixes:
+dotted learned role key and declare it in `predicates[]` before using it.
+Prefer these safe prefixes:
 
 ```text
-healthcare.*    medical / care provider roles, e.g. healthcare.pediatrician
-provider.*      service/provider roles, e.g. provider.dentist
+healthcare.*    medical / care provider roles not listed above
+provider.*      generic provider roles not listed above
 service.*       household/service roles, e.g. service.cleaner
-relationship.*  general durable association roles
+relationship.*  non-family person relationships not listed above
 ```
 
-For learned role keys, the `value` should be the target entity label. Also write
-the target entity's own facts separately.
+For learned role keys, facts should use `object` for the target entity ref. Also
+write the target entity's own facts separately. If a learned relationship is
+reciprocal, declare the needed predicate(s) and write both directions explicitly;
+the backend only repairs curated family inverse edges.
 
 ## Modeling rules (important)
 
 1. **Addresses live on a place, never on a person.** Don't write
    `address.city` with subject a person — it will be rejected.
-   "Dad lives in Example City" → two fact items:
+   "Dad lives in Example City" → graph facts:
    ```text
-   remember_facts(facts_json='[
-     {"subject": "dad",  "key": "residence.place", "value": "home"},
-     {"subject": "home", "key": "address.city",    "value": "Example City"}
-   ]')
+   remember_graph(graph_json='{
+     "entities": [
+       {"ref": "dad", "type": "person", "name": "Example Parent"},
+       {"ref": "home", "type": "place", "name": "Home"}
+   ],
+   "facts": [
+       {"subject": "dad",  "predicate": "residence.place", "predicate_source": "existing", "object": "home"},
+       {"subject": "home", "predicate": "address.city",    "predicate_source": "existing", "value": "Example City"}
+   ]
+ }')
    ```
 2. **Work** splits into employer and location:
    `work.organization` (the company) and `work.place` (the office).
@@ -73,17 +131,33 @@ the target entity's own facts separately.
    profile facts on that organization if needed.
 3. **Family** is person-to-person: `family.spouse` / `family.parent` /
    `family.child` between people.
+   When the inverse relationship is clear, write both directions explicitly:
+   - `self --family.child--> child`
+   - `child --family.parent--> self`
+   - `self --family.spouse--> spouse`
+   - `spouse --family.spouse--> self`
+
+   The backend has a narrow repair fallback for curated family predicates if one
+   inverse edge is missing, but do not rely on that for learned predicates.
    Family member attributes live on the target person entity. Do **not** invent
    compound keys like `family.child.name`, `family.spouse.nickname`,
-   `family.parent.birth_date`, or `relationship.person.gender`.
-4. A **full address** is several fields → several items in the same
-   `remember_facts` JSON array (street, city, state, zip).
-5. **Birth dates require a full year** (`YYYY-MM-DD`). If the user only says
+   `family.parent.birth_date`, or `relationship.friend.gender`.
+4. **Pediatrician** is a person edge. If the user gives a doctor name and an
+   address, write:
+   ```text
+   child --healthcare.pediatrician--> doctor
+   doctor --work.place--> clinic/place
+   clinic/place address.* = ...
+   ```
+   Do not put address fields on the child or the doctor person.
+5. A **full address** is several fields → several graph facts on the place
+   entity (street, city, state, zip).
+6. **Birth dates require a full year** (`YYYY-MM-DD`). If the user only says
    "September 18" / "9月18日", ask which year instead of writing
    `profile.birth_date`.
-6. A short introduction often contains many facts. Extract each explicit fact
+7. A short introduction often contains many facts. Extract each explicit fact
    separately, one item per fact.
-7. **Do not collapse "A's B" into a single subject when B has its own facts.**
+8. **Do not collapse "A's B" into a single subject when B has its own facts.**
    If the user says "A's B address/phone/website is ...", write both:
    - a role/association fact from A to B
    - facts on the B entity itself
@@ -100,52 +174,116 @@ the target entity's own facts separately.
 
 ## Sensitive facts
 
-Address details, phone, email, etc. are private: `remember_facts` returns result
-items with `status: needs_confirmation` and a `confirmation_id`. Ask the user to
-confirm, then call `confirm_fact(confirmation_id)`.
+Address details, phone, email, healthcare relationships, etc. are private:
+`remember_graph` returns result items with `status: needs_confirmation` and a
+`confirmation_id`. Ask the user to confirm, then call
+`confirm_fact(confirmation_id)`.
 
 ## Examples
 
 ```text
 "我家在 Example City, EX 99999"
-  remember_facts(facts_json='[
-    {"subject": "home", "key": "address.city",  "value": "Example City"},
-    {"subject": "home", "key": "address.state", "value": "EX"},
-    {"subject": "home", "key": "address.zip",   "value": "99999"}
-  ]')
+  remember_graph(graph_json='{
+    "entities": [
+      {"ref": "home", "type": "place", "name": "Home"}
+    ],
+    "facts": [
+      {"subject": "home", "predicate": "address.city", "predicate_source": "existing", "value": "Example City"},
+      {"subject": "home", "predicate": "address.state", "predicate_source": "existing", "value": "EX"},
+      {"subject": "home", "predicate": "address.zip", "predicate_source": "existing", "value": "99999"}
+    ]
+  }')
   # address.zip is private → confirm if requested by the tool result
 
 "以后天气用摄氏"
-  remember_facts(facts_json='[
-    {"subject": "self", "key": "preferences.temperature_unit", "value": "celsius"}
-  ]')
+  remember_graph(graph_json='{
+    "entities": [],
+    "facts": [
+      {"subject": "self", "predicate": "preferences.temperature_unit", "predicate_source": "existing", "value": "celsius"}
+    ]
+  }')
 
 "我配偶在 Example Org 上班,办公室在 Example Office"
-  remember_facts(facts_json='[
-    {"subject": "self",           "key": "family.spouse",     "value": "Taylor Example"},
-    {"subject": "Taylor Example", "key": "work.organization", "value": "Example Org"},
-    {"subject": "Taylor Example", "key": "work.place",        "value": "Example Office"}
-  ]')
+  remember_graph(graph_json='{
+    "entities": [
+      {"ref": "spouse", "type": "person", "name": "Taylor Example"},
+      {"ref": "org", "type": "organization", "name": "Example Org"},
+      {"ref": "office", "type": "place", "name": "Example Office"}
+    ],
+    "facts": [
+      {"subject": "self", "predicate": "family.spouse", "predicate_source": "existing", "object": "spouse"},
+      {"subject": "spouse", "predicate": "family.spouse", "predicate_source": "existing", "object": "self"},
+      {"subject": "spouse", "predicate": "work.organization", "predicate_source": "existing", "object": "org"},
+      {"subject": "spouse", "predicate": "work.place", "predicate_source": "existing", "object": "office"}
+    ]
+  }')
 
 "我有个小宝宝，名字叫 Baby Example，生日是 2024-11-20，是个男宝宝"
-  remember_facts(facts_json='[
-    {"subject": "self",         "key": "family.child",       "value": "Baby Example"},
-    {"subject": "Baby Example", "key": "family.parent",      "value": "self"},
-    {"subject": "Baby Example", "key": "profile.name",       "value": "Baby Example"},
-    {"subject": "Baby Example", "key": "profile.nickname",   "value": "Baby"},
-    {"subject": "Baby Example", "key": "profile.birth_date", "value": "2024-11-20"},
-    {"subject": "Baby Example", "key": "profile.gender",     "value": "male"}
-  ]')
+  remember_graph(graph_json='{
+    "entities": [
+      {"ref": "child", "type": "person", "name": "Baby Example", "aliases": ["Baby"]}
+    ],
+    "facts": [
+      {"subject": "self", "predicate": "family.child", "predicate_source": "existing", "object": "child"},
+      {"subject": "child", "predicate": "family.parent", "predicate_source": "existing", "object": "self"},
+      {"subject": "child", "predicate": "profile.name", "predicate_source": "existing", "value": "Baby Example"},
+      {"subject": "child", "predicate": "profile.nickname", "predicate_source": "existing", "value": "Baby"},
+      {"subject": "child", "predicate": "profile.birth_date", "predicate_source": "existing", "value": "2024-11-20"},
+      {"subject": "child", "predicate": "profile.gender", "predicate_source": "existing", "value": "male"}
+    ]
+  }')
   # profile.birth_date is private → confirm if requested by the tool result
 
-"Baby Example 的儿医地址是 123 Example Medical Plaza Suite 200, Example City, EX 99999"
-  remember_facts(facts_json='[
-    {"subject": "Baby Example", "key": "healthcare.pediatrician", "value": "Baby Example's pediatrician"},
-    {"subject": "Baby Example's pediatrician", "key": "address.street", "value": "123 Example Medical Plaza Suite 200"},
-    {"subject": "Baby Example's pediatrician", "key": "address.city",   "value": "Example City"},
-    {"subject": "Baby Example's pediatrician", "key": "address.state",  "value": "EX"},
-    {"subject": "Baby Example's pediatrician", "key": "address.zip",    "value": "99999"}
-  ]')
-  # Do not only write address.* on "Baby Example's pediatrician"; the role fact
-  # keeps the link from Baby Example to that provider.
+"Baby Example 的儿医叫 Dr. Jordan Example, 诊所在 123 Example Medical Plaza Suite 200, Example City, EX 99999"
+  remember_graph(graph_json='{
+    "entities": [
+      {"ref": "child", "type": "person", "name": "Baby Example"},
+      {"ref": "doctor", "type": "person", "name": "Dr. Jordan Example"},
+      {"ref": "clinic", "type": "place", "name": "Example Medical Plaza"}
+    ],
+    "facts": [
+      {"subject": "child", "predicate": "healthcare.pediatrician", "predicate_source": "existing", "object": "doctor"},
+      {"subject": "doctor", "predicate": "profile.name", "predicate_source": "existing", "value": "Dr. Jordan Example"},
+      {"subject": "doctor", "predicate": "work.place", "predicate_source": "existing", "object": "clinic"},
+      {"subject": "clinic", "predicate": "address.street", "predicate_source": "existing", "value": "123 Example Medical Plaza Suite 200"},
+      {"subject": "clinic", "predicate": "address.city", "predicate_source": "existing", "value": "Example City"},
+      {"subject": "clinic", "predicate": "address.state", "predicate_source": "existing", "value": "EX"},
+      {"subject": "clinic", "predicate": "address.zip", "predicate_source": "existing", "value": "99999"}
+    ]
+  }')
+  # The edge keeps the link from Baby Example to the doctor. Address fields live
+  # on the clinic/place reached via the doctor's work.place.
+
+"Example Person 的牙医是 Dr. Dental Example"
+  remember_graph(graph_json='{
+    "entities": [
+      {"ref": "person", "type": "person", "name": "Example Person"},
+      {"ref": "dentist", "type": "person", "name": "Dr. Dental Example"}
+    ],
+    "facts": [
+      {"subject": "person", "predicate": "healthcare.dentist", "predicate_source": "existing", "object": "dentist"}
+    ]
+  }')
+
+"Example Person 的清洁服务联系人是 Jordan Cleaner"
+  remember_graph(graph_json='{
+    "predicates": [
+      {
+        "predicate": "service.cleaner",
+        "value_type": "entity_ref",
+        "cardinality": "single_edge",
+        "sensitivity": "private",
+        "subject_types": ["person"],
+        "object_type": "person",
+        "description": "A person's house cleaner or cleaning service contact."
+      }
+    ],
+    "entities": [
+      {"ref": "person", "type": "person", "name": "Example Person"},
+      {"ref": "cleaner", "type": "person", "name": "Jordan Cleaner"}
+    ],
+    "facts": [
+      {"subject": "person", "predicate": "service.cleaner", "predicate_source": "declared", "object": "cleaner"}
+    ]
+  }')
 ```

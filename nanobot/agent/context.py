@@ -177,8 +177,9 @@ Your workspace is at: {workspace_path}
 - Ask for clarification when the request is ambiguous.
 
 ## Knowledge Capture Guidelines
-- When the user explicitly introduces durable personal or household facts about themselves, family, friends, home, work, contacts, or stable preferences, record the clear facts with `remember_facts`.
-- Use one `remember_facts` call per user message, with one item per explicit fact, even when there is only one fact.
+- When the user explicitly introduces durable personal or household facts about themselves, family, friends, home, work, contacts, or stable preferences, record the clear facts with `remember_graph`.
+- Use one `remember_graph` call per user message, with one graph fact per explicit fact, even when there is only one fact.
+- Include entity declarations for people, places, or organizations introduced by the user, and use relationship/property facts to connect them.
 - Do not record guesses, transient facts, current weather/time/traffic, or facts that are merely implied.
 - If you are unsure how to model a relationship or which key to use, read the `knowledge-facts` skill before writing.
 

@@ -15,7 +15,7 @@ from nanobot.knowledge.fact_normalizer import ENTITY_COMPOUND_PREFIXES
 from nanobot.knowledge.models import DEFAULT_USER, Fact
 from nanobot.knowledge.pending import PendingFact, PendingStore
 from nanobot.knowledge.policy import classify_sensitivity, decide
-from nanobot.knowledge.predicates import PredicateSpec, namespace_for, resolve_predicate
+from nanobot.knowledge.predicates import PredicateSpec, namespace_for
 from nanobot.knowledge.resolver import EntityResolver
 from nanobot.knowledge.store import KnowledgeStore
 
@@ -108,6 +108,70 @@ class KnowledgeWriter:
         entity.aliases = aliases
         self._store.upsert_entity(entity)
 
+    def _inverse_edge_exists(
+        self,
+        *,
+        subject_id: str,
+        predicate: str,
+        object_id: str,
+        namespace_id: str,
+    ) -> bool:
+        """Return whether the inverse edge already exists."""
+        candidates = self._store.search_facts(
+            subject_entity_id=subject_id,
+            predicates=[predicate],
+            namespace_ids=[namespace_id],
+            include_sensitive=True,
+            limit=200,
+        )
+        return any(fact.object_entity_id == object_id for fact in candidates)
+
+    def _maybe_write_inverse_edge(
+        self,
+        fact: Fact,
+        spec: PredicateSpec | None,
+        *,
+        request_user_id: str,
+        source_turn_id: str | None,
+        source_item_id: str | None,
+    ) -> None:
+        """Repair missing inverse edges for curated mutual relationships."""
+        if (
+            spec is None
+            or not spec.auto_inverse
+            or not spec.inverse_predicate
+            or fact.object_entity_id is None
+        ):
+            return
+        inverse_predicate, inverse_spec = self._store.resolve_predicate(
+            spec.inverse_predicate,
+            namespace_id=fact.namespace_id,
+        )
+        if inverse_spec is None or inverse_spec.value_type != "entity_ref":
+            return
+        if self._inverse_edge_exists(
+            subject_id=fact.object_entity_id,
+            predicate=inverse_predicate,
+            object_id=fact.subject_entity_id,
+            namespace_id=fact.namespace_id,
+        ):
+            return
+        self._store.upsert_fact(
+            Fact(
+                subject_entity_id=fact.object_entity_id,
+                predicate=inverse_predicate,
+                value=None,
+                value_type="entity_ref",
+                object_entity_id=fact.subject_entity_id,
+                sensitivity=inverse_spec.sensitivity,
+                namespace_id=fact.namespace_id,
+                owner_user_id=request_user_id,
+                source_turn_id=source_turn_id,
+                source_item_id=source_item_id,
+                metadata={"auto_inverse_of": fact.id},
+            )
+        )
+
     def remember_fact(
         self,
         *,
@@ -117,8 +181,9 @@ class KnowledgeWriter:
         request_user_id: str = DEFAULT_USER,
         source_turn_id: str | None = None,
         source_item_id: str | None = None,
+        allow_learned_predicate: bool = True,
     ) -> WriteResult:
-        predicate, spec = resolve_predicate(key)
+        predicate, spec = self._store.resolve_predicate(key)
         namespace = namespace_for(predicate, request_user_id)
         subject_id = self._resolver.resolve(
             subject,
@@ -159,6 +224,16 @@ class KnowledgeWriter:
                 )
             store_value, value_type, sensitivity = canonical, spec.value_type, spec.sensitivity
         else:
+            if not allow_learned_predicate:
+                return WriteResult(
+                    status="needs_clarification",
+                    predicate=predicate,
+                    value=value,
+                    message=(
+                        f"predicate {predicate!r} is not registered; declare it "
+                        "in graph predicates[] before using it"
+                    ),
+                )
             if any(
                 predicate.startswith(f"{prefix}.")
                 for prefix in ENTITY_COMPOUND_PREFIXES
@@ -175,6 +250,13 @@ class KnowledgeWriter:
             # Learned property: keep the value, classify sensitivity conservatively.
             store_value, value_type = value, "string"
             sensitivity = classify_sensitivity(predicate, value)
+            self._store.ensure_learned_predicate(
+                predicate,
+                owner_user_id=request_user_id,
+                value_type=value_type,
+                default_sensitivity=sensitivity,
+                source_turn_id=source_turn_id,
+            )
 
         prior = self._store.get_fact(
             subject_entity_id=subject_id, predicate=predicate, namespace_id=namespace
@@ -207,6 +289,13 @@ class KnowledgeWriter:
             predicate=predicate,
             value=store_value,
         )
+        self._maybe_write_inverse_edge(
+            fact,
+            spec,
+            request_user_id=request_user_id,
+            source_turn_id=source_turn_id,
+            source_item_id=source_item_id,
+        )
         return WriteResult(status="written", fact=fact, predicate=predicate, value=store_value)
 
     def confirm_pending_fact(
@@ -223,6 +312,17 @@ class KnowledgeWriter:
                 namespace_id=candidate.namespace_id, owner_user_id=candidate.owner_user_id,
                 source_turn_id=candidate.source_turn_id, source_item_id=candidate.source_item_id,
             )
+        )
+        _, spec = self._store.resolve_predicate(
+            candidate.predicate,
+            namespace_id=candidate.namespace_id,
+        )
+        self._maybe_write_inverse_edge(
+            fact,
+            spec,
+            request_user_id=candidate.owner_user_id,
+            source_turn_id=candidate.source_turn_id,
+            source_item_id=candidate.source_item_id,
         )
         return WriteResult(
             status="written", fact=fact, predicate=candidate.predicate, value=candidate.value

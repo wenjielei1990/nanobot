@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from nanobot.knowledge.models import DEFAULT_USER, Fact
-from nanobot.knowledge.predicates import CURATED_PREDICATES, namespace_for
+from nanobot.knowledge.predicates import namespace_for
 from nanobot.knowledge.resolver import EntityResolver
 from nanobot.knowledge.store import KnowledgeStore
 
@@ -103,7 +103,7 @@ class KnowledgeContextProvider:
     def _fetch(
         self, subject_hint: str, predicate: str, request_user_id: str, include_sensitive: bool
     ) -> KnowledgeContextItem | None:
-        spec = CURATED_PREDICATES.get(predicate)
+        _, spec = self._store.resolve_predicate(predicate)
         expected = spec.subject_types[0] if spec and len(spec.subject_types) == 1 else None
         subject_id = self._resolver.resolve(
             subject_hint, request_user_id=request_user_id, expected_type=expected, create=False

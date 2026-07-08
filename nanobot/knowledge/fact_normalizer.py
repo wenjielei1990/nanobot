@@ -18,8 +18,12 @@ ENTITY_COMPOUND_PREFIXES = frozenset({
     "family.child",
     "family.parent",
     "family.spouse",
-    "relationship.person",
+    "relationship.friend",
+    "relationship.coworker",
+    "relationship.neighbor",
     "work.organization",
+    "healthcare.pediatrician",
+    "healthcare.dentist",
 })
 
 _PERSON_PROFILE_KEY_MAP = {
@@ -70,7 +74,17 @@ _RULES = {
             identity_suffixes=("name", "full_name", "fullname", "nickname", "nick_name"),
         ),
         CompoundEntityRule(
-            prefix="relationship.person",
+            prefix="relationship.friend",
+            profile_keys=_PERSON_PROFILE_KEY_MAP,
+            identity_suffixes=("name", "full_name", "fullname", "nickname", "nick_name"),
+        ),
+        CompoundEntityRule(
+            prefix="relationship.coworker",
+            profile_keys=_PERSON_PROFILE_KEY_MAP,
+            identity_suffixes=("name", "full_name", "fullname", "nickname", "nick_name"),
+        ),
+        CompoundEntityRule(
+            prefix="relationship.neighbor",
             profile_keys=_PERSON_PROFILE_KEY_MAP,
             identity_suffixes=("name", "full_name", "fullname", "nickname", "nick_name"),
         ),
@@ -78,6 +92,16 @@ _RULES = {
             prefix="work.organization",
             profile_keys=_ORGANIZATION_PROFILE_KEY_MAP,
             identity_suffixes=("name", "full_name", "fullname"),
+        ),
+        CompoundEntityRule(
+            prefix="healthcare.pediatrician",
+            profile_keys=_PERSON_PROFILE_KEY_MAP,
+            identity_suffixes=("name", "full_name", "fullname", "nickname", "nick_name"),
+        ),
+        CompoundEntityRule(
+            prefix="healthcare.dentist",
+            profile_keys=_PERSON_PROFILE_KEY_MAP,
+            identity_suffixes=("name", "full_name", "fullname", "nickname", "nick_name"),
         ),
     )
 }

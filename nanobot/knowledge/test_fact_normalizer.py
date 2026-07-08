@@ -44,6 +44,29 @@ def test_normalize_work_organization_compound_facts_to_org_entity():
     ]
 
 
+def test_normalize_pediatrician_compound_facts_to_person_entity():
+    facts = [
+        {
+            "subject": "Baby Example",
+            "key": "healthcare.pediatrician.name",
+            "value": "Dr. Jordan Example",
+        },
+    ]
+
+    assert normalize_facts(facts) == [
+        {
+            "subject": "Baby Example",
+            "key": "healthcare.pediatrician",
+            "value": "Dr. Jordan Example",
+        },
+        {
+            "subject": "Dr. Jordan Example",
+            "key": "profile.name",
+            "value": "Dr. Jordan Example",
+        },
+    ]
+
+
 def test_normalize_keeps_compound_fact_without_entity_identity():
     facts = [
         {"subject": "self", "key": "family.child.gender", "value": "male"},

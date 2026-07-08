@@ -8,25 +8,35 @@ supersede the prior active fact in a single transaction.
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any
 
 from nanobot.knowledge.models import (
     DEFAULT_NAMESPACE,
+    DEFAULT_USER,
     STATUS_ACTIVE,
     STATUS_DELETED,
     STATUS_SUPERSEDED,
     Entity,
     Fact,
+    PredicateRecord,
     new_entity_id,
     new_fact_id,
     utcnow,
 )
 from nanobot.knowledge.predicates import (
     CURATED_PREDICATES,
-    LEGACY_STORED_PREDICATE_MIGRATIONS,
+    MULTI_EDGE,
+    MULTI_LITERAL,
+    SINGLE_PROPERTY,
+    canonicalize_learned_predicate_key,
     derive_slot_key,
+    normalize_predicate_key,
+    predicate_aliases_by_canonical,
+    predicate_spec_from_record,
+    resolve_predicate,
 )
 
 _PRIVATE = ("private", "secret")
@@ -87,7 +97,13 @@ CREATE TABLE IF NOT EXISTS knowledge_predicates (
   value_type TEXT,
   cardinality TEXT,
   default_sensitivity TEXT,
+  object_type TEXT,
+  subject_types TEXT,
+  values_json TEXT,
   aliases TEXT,
+  description TEXT,
+  inverse_predicate TEXT,
+  auto_inverse INTEGER,
   created_at TEXT,
   source_turn_id TEXT,
   PRIMARY KEY (predicate, namespace_id)
@@ -106,6 +122,21 @@ _FACT_COLUMNS = (
     "updated_at"
 ).split()
 
+_PREDICATE_COLUMNS = (
+    "predicate namespace_id tier owner_user_id value_type cardinality "
+    "default_sensitivity object_type subject_types values_json aliases description "
+    "inverse_predicate auto_inverse created_at source_turn_id"
+).split()
+
+_PREDICATE_SCHEMA_ADDITIONS = {
+    "object_type": "TEXT",
+    "subject_types": "TEXT",
+    "values_json": "TEXT",
+    "description": "TEXT",
+    "inverse_predicate": "TEXT",
+    "auto_inverse": "INTEGER DEFAULT 0",
+}
+
 
 class KnowledgeStore:
     """Entity + fact CRUD with supersede-on-update."""
@@ -116,76 +147,177 @@ class KnowledgeStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
-        self._migrate_legacy_predicates()
+        self._ensure_predicate_schema()
+        self._seed_curated_predicates()
+
+    def _ensure_predicate_schema(self) -> None:
+        """Add predicate-registry columns missing from older local DBs."""
+        existing = {
+            row["name"]
+            for row in self._conn.execute("PRAGMA table_info(knowledge_predicates)")
+        }
+        for column, column_type in _PREDICATE_SCHEMA_ADDITIONS.items():
+            if column not in existing:
+                self._conn.execute(
+                    f"ALTER TABLE knowledge_predicates ADD COLUMN {column} {column_type}"
+                )
+        self._conn.commit()
+
+    def _seed_curated_predicates(self) -> None:
+        """Mirror curated predicates into SQLite for runtime discovery."""
+        aliases = predicate_aliases_by_canonical()
+        for predicate, spec in CURATED_PREDICATES.items():
+            self.upsert_predicate(
+                PredicateRecord(
+                    predicate=predicate,
+                    namespace_id=DEFAULT_NAMESPACE,
+                    tier="curated",
+                    owner_user_id="system",
+                    value_type=spec.value_type,
+                    cardinality=spec.cardinality,
+                    default_sensitivity=spec.sensitivity,
+                    object_type=spec.object_type,
+                    subject_types=list(spec.subject_types),
+                    values=list(spec.values or []),
+                    aliases=aliases.get(predicate, []),
+                    description=spec.description,
+                    inverse_predicate=spec.inverse_predicate,
+                    auto_inverse=spec.auto_inverse,
+                )
+            )
 
     def close(self) -> None:
         self._conn.close()
 
-    def _migrate_legacy_predicates(self) -> None:
-        """Move old experimental predicate names onto canonical curated keys."""
-        if not LEGACY_STORED_PREDICATE_MIGRATIONS:
-            return
-        placeholders = ",".join("?" for _ in LEGACY_STORED_PREDICATE_MIGRATIONS)
-        rows = self._conn.execute(
-            f"SELECT * FROM knowledge_facts WHERE predicate IN ({placeholders})",
-            tuple(LEGACY_STORED_PREDICATE_MIGRATIONS),
-        ).fetchall()
-        if not rows:
-            return
+    # --- predicates -------------------------------------------------------
 
+    def upsert_predicate(self, record: PredicateRecord) -> PredicateRecord:
+        """Insert/update a predicate registry row."""
         now = utcnow()
-        with self._conn:
-            for row in rows:
-                canonical = LEGACY_STORED_PREDICATE_MIGRATIONS[row["predicate"]]
-                spec = CURATED_PREDICATES.get(canonical)
-                value = json.loads(row["value"]) if row["value"] is not None else None
-                if spec is not None and value is not None and row["object_entity_id"] is None:
-                    normalized = spec.normalize(str(value))
-                    if normalized is None:
-                        continue
-                    value = normalized
-                slot_key = derive_slot_key(canonical, row["object_entity_id"], value)
+        existing = self.get_predicate_record(
+            record.predicate,
+            namespace_id=record.namespace_id,
+        )
+        record.created_at = existing.created_at if existing else (record.created_at or now)
+        self._conn.execute(
+            f"INSERT OR REPLACE INTO knowledge_predicates "
+            f"({','.join(_PREDICATE_COLUMNS)}) "
+            f"VALUES ({','.join('?' for _ in _PREDICATE_COLUMNS)})",
+            self._predicate_row(record),
+        )
+        self._conn.commit()
+        return record
 
-                if row["status"] == STATUS_ACTIVE:
-                    conflict = self._conn.execute(
-                        "SELECT id FROM knowledge_facts WHERE namespace_id = ? AND "
-                        "subject_entity_id = ? AND slot_key = ? AND status = ? "
-                        "AND id != ?",
-                        (
-                            row["namespace_id"],
-                            row["subject_entity_id"],
-                            slot_key,
-                            STATUS_ACTIVE,
-                            row["id"],
-                        ),
-                    ).fetchone()
-                    if conflict is not None:
-                        self._conn.execute(
-                            "UPDATE knowledge_facts SET status = ?, valid_to = ?, "
-                            "updated_at = ?, supersedes_fact_id = ? WHERE id = ?",
-                            (
-                                STATUS_SUPERSEDED,
-                                now,
-                                now,
-                                conflict["id"],
-                                row["id"],
-                            ),
-                        )
-                        continue
+    def get_predicate_record(
+        self,
+        predicate: str,
+        *,
+        namespace_id: str = DEFAULT_NAMESPACE,
+    ) -> PredicateRecord | None:
+        """Return one predicate registry row by canonical predicate id."""
+        row = self._conn.execute(
+            "SELECT * FROM knowledge_predicates WHERE predicate = ? AND namespace_id = ?",
+            (predicate, namespace_id),
+        ).fetchone()
+        return self._row_to_predicate(row) if row else None
 
-                self._conn.execute(
-                    "UPDATE knowledge_facts SET predicate = ?, slot_key = ?, value = ?, "
-                    "value_type = ?, sensitivity = ?, updated_at = ? WHERE id = ?",
-                    (
-                        canonical,
-                        slot_key,
-                        json.dumps(value, ensure_ascii=False),
-                        spec.value_type if spec else row["value_type"],
-                        spec.sensitivity if spec else row["sensitivity"],
-                        now,
-                        row["id"],
-                    ),
-                )
+    def list_predicates(
+        self,
+        *,
+        namespace_id: str = DEFAULT_NAMESPACE,
+        include_learned: bool = True,
+        limit: int = 100,
+    ) -> list[PredicateRecord]:
+        """List registry predicates visible to tools and debug UI."""
+        sql = ["SELECT * FROM knowledge_predicates WHERE namespace_id = ?"]
+        params: list[Any] = [namespace_id]
+        if not include_learned:
+            sql.append("AND tier = ?")
+            params.append("curated")
+        sql.append(
+            "ORDER BY CASE tier WHEN 'curated' THEN 0 ELSE 1 END, predicate LIMIT ?"
+        )
+        params.append(max(limit, 1))
+        rows = self._conn.execute(" ".join(sql), params).fetchall()
+        return [self._row_to_predicate(row) for row in rows]
+
+    def resolve_predicate(
+        self,
+        key: str,
+        *,
+        namespace_id: str = DEFAULT_NAMESPACE,
+    ):
+        """Resolve a key/alias through curated aliases, then the DB registry.
+
+        Unknown keys are returned as learned-predicate candidates with ``spec``
+        None. The write path registers them if they pass policy.
+        """
+        norm = normalize_predicate_key(key)
+        predicate, spec = resolve_predicate(key)
+        if spec is not None:
+            fallback = self.get_predicate_record(predicate, namespace_id=namespace_id)
+            if fallback is not None:
+                return fallback.predicate, predicate_spec_from_record(fallback)
+            return predicate, spec
+
+        exact = self.get_predicate_record(norm, namespace_id=namespace_id)
+        if exact is not None:
+            return exact.predicate, predicate_spec_from_record(exact)
+
+        for record in self.list_predicates(namespace_id=namespace_id, limit=500):
+            if any(normalize_predicate_key(alias) == norm for alias in record.aliases):
+                return record.predicate, predicate_spec_from_record(record)
+
+        fallback = self.get_predicate_record(predicate, namespace_id=namespace_id)
+        if fallback is not None:
+            return fallback.predicate, predicate_spec_from_record(fallback)
+        return predicate, spec
+
+    def ensure_learned_predicate(
+        self,
+        predicate: str,
+        *,
+        namespace_id: str = DEFAULT_NAMESPACE,
+        owner_user_id: str = DEFAULT_USER,
+        value_type: str = "string",
+        cardinality: str = SINGLE_PROPERTY,
+        default_sensitivity: str = "normal",
+        source_turn_id: str | None = None,
+    ) -> PredicateRecord:
+        """Register a non-curated literal predicate if it does not exist yet."""
+        canonical = canonicalize_learned_predicate_key(predicate)
+        existing = self.get_predicate_record(canonical, namespace_id=namespace_id)
+        if existing is not None:
+            return existing
+        return self.upsert_predicate(
+            PredicateRecord(
+                predicate=canonical,
+                namespace_id=namespace_id,
+                tier="learned",
+                owner_user_id=owner_user_id,
+                value_type=value_type,
+                cardinality=cardinality,
+                default_sensitivity=default_sensitivity,
+                source_turn_id=source_turn_id,
+            )
+        )
+
+    def _derive_slot_key(
+        self,
+        predicate: str,
+        object_entity_id: str | None,
+        value: object | None,
+    ) -> str:
+        record = self.get_predicate_record(predicate)
+        cardinality = record.cardinality if record else None
+        if cardinality == MULTI_EDGE and object_entity_id is not None:
+            return f"{predicate}:{object_entity_id}"
+        if cardinality == MULTI_LITERAL:
+            literal = re.sub(r"\s+", " ", str(value).strip().lower())
+            return f"{predicate}:{literal}"
+        if cardinality is not None:
+            return predicate
+        return derive_slot_key(predicate, object_entity_id, value)
 
     # --- entities ---------------------------------------------------------
 
@@ -268,7 +400,11 @@ class KnowledgeStore:
         same value/object — avoids churning history on idempotent writes.
         """
         self._validate_fact_entities(fact)
-        fact.slot_key = derive_slot_key(fact.predicate, fact.object_entity_id, fact.value)
+        fact.slot_key = self._derive_slot_key(
+            fact.predicate,
+            fact.object_entity_id,
+            fact.value,
+        )
         now = utcnow()
         with self._conn:  # single transaction
             prior = self._conn.execute(
@@ -463,4 +599,46 @@ class KnowledgeStore:
             supersedes_fact_id=r["supersedes_fact_id"], valid_from=r["valid_from"],
             valid_to=r["valid_to"], metadata=json.loads(r["metadata"] or "{}"),
             created_at=r["created_at"] or "", updated_at=r["updated_at"] or "",
+        )
+
+    @staticmethod
+    def _predicate_row(p: PredicateRecord) -> tuple:
+        return (
+            p.predicate,
+            p.namespace_id,
+            p.tier,
+            p.owner_user_id,
+            p.value_type,
+            p.cardinality,
+            p.default_sensitivity,
+            p.object_type,
+            json.dumps(p.subject_types, ensure_ascii=False),
+            json.dumps(p.values, ensure_ascii=False),
+            json.dumps(p.aliases, ensure_ascii=False),
+            p.description,
+            p.inverse_predicate,
+            1 if p.auto_inverse else 0,
+            p.created_at,
+            p.source_turn_id,
+        )
+
+    @staticmethod
+    def _row_to_predicate(r: sqlite3.Row) -> PredicateRecord:
+        return PredicateRecord(
+            predicate=r["predicate"],
+            namespace_id=r["namespace_id"],
+            tier=r["tier"],
+            owner_user_id=r["owner_user_id"],
+            value_type=r["value_type"] or "string",
+            cardinality=r["cardinality"] or SINGLE_PROPERTY,
+            default_sensitivity=r["default_sensitivity"] or "normal",
+            object_type=r["object_type"],
+            subject_types=json.loads(r["subject_types"] or "[]"),
+            values=json.loads(r["values_json"] or "[]"),
+            aliases=json.loads(r["aliases"] or "[]"),
+            description=r["description"] or "",
+            inverse_predicate=r["inverse_predicate"],
+            auto_inverse=bool(r["auto_inverse"]),
+            created_at=r["created_at"] or "",
+            source_turn_id=r["source_turn_id"],
         )

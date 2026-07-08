@@ -365,7 +365,7 @@ def test_hard_delete_knowledge_entity_payload_cascades_attached_facts(
     payload = load_knowledge_payload(config_path=config_path, include_sensitive=True)
 
     assert result["deleted"] is True
-    assert result["counts"] == {"entities": 1, "facts": 3}
+    assert result["counts"] == {"entities": 1, "facts": 4}
     assert payload["counts"] == {"entities": 1, "facts": 1}
     assert [fact["predicate"] for fact in payload["facts"]] == ["account.user_id"]
 

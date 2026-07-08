@@ -89,13 +89,11 @@ def build_default_tools(
     if knowledge_backend is not None:
         from nanobot.agent.tools.knowledge import (
             ConfirmFactTool,
-            RememberFactsTool,
+            RememberGraphTool,
             SearchKnowledgeTool,
         )
 
-        # remember_facts is the only write tool the agent sees (a single fact is a
-        # one-item list); the backend still keeps a singular remember_fact.
-        registry.register(RememberFactsTool(knowledge_backend))
+        registry.register(RememberGraphTool(knowledge_backend))
         registry.register(ConfirmFactTool(knowledge_backend))
         registry.register(SearchKnowledgeTool(knowledge_backend))
 
