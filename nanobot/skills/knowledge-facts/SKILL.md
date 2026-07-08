@@ -15,7 +15,7 @@ and asks for confirmation on sensitive facts.
 Never call this tool for current weather/time/traffic, transient locations, or
 anything you're guessing.
 
-`remember_graph` shape:
+Preferred `remember_graph` shape:
 
 ```text
 remember_graph(graph_json='{
@@ -23,17 +23,23 @@ remember_graph(graph_json='{
     {"ref": "child", "type": "person", "name": "Baby Example"},
     {"ref": "doctor", "type": "person", "name": "Dr. Jordan Example"}
   ],
-  "facts": [
-    {"subject": "self", "predicate": "family.child", "predicate_source": "existing", "object": "child"},
-    {"subject": "child", "predicate": "profile.name", "predicate_source": "existing", "value": "Baby Example"},
-    {"subject": "child", "predicate": "healthcare.pediatrician", "predicate_source": "existing", "object": "doctor"}
-  ]
+  "set": {
+    "properties": [
+      {"entity_ref": "child", "key": "profile.name", "value": "Baby Example"}
+    ],
+    "relations": [
+      {"subject_ref": "self", "relation_type": "family.child", "object_ref": "child"},
+      {"subject_ref": "child", "relation_type": "healthcare.pediatrician", "object_ref": "doctor"}
+    ]
+  }
 }')
 ```
 
-Use local `ref` values only inside the graph JSON. Facts use `value` for literal
-properties and `object` for entity edges.
-Every fact must include `predicate_source`:
+Use local `ref` values only inside the graph JSON. `set.properties` writes
+literal properties on an entity; `set.relations` writes entity-to-entity edges.
+The legacy `facts[]` shape is still accepted, but prefer `set`.
+
+For legacy `facts[]`, every fact must include `predicate_source`:
 
 - `existing` — the predicate is already in the catalog or came from
   `search_knowledge` / the available predicate list.

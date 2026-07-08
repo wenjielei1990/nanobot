@@ -262,9 +262,11 @@ def load_knowledge_payload(
             "include_sensitive": include_sensitive,
             "entities": [],
             "facts": [],
-            "counts": {"entities": 0, "facts": 0},
-    }
+            "entity_cards": [],
+            "counts": {"entities": 0, "facts": 0, "entity_cards": 0},
+        }
 
+    from nanobot.knowledge.backend import KnowledgeBackend
     from nanobot.knowledge.store import KnowledgeStore
 
     db_exists = db_path.exists()
@@ -277,11 +279,13 @@ def load_knowledge_payload(
             "include_sensitive": include_sensitive,
             "entities": [],
             "facts": [],
-            "counts": {"entities": 0, "facts": 0},
+            "entity_cards": [],
+            "counts": {"entities": 0, "facts": 0, "entity_cards": 0},
         }
 
     store = KnowledgeStore(db_path)
     try:
+        backend = KnowledgeBackend(store)
         entities = sorted(
             store.search_entities(limit=max(limit, 1)),
             key=_knowledge_debug_time_key,
@@ -302,6 +306,10 @@ def load_knowledge_payload(
                     entity = store.get_entity(entity_id)
                     if entity is not None:
                         entity_by_id[entity_id] = entity
+        entity_cards = backend.list_entity_cards(
+            include_sensitive=include_sensitive,
+            limit=max(limit, 1),
+        )
         return {
             "enabled": True,
             "db_path": str(db_path),
@@ -313,7 +321,12 @@ def load_knowledge_payload(
                 _serialize_knowledge_fact(fact, entity_by_id)
                 for fact in facts
             ],
-            "counts": {"entities": len(entities), "facts": len(facts)},
+            "entity_cards": [card.to_dict() for card in entity_cards],
+            "counts": {
+                "entities": len(entities),
+                "facts": len(facts),
+                "entity_cards": len(entity_cards),
+            },
         }
     finally:
         store.close()

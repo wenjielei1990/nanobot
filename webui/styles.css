@@ -642,6 +642,91 @@ body {
   white-space: nowrap;
 }
 
+.knowledge-card-section {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.knowledge-card-section > h4 {
+  margin: 0;
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.knowledge-card-section-empty {
+  margin: 0;
+  padding: 9px 10px;
+  border: 1px dashed rgba(62, 48, 31, 0.12);
+  border-radius: 8px;
+  color: var(--muted);
+  font-size: 0.82rem;
+}
+
+.knowledge-mini-card-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 8px;
+}
+
+.knowledge-mini-card {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid rgba(62, 48, 31, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.knowledge-mini-card.property {
+  border-left: 3px solid rgba(181, 77, 22, 0.48);
+}
+
+.knowledge-mini-card.relation {
+  border-left: 3px solid rgba(47, 125, 68, 0.48);
+}
+
+.knowledge-mini-card h4 {
+  overflow: hidden;
+  margin: 0;
+  color: var(--ink);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.78rem;
+  font-weight: 700;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.knowledge-mini-card-row {
+  display: grid;
+  grid-template-columns: minmax(70px, 0.36fr) minmax(0, 1fr);
+  gap: 8px;
+  min-width: 0;
+  align-items: start;
+}
+
+.knowledge-mini-card-label {
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.66rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.knowledge-mini-card-value {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  color: var(--ink);
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+
 .knowledge-card-raw {
   border-top: 1px solid rgba(62, 48, 31, 0.08);
   padding-top: 10px;

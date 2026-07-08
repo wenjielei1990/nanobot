@@ -2468,9 +2468,13 @@ function createKnowledgeTable(columns, rows, emptyText, options = {}) {
     const tr = document.createElement("tr");
     const rowId = options.getRowId?.(row);
     if (options.onSelect && rowId) {
-      const selected = options.itemType === "entity"
-        ? state.knowledgeSelection?.entityId === rowId
-        : state.knowledgeSelection?.factId === rowId;
+      const selectionKeys = {
+        entity: "entityId",
+        fact: "factId",
+        card: "cardId",
+      };
+      const selectionKey = selectionKeys[options.itemType] || "entityId";
+      const selected = state.knowledgeSelection?.[selectionKey] === rowId;
       tr.classList.add("knowledge-table-row-clickable");
       tr.classList.toggle("selected", selected);
       tr.tabIndex = 0;
@@ -2499,23 +2503,35 @@ function createKnowledgeTable(columns, rows, emptyText, options = {}) {
 }
 
 function findSelectedKnowledgeItem(type, rows) {
-  const selectionId = type === "entity"
-    ? state.knowledgeSelection?.entityId
-    : state.knowledgeSelection?.factId;
+  const selectionKeys = {
+    entity: "entityId",
+    fact: "factId",
+    card: "cardId",
+  };
+  const selectionKey = selectionKeys[type] || "entityId";
+  const selectionId = state.knowledgeSelection?.[selectionKey];
   if (!selectionId) {
     return null;
   }
-  const item = rows.find((row) => (
-    type === "entity" ? row.entity_id === selectionId : row.fact_id === selectionId
-  ));
+  const item = rows.find((row) => {
+    if (type === "fact") return row.fact_id === selectionId;
+    if (type === "card") return row.entity?.entity_id === selectionId;
+    return row.entity_id === selectionId;
+  });
   return item ? { type, item } : null;
 }
 
 function setKnowledgeSelection(type, id) {
+  const selectionKeys = {
+    entity: "entityId",
+    fact: "factId",
+    card: "cardId",
+  };
   state.knowledgeSelection = {
     entityId: state.knowledgeSelection?.entityId || null,
     factId: state.knowledgeSelection?.factId || null,
-    [type === "entity" ? "entityId" : "factId"]: id,
+    cardId: state.knowledgeSelection?.cardId || null,
+    [selectionKeys[type] || "entityId"]: id,
   };
   renderKnowledgeView();
   window.requestAnimationFrame(() => {
@@ -2542,6 +2558,94 @@ function createKnowledgeCardField(label, value) {
   row.appendChild(valueEl);
 
   return row;
+}
+
+function createKnowledgeMiniCard(title, rows, className = "") {
+  const card = document.createElement("div");
+  card.className = `knowledge-mini-card ${className}`.trim();
+
+  const heading = document.createElement("h4");
+  heading.textContent = title || "-";
+  heading.title = heading.textContent;
+  card.appendChild(heading);
+
+  for (const [label, value] of rows) {
+    const row = document.createElement("div");
+    row.className = "knowledge-mini-card-row";
+
+    const labelEl = document.createElement("span");
+    labelEl.className = "knowledge-mini-card-label";
+    labelEl.textContent = label;
+    row.appendChild(labelEl);
+
+    const valueEl = document.createElement("span");
+    valueEl.className = "knowledge-mini-card-value";
+    valueEl.textContent = formatKnowledgeValue(value) || "-";
+    valueEl.title = valueEl.textContent;
+    row.appendChild(valueEl);
+
+    card.appendChild(row);
+  }
+
+  return card;
+}
+
+function createKnowledgeCardSection(title, items, emptyText, renderItem) {
+  const section = document.createElement("section");
+  section.className = "knowledge-card-section";
+
+  const heading = document.createElement("h4");
+  heading.textContent = title;
+  section.appendChild(heading);
+
+  if (!items.length) {
+    const empty = document.createElement("p");
+    empty.className = "knowledge-card-section-empty";
+    empty.textContent = emptyText;
+    section.appendChild(empty);
+    return section;
+  }
+
+  const grid = document.createElement("div");
+  grid.className = "knowledge-mini-card-grid";
+  for (const item of items) {
+    grid.appendChild(renderItem(item));
+  }
+  section.appendChild(grid);
+  return section;
+}
+
+function createKnowledgePropertyCard(property) {
+  return createKnowledgeMiniCard(
+    property.key,
+    [
+      ["Value", property.value],
+      ["Type", property.value_type],
+      ["Sensitivity", property.sensitivity],
+      ["Updated", property.updated_at],
+    ],
+    "property",
+  );
+}
+
+function createKnowledgeRelationCard(relation, direction) {
+  const peer = direction === "outgoing"
+    ? relation.object_entity
+    : relation.subject;
+  const peerId = direction === "outgoing"
+    ? relation.object_entity_id
+    : relation.subject_entity_id;
+  const peerLabel = peer?.canonical_name || peerId || "";
+  return createKnowledgeMiniCard(
+    relation.relation_type,
+    [
+      [direction === "outgoing" ? "Target" : "Source", peerLabel],
+      ["Entity ID", peerId],
+      ["Sensitivity", relation.sensitivity],
+      ["Updated", relation.updated_at],
+    ],
+    "relation",
+  );
 }
 
 async function hardDeleteKnowledgeItem(type, item) {
@@ -2600,13 +2704,30 @@ function renderKnowledgeDetailCard(selected) {
 
   const { type, item } = selected;
   const isFact = type === "fact";
-  const title = isFact
+  const isCard = type === "card";
+  const cardEntity = isCard ? item.entity || {} : null;
+  const title = isCard
+    ? cardEntity.canonical_name || cardEntity.entity_id || "Entity Card"
+    : isFact
     ? `${item.subject_label || item.subject_name || item.subject_entity_id || "Fact"} · ${item.predicate || ""}`
     : item.canonical_name || item.entity_id || "Entity";
-  const subtitle = isFact
+  const subtitle = isCard
+    ? `${cardEntity.entity_type || "entity"} card · ${cardEntity.namespace_id || "default namespace"}`
+    : isFact
     ? `${item.sensitivity || "normal"} fact · ${item.namespace_id || "default namespace"}`
     : `${item.entity_type || "entity"} · ${item.namespace_id || "default namespace"}`;
-  const fields = isFact
+  const fields = isCard
+    ? [
+        ["Entity ID", cardEntity.entity_id],
+        ["Type", cardEntity.entity_type],
+        ["Name", cardEntity.canonical_name],
+        ["Aliases", cardEntity.aliases],
+        ["Description", cardEntity.description],
+        ["Properties", item.counts?.properties ?? 0],
+        ["Outgoing", item.counts?.outgoing_relations ?? 0],
+        ["Incoming", item.counts?.incoming_relations ?? 0],
+      ]
+    : isFact
     ? [
         ["Fact ID", item.fact_id],
         ["Subject Name", item.subject_label || item.subject_name],
@@ -2646,7 +2767,11 @@ function renderKnowledgeDetailCard(selected) {
   const titleWrap = document.createElement("div");
   const eyebrow = document.createElement("p");
   eyebrow.className = "eyebrow";
-  eyebrow.textContent = isFact ? "Selected Fact" : "Selected Entity";
+  eyebrow.textContent = isCard
+    ? "Selected Entity Card"
+    : isFact
+    ? "Selected Fact"
+    : "Selected Entity";
   titleWrap.appendChild(eyebrow);
   const heading = document.createElement("h3");
   heading.textContent = title;
@@ -2660,19 +2785,21 @@ function renderKnowledgeDetailCard(selected) {
   const actions = document.createElement("div");
   actions.className = "knowledge-detail-actions";
 
-  const deleteBtn = document.createElement("button");
-  deleteBtn.type = "button";
-  deleteBtn.className = "button button-danger";
-  deleteBtn.textContent = "Hard delete";
-  deleteBtn.title = isFact
-    ? "Permanently delete this fact row from the local knowledge database."
-    : "Permanently delete this entity and every attached fact from the local knowledge database.";
-  deleteBtn.addEventListener("click", () => {
-    hardDeleteKnowledgeItem(type, item).catch((error) => {
-      setKnowledgeStatus("disconnected", error.message || "Failed to delete knowledge item.");
+  if (!isCard) {
+    const deleteBtn = document.createElement("button");
+    deleteBtn.type = "button";
+    deleteBtn.className = "button button-danger";
+    deleteBtn.textContent = "Hard delete";
+    deleteBtn.title = isFact
+      ? "Permanently delete this fact row from the local knowledge database."
+      : "Permanently delete this entity and every attached fact from the local knowledge database.";
+    deleteBtn.addEventListener("click", () => {
+      hardDeleteKnowledgeItem(type, item).catch((error) => {
+        setKnowledgeStatus("disconnected", error.message || "Failed to delete knowledge item.");
+      });
     });
-  });
-  actions.appendChild(deleteBtn);
+    actions.appendChild(deleteBtn);
+  }
 
   const clearBtn = document.createElement("button");
   clearBtn.type = "button";
@@ -2682,7 +2809,8 @@ function renderKnowledgeDetailCard(selected) {
     state.knowledgeSelection = {
       entityId: state.knowledgeSelection?.entityId || null,
       factId: state.knowledgeSelection?.factId || null,
-      [type === "entity" ? "entityId" : "factId"]: null,
+      cardId: state.knowledgeSelection?.cardId || null,
+      [type === "fact" ? "factId" : type === "card" ? "cardId" : "entityId"]: null,
     };
     renderKnowledgeView();
   });
@@ -2696,6 +2824,34 @@ function renderKnowledgeDetailCard(selected) {
     grid.appendChild(createKnowledgeCardField(label, value));
   }
   card.appendChild(grid);
+
+  if (isCard) {
+    const properties = Array.isArray(item.properties) ? item.properties : [];
+    const outgoing = Array.isArray(item.outgoing_relations)
+      ? item.outgoing_relations
+      : [];
+    const incoming = Array.isArray(item.incoming_relations)
+      ? item.incoming_relations
+      : [];
+    card.appendChild(createKnowledgeCardSection(
+      "Properties",
+      properties,
+      "No properties on this entity card.",
+      createKnowledgePropertyCard,
+    ));
+    card.appendChild(createKnowledgeCardSection(
+      "Outgoing Relations",
+      outgoing,
+      "No outgoing relations on this entity card.",
+      (relation) => createKnowledgeRelationCard(relation, "outgoing"),
+    ));
+    card.appendChild(createKnowledgeCardSection(
+      "Incoming Relations",
+      incoming,
+      "No incoming relations on this entity card.",
+      (relation) => createKnowledgeRelationCard(relation, "incoming"),
+    ));
+  }
 
   const raw = document.createElement("details");
   raw.className = "knowledge-card-raw";
@@ -2735,6 +2891,7 @@ function createKnowledgeRuntimeSection(payload) {
   for (const [label, value] of [
     ["entities", counts.entities ?? 0],
     ["facts", counts.facts ?? 0],
+    ["cards", counts.entity_cards ?? 0],
   ]) {
     const badge = document.createElement("span");
     badge.className = "knowledge-runtime-badge";
@@ -2804,8 +2961,10 @@ function renderKnowledgeView() {
 
   const entities = Array.isArray(payload.entities) ? payload.entities : [];
   const facts = Array.isArray(payload.facts) ? payload.facts : [];
+  const entityCards = Array.isArray(payload.entity_cards) ? payload.entity_cards : [];
   let selectedEntity = findSelectedKnowledgeItem("entity", entities);
   let selectedFact = findSelectedKnowledgeItem("fact", facts);
+  let selectedCard = findSelectedKnowledgeItem("card", entityCards);
   if (state.knowledgeSelection?.entityId && !selectedEntity) {
     state.knowledgeSelection.entityId = null;
     selectedEntity = null;
@@ -2814,8 +2973,64 @@ function renderKnowledgeView() {
     state.knowledgeSelection.factId = null;
     selectedFact = null;
   }
+  if (state.knowledgeSelection?.cardId && !selectedCard) {
+    state.knowledgeSelection.cardId = null;
+    selectedCard = null;
+  }
 
   elements.knowledgeContent.appendChild(createKnowledgeRuntimeSection(payload));
+
+  const entityCardColumns = [
+    {
+      key: "entity_id",
+      label: "Entity ID",
+      render: (row) => row.entity?.entity_id || "",
+    },
+    {
+      key: "entity_type",
+      label: "Type",
+      render: (row) => row.entity?.entity_type || "",
+    },
+    {
+      key: "canonical_name",
+      label: "Name",
+      render: (row) => row.entity?.canonical_name || "",
+    },
+    {
+      key: "properties",
+      label: "Properties",
+      render: (row) => row.counts?.properties ?? 0,
+    },
+    {
+      key: "outgoing_relations",
+      label: "Outgoing",
+      render: (row) => row.counts?.outgoing_relations ?? 0,
+    },
+    {
+      key: "incoming_relations",
+      label: "Incoming",
+      render: (row) => row.counts?.incoming_relations ?? 0,
+    },
+  ];
+  elements.knowledgeContent.appendChild(
+    createSettingsSection(
+      "Entity Cards",
+      entityCards,
+      createKnowledgeSectionBody(
+        renderKnowledgeDetailCard(selectedCard),
+        createKnowledgeTable(
+          entityCardColumns,
+          entityCards,
+          "No entity cards found.",
+          {
+            itemType: "card",
+            getRowId: (row) => row.entity?.entity_id,
+            onSelect: (row) => setKnowledgeSelection("card", row.entity?.entity_id),
+          },
+        ),
+      ),
+    ),
+  );
 
   const entityColumns = [
     { key: "entity_id", label: "Entity ID" },

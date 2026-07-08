@@ -7,6 +7,9 @@ the SQLite-backed store.
 """
 
 from nanobot.knowledge.backend import (
+    EntityCardResult,
+    EntityPropertyResult,
+    EntityRelationResult,
     EntityResult,
     FactResult,
     GraphEntityResult,
@@ -38,6 +41,9 @@ __all__ = [
     "DEFAULT_NAMESPACE",
     "DEFAULT_USER",
     "Entity",
+    "EntityCardResult",
+    "EntityPropertyResult",
+    "EntityRelationResult",
     "EntityResolver",
     "EntityResult",
     "Fact",

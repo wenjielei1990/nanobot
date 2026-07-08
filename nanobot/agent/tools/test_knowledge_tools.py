@@ -97,6 +97,53 @@ async def test_remember_graph_records_explicit_entities_and_edges(backend):
 
 
 @pytest.mark.asyncio
+async def test_remember_graph_accepts_entity_card_patch_shape(backend):
+    tool = RememberGraphTool(backend)
+
+    output = await tool.execute(
+        graph_json=json.dumps(
+            {
+                "entities": [
+                    {"ref": "child", "type": "person", "name": "Baby Example"},
+                    {"ref": "doctor", "type": "person", "name": "Dr. Jordan Example"},
+                ],
+                "set": {
+                    "properties": [
+                        {
+                            "entity_ref": "child",
+                            "key": "profile.gender",
+                            "value": "male",
+                        }
+                    ],
+                    "relations": [
+                        {
+                            "subject_ref": "self",
+                            "relation_type": "family.child",
+                            "object_ref": "child",
+                        },
+                        {
+                            "subject_ref": "child",
+                            "relation_type": "healthcare.pediatrician",
+                            "object_ref": "doctor",
+                        },
+                    ],
+                },
+            }
+        ),
+    )
+    payload = json.loads(output)
+
+    assert payload["status"] == "needs_confirmation"
+    assert [item["predicate"] for item in payload["results"]] == [
+        "profile.gender",
+        "family.child",
+        "healthcare.pediatrician",
+    ]
+    assert payload["results"][0]["status"] == "written"
+    assert payload["results"][2]["confirmation_id"]
+
+
+@pytest.mark.asyncio
 async def test_remember_graph_accepts_explicit_predicate_declarations(backend):
     tool = RememberGraphTool(backend)
 

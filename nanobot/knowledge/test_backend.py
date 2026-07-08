@@ -665,3 +665,70 @@ def test_backend_graph_declares_and_uses_new_edge_predicate(tmp_path):
         assert facts[0].object_entity_id == cleaner.entity_id
     finally:
         store.close()
+
+
+def test_backend_projects_current_entity_cards_from_facts(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+
+        result = backend.remember_graph(
+            entities=[
+                {"ref": "child", "type": "person", "name": "Baby Example"},
+                {"ref": "doctor", "type": "person", "name": "Dr. Jordan Example"},
+            ],
+            facts=[
+                {
+                    "subject": "self",
+                    "predicate": "family.child",
+                    "predicate_source": "existing",
+                    "object": "child",
+                },
+                {
+                    "subject": "child",
+                    "predicate": "profile.gender",
+                    "predicate_source": "existing",
+                    "value": "male",
+                },
+                {
+                    "subject": "child",
+                    "predicate": "healthcare.pediatrician",
+                    "predicate_source": "existing",
+                    "object": "doctor",
+                },
+            ],
+        )
+        assert [fact.status for fact in result.facts] == [
+            "written",
+            "written",
+            "needs_confirmation",
+        ]
+        backend.confirm_fact(confirmation_id=result.facts[2].pending_id or "")
+
+        public_cards = backend.list_entity_cards()
+        child_public = next(
+            card for card in public_cards if card.entity.canonical_name == "Baby Example"
+        )
+        assert [(item.key, item.value) for item in child_public.properties] == [
+            ("profile.gender", "male")
+        ]
+        assert {
+            relation.relation_type for relation in child_public.outgoing_relations
+        } == {"family.parent"}
+
+        sensitive_cards = backend.list_entity_cards(include_sensitive=True)
+        child_sensitive = next(
+            card for card in sensitive_cards if card.entity.canonical_name == "Baby Example"
+        )
+        assert {
+            relation.relation_type for relation in child_sensitive.outgoing_relations
+        } == {"family.parent", "healthcare.pediatrician"}
+        pediatrician = next(
+            relation
+            for relation in child_sensitive.outgoing_relations
+            if relation.relation_type == "healthcare.pediatrician"
+        )
+        assert pediatrician.object_entity
+        assert pediatrician.object_entity.canonical_name == "Dr. Jordan Example"
+    finally:
+        store.close()

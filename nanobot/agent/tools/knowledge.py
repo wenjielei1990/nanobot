@@ -23,20 +23,19 @@ _REMEMBER_GRAPH_DESC = (
     "decide the entity nodes and relationship/property facts; the backend only "
     "resolves/creates entities, validates predicates/types, and asks for "
     "confirmation on sensitive facts. Pass graph_json as one JSON object string "
-    'with optional "predicates", plus "entities" and "facts" arrays. Entities use '
+    'with optional "predicates", plus "entities" and a "set" patch. Entities use '
     '{"ref":"child","type":"person","name":"Baby Example","aliases":["Baby"]}. '
     "If search_knowledge returned an entity_id for an existing entity, include it "
     "in the entity declaration. If a predicate is not in the catalog, explicitly "
     "declare it in predicates[] with value_type/cardinality/sensitivity and type "
-    "metadata before using it. "
-    "Facts use local refs: "
-    '{"subject":"child","predicate":"profile.name","predicate_source":"existing",'
-    '"value":"Baby Example"} '
+    "metadata before using it. Prefer set.properties and set.relations: "
+    '{"entity_ref":"child","key":"profile.name","value":"Baby Example"} '
     "for properties, or "
-    '{"subject":"child","predicate":"healthcare.pediatrician",'
-    '"predicate_source":"existing","object":"doctor"} for edges. Every fact must '
-    "include predicate_source: use existing for catalog/search_knowledge "
-    "predicates, and declared only for predicates declared in this graph_json. "
+    '{"subject_ref":"child","relation_type":"healthcare.pediatrician",'
+    '"object_ref":"doctor"} for edges. The older facts[] shape is still accepted; '
+    "when using facts[], every fact must include predicate_source: use existing "
+    "for catalog/search_knowledge predicates, and declared only for predicates "
+    "declared in this graph_json. "
     "Do not invent compound predicates like family.child.name; create a child "
     "entity, a family.child edge, and profile.* facts on the child."
 )
@@ -145,17 +144,133 @@ class RememberGraphTool(Tool):
                 "graph_json": {
                     "type": "string",
                     "description": (
-                        "A JSON object string with entities and facts arrays. "
+                        "A JSON object string with entities and a set patch. "
                         'Optionally include predicates for new predicate declarations. '
                         'Example: {"entities":[{"ref":"child","type":"person",'
-                        '"name":"Baby Example"}],"facts":[{"subject":"self",'
-                        '"predicate":"family.child","predicate_source":"existing",'
-                        '"object":"child"}]}'
+                        '"name":"Baby Example"}],"set":{"relations":[{"subject_ref":'
+                        '"self","relation_type":"family.child","object_ref":"child"}]}}'
                     ),
                 },
             },
             "required": ["graph_json"],
         }
+
+    @staticmethod
+    def _declared_predicates(predicates: list[dict[str, Any]]) -> set[str]:
+        return {
+            str(item.get("predicate") or item.get("key") or "").strip()
+            for item in predicates
+            if str(item.get("predicate") or item.get("key") or "").strip()
+        }
+
+    @staticmethod
+    def _predicate_source(
+        item: dict[str, Any],
+        *,
+        predicate: str,
+        declared_predicates: set[str],
+    ) -> str:
+        explicit = item.get("predicate_source") or item.get("predicateSource")
+        if explicit:
+            return str(explicit)
+        return "declared" if predicate in declared_predicates else "existing"
+
+    @classmethod
+    def _patch_facts(
+        cls,
+        parsed: dict[str, Any],
+        *,
+        predicates: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        """Convert entity-card patch syntax into backend graph facts."""
+        set_patch = parsed.get("set", {})
+        delete_patch = parsed.get("delete", {})
+        if set_patch in (None, ""):
+            set_patch = {}
+        if delete_patch in (None, ""):
+            delete_patch = {}
+        if not isinstance(set_patch, dict):
+            raise ValueError("graph_json.set must be an object")
+        if not isinstance(delete_patch, dict):
+            raise ValueError("graph_json.delete must be an object")
+        if any(delete_patch.get(key) for key in ("properties", "relations", "notes", "narrative_links")):
+            raise ValueError("graph_json.delete is not supported by remember_graph yet")
+        if any(set_patch.get(key) for key in ("notes", "narrative_links")):
+            raise ValueError(
+                "graph_json.set.notes and set.narrative_links are not supported yet"
+            )
+
+        declared = cls._declared_predicates(predicates)
+        facts: list[dict[str, Any]] = []
+        properties = set_patch.get("properties", [])
+        relations = set_patch.get("relations", [])
+        if not isinstance(properties, list):
+            raise ValueError("graph_json.set.properties must be an array")
+        if not isinstance(relations, list):
+            raise ValueError("graph_json.set.relations must be an array")
+
+        for index, item in enumerate(properties):
+            if not isinstance(item, dict):
+                raise ValueError(
+                    f"graph_json.set.properties[{index}] must be an object"
+                )
+            subject = item.get("entity_ref") or item.get("subject") or item.get("subject_ref")
+            predicate = str(item.get("key") or item.get("predicate") or "").strip()
+            if not subject:
+                raise ValueError(
+                    f"graph_json.set.properties[{index}] is missing 'entity_ref'"
+                )
+            if not predicate:
+                raise ValueError(
+                    f"graph_json.set.properties[{index}] is missing 'key'"
+                )
+            if "value" not in item:
+                raise ValueError(
+                    f"graph_json.set.properties[{index}] is missing 'value'"
+                )
+            facts.append({
+                "subject": str(subject),
+                "predicate": predicate,
+                "predicate_source": cls._predicate_source(
+                    item,
+                    predicate=predicate,
+                    declared_predicates=declared,
+                ),
+                "value": item.get("value"),
+            })
+
+        for index, item in enumerate(relations):
+            if not isinstance(item, dict):
+                raise ValueError(
+                    f"graph_json.set.relations[{index}] must be an object"
+                )
+            subject = item.get("subject_ref") or item.get("subject")
+            predicate = str(item.get("relation_type") or item.get("predicate") or "").strip()
+            object_ref = item.get("object_ref") or item.get("object")
+            if not subject:
+                raise ValueError(
+                    f"graph_json.set.relations[{index}] is missing 'subject_ref'"
+                )
+            if not predicate:
+                raise ValueError(
+                    f"graph_json.set.relations[{index}] is missing 'relation_type'"
+                )
+            if not object_ref:
+                raise ValueError(
+                    f"graph_json.set.relations[{index}] is missing 'object_ref'"
+                )
+            facts.append({
+                "subject": str(subject),
+                "predicate": predicate,
+                "predicate_source": cls._predicate_source(
+                    item,
+                    predicate=predicate,
+                    declared_predicates=declared,
+                ),
+                "object": str(object_ref),
+            })
+
+        return facts
 
     @staticmethod
     def _parse_graph(
@@ -176,13 +291,18 @@ class RememberGraphTool(Tool):
             raise ValueError("graph_json must decode to an object")
         predicates = parsed.get("predicates", [])
         entities = parsed.get("entities", [])
-        facts = parsed.get("facts", [])
+        legacy_facts = parsed.get("facts", [])
         if not isinstance(predicates, list):
             raise ValueError("graph_json.predicates must be an array")
         if not isinstance(entities, list):
             raise ValueError("graph_json.entities must be an array")
-        if not isinstance(facts, list):
+        if not isinstance(legacy_facts, list):
             raise ValueError("graph_json.facts must be an array")
+        facts = list(legacy_facts)
+        if "set" in parsed or "delete" in parsed:
+            facts.extend(
+                RememberGraphTool._patch_facts(parsed, predicates=predicates)
+            )
         for index, item in enumerate(predicates):
             if not isinstance(item, dict):
                 raise ValueError(f"graph_json.predicates[{index}] must be an object")

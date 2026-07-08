@@ -79,6 +79,74 @@ class FactResult:
 
 
 @dataclass
+class EntityPropertyResult:
+    """One current literal property on an entity card."""
+
+    fact_id: str
+    key: str
+    value: Any
+    value_type: str
+    sensitivity: str
+    namespace_id: str
+    owner_user_id: str
+    updated_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
+class EntityRelationResult:
+    """One current relation edge projected onto an entity card."""
+
+    fact_id: str
+    relation_type: str
+    subject_entity_id: str
+    object_entity_id: str
+    sensitivity: str
+    namespace_id: str
+    owner_user_id: str
+    updated_at: str
+    subject: EntityResult | None = None
+    object_entity: EntityResult | None = None
+
+    def to_dict(self) -> dict[str, Any]:
+        data = asdict(self)
+        if self.subject is not None:
+            data["subject"] = self.subject.to_dict()
+        if self.object_entity is not None:
+            data["object_entity"] = self.object_entity.to_dict()
+        return data
+
+
+@dataclass
+class EntityCardResult:
+    """Current-view knowledge card assembled from one entity and active facts."""
+
+    entity: EntityResult
+    properties: list[EntityPropertyResult]
+    outgoing_relations: list[EntityRelationResult]
+    incoming_relations: list[EntityRelationResult]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "entity": self.entity.to_dict(),
+            "properties": [item.to_dict() for item in self.properties],
+            "outgoing_relations": [
+                item.to_dict() for item in self.outgoing_relations
+            ],
+            "incoming_relations": [
+                item.to_dict() for item in self.incoming_relations
+            ],
+            "counts": {
+                "properties": len(self.properties),
+                "outgoing_relations": len(self.outgoing_relations),
+                "incoming_relations": len(self.incoming_relations),
+            },
+        }
+
+
+@dataclass
 class GraphEntityResult:
     """One entity declaration resolved/created by a graph write."""
 
@@ -852,6 +920,83 @@ class KnowledgeBackend:
         )
         return [self._fact_result(fact) for fact in facts]
 
+    def list_entity_cards(
+        self,
+        *,
+        request_user_id: str = DEFAULT_USER,
+        namespace_ids: list[str] | None = None,
+        include_sensitive: bool = False,
+        limit: int = 50,
+        fact_limit: int | None = None,
+    ) -> list[EntityCardResult]:
+        """Project active facts into current-view entity cards.
+
+        This is a read model over the current entity/fact schema. It keeps the
+        storage model unchanged while exposing the shape we want for debug UI
+        and future prompt/context use: one entity plus its current properties,
+        outgoing relations, and incoming relations.
+        """
+        namespaces = namespace_ids or [DEFAULT_NAMESPACE]
+        entities: list[Entity] = []
+        seen_entities: set[str] = set()
+        for namespace_id in namespaces:
+            for entity in self._store.search_entities(
+                namespace_id=namespace_id,
+                limit=max(limit, 1),
+            ):
+                if entity.id in seen_entities:
+                    continue
+                seen_entities.add(entity.id)
+                entities.append(entity)
+                if len(entities) >= limit:
+                    break
+            if len(entities) >= limit:
+                break
+
+        entity_by_id: dict[str, Entity] = {entity.id: entity for entity in entities}
+        facts = self._store.search_facts(
+            namespace_ids=namespace_ids or self._visible_fact_namespaces(request_user_id),
+            include_sensitive=include_sensitive,
+            limit=max(fact_limit or max(limit * 20, 200), 1),
+        )
+        for fact in facts:
+            for entity_id in (fact.subject_entity_id, fact.object_entity_id):
+                if entity_id and entity_id not in entity_by_id:
+                    entity = self._store.get_entity(entity_id)
+                    if entity is not None:
+                        entity_by_id[entity_id] = entity
+
+        properties_by_subject: dict[str, list[EntityPropertyResult]] = {}
+        outgoing_by_subject: dict[str, list[EntityRelationResult]] = {}
+        incoming_by_object: dict[str, list[EntityRelationResult]] = {}
+        card_entity_ids = {entity.id for entity in entities}
+        for fact in facts:
+            if fact.object_entity_id:
+                relation = self._relation_result(fact, entity_by_id)
+                if fact.subject_entity_id in card_entity_ids:
+                    outgoing_by_subject.setdefault(fact.subject_entity_id, []).append(
+                        relation
+                    )
+                if fact.object_entity_id in card_entity_ids:
+                    incoming_by_object.setdefault(fact.object_entity_id, []).append(
+                        relation
+                    )
+                continue
+            if fact.subject_entity_id in card_entity_ids:
+                properties_by_subject.setdefault(fact.subject_entity_id, []).append(
+                    self._property_result(fact)
+                )
+
+        return [
+            EntityCardResult(
+                entity=self._entity_result(entity),
+                properties=properties_by_subject.get(entity.id, []),
+                outgoing_relations=outgoing_by_subject.get(entity.id, []),
+                incoming_relations=incoming_by_object.get(entity.id, []),
+            )
+            for entity in entities
+        ]
+
     @staticmethod
     def _visible_fact_namespaces(request_user_id: str) -> list[str]:
         return [DEFAULT_NAMESPACE, f"personal:{request_user_id}"]
@@ -883,6 +1028,43 @@ class KnowledgeBackend:
             value=fact.value,
             value_type=fact.value_type,
             object_entity_id=fact.object_entity_id,
+            sensitivity=fact.sensitivity,
+            namespace_id=fact.namespace_id,
+            owner_user_id=fact.owner_user_id,
+            updated_at=fact.updated_at,
+            subject=self._entity_result(subject) if subject else None,
+            object_entity=self._entity_result(object_entity) if object_entity else None,
+        )
+
+    @staticmethod
+    def _property_result(fact: Fact) -> EntityPropertyResult:
+        return EntityPropertyResult(
+            fact_id=fact.id,
+            key=fact.predicate,
+            value=fact.value,
+            value_type=fact.value_type,
+            sensitivity=fact.sensitivity,
+            namespace_id=fact.namespace_id,
+            owner_user_id=fact.owner_user_id,
+            updated_at=fact.updated_at,
+        )
+
+    def _relation_result(
+        self,
+        fact: Fact,
+        entity_by_id: dict[str, Entity],
+    ) -> EntityRelationResult:
+        subject = entity_by_id.get(fact.subject_entity_id)
+        object_entity = (
+            entity_by_id.get(fact.object_entity_id)
+            if fact.object_entity_id
+            else None
+        )
+        return EntityRelationResult(
+            fact_id=fact.id,
+            relation_type=fact.predicate,
+            subject_entity_id=fact.subject_entity_id,
+            object_entity_id=fact.object_entity_id or "",
             sensitivity=fact.sensitivity,
             namespace_id=fact.namespace_id,
             owner_user_id=fact.owner_user_id,
