@@ -198,6 +198,7 @@ def test_load_knowledge_payload_returns_entities_and_public_facts(tmp_path: Path
     assert payload["db_path"] == str(db_path)
     assert payload["counts"]["entities"] == 1
     assert payload["counts"]["entity_cards"] == 1
+    assert payload["counts"]["changes"] == 2
     assert payload["entities"][0]["canonical_name"] == "Home"
     assert [fact["predicate"] for fact in payload["facts"]] == ["address.city"]
     assert [
@@ -208,6 +209,10 @@ def test_load_knowledge_payload_returns_entities_and_public_facts(tmp_path: Path
     assert payload["facts"][0]["subject_entity_id"].startswith("place:")
     assert payload["facts"][0]["object_label"] == ""
     assert payload["facts"][0]["object_entity_id"] is None
+    assert payload["changes"][0]["operation"] == "set"
+    assert payload["changes"][0]["key"] == "address.street"
+    assert payload["changes"][0]["after"]["value"] == "[redacted]"
+    assert payload["changes"][0]["after"]["redacted"] is True
 
     sensitive = load_knowledge_payload(
         config_path=config_path,
@@ -221,6 +226,7 @@ def test_load_knowledge_payload_returns_entities_and_public_facts(tmp_path: Path
         "address.city",
         "address.street",
     }
+    assert sensitive["changes"][0]["after"]["value"] == "1 Infinite Loop"
 
 
 def test_load_knowledge_payload_separates_edge_labels_from_entity_ids(
@@ -333,8 +339,14 @@ def test_load_knowledge_payload_does_not_create_missing_database(
 
     assert payload["enabled"] is True
     assert payload["db_exists"] is False
-    assert payload["counts"] == {"entities": 0, "facts": 0, "entity_cards": 0}
+    assert payload["counts"] == {
+        "entities": 0,
+        "facts": 0,
+        "entity_cards": 0,
+        "changes": 0,
+    }
     assert payload["entity_cards"] == []
+    assert payload["changes"] == []
     assert not db_path.exists()
 
 
@@ -375,7 +387,10 @@ def test_hard_delete_knowledge_entity_payload_cascades_attached_facts(
 
     assert result["deleted"] is True
     assert result["counts"] == {"entities": 1, "facts": 4}
-    assert payload["counts"] == {"entities": 1, "facts": 1, "entity_cards": 1}
+    assert payload["counts"]["entities"] == 1
+    assert payload["counts"]["facts"] == 1
+    assert payload["counts"]["entity_cards"] == 1
+    assert payload["counts"]["changes"] >= 1
     assert [fact["predicate"] for fact in payload["facts"]] == ["account.user_id"]
 
 
@@ -410,7 +425,12 @@ def test_hard_delete_knowledge_fact_payload_removes_one_fact(
     payload = load_knowledge_payload(config_path=config_path, include_sensitive=True)
 
     assert result["deleted"] is True
-    assert payload["counts"] == {"entities": 1, "facts": 0, "entity_cards": 1}
+    assert payload["counts"] == {
+        "entities": 1,
+        "facts": 0,
+        "entity_cards": 1,
+        "changes": 1,
+    }
 
 
 def test_load_sessions_payload_lists_sessions(tmp_path: Path) -> None:

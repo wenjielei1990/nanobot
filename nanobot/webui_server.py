@@ -230,6 +230,45 @@ def _serialize_knowledge_fact(fact, entity_by_id: dict[str, object]) -> dict[str
     }
 
 
+def _knowledge_change_snapshot(snapshot, *, include_sensitive: bool) -> object:
+    """Render a changelog snapshot, redacting sensitive values by default."""
+    if not isinstance(snapshot, dict):
+        return snapshot
+    sensitivity = str(snapshot.get("sensitivity") or "")
+    if include_sensitive or sensitivity not in {"private", "secret"}:
+        return dict(snapshot)
+    redacted = dict(snapshot)
+    if "value" in redacted:
+        redacted["value"] = "[redacted]"
+    if "object_entity_id" in redacted:
+        redacted["object_entity_id"] = "[redacted]"
+    redacted["redacted"] = True
+    return redacted
+
+
+def _serialize_knowledge_change(change, *, include_sensitive: bool) -> dict[str, object]:
+    """Render one append-only knowledge change row for the local debug UI."""
+    return {
+        "change_id": change.id,
+        "target_type": change.target_type,
+        "target_id": change.target_id,
+        "operation": change.operation,
+        "key": change.key,
+        "before": _knowledge_change_snapshot(
+            change.before,
+            include_sensitive=include_sensitive,
+        ),
+        "after": _knowledge_change_snapshot(
+            change.after,
+            include_sensitive=include_sensitive,
+        ),
+        "source_turn_id": change.source_turn_id,
+        "source_item_id": change.source_item_id,
+        "actor_user_id": change.actor_user_id,
+        "created_at": change.created_at,
+    }
+
+
 def _knowledge_debug_time_key(item) -> tuple[str, str, str]:
     """Sort knowledge debug rows by time, newest first, with a stable fallback."""
     return (
@@ -263,7 +302,8 @@ def load_knowledge_payload(
             "entities": [],
             "facts": [],
             "entity_cards": [],
-            "counts": {"entities": 0, "facts": 0, "entity_cards": 0},
+            "changes": [],
+            "counts": {"entities": 0, "facts": 0, "entity_cards": 0, "changes": 0},
         }
 
     from nanobot.knowledge.backend import KnowledgeBackend
@@ -280,7 +320,8 @@ def load_knowledge_payload(
             "entities": [],
             "facts": [],
             "entity_cards": [],
-            "counts": {"entities": 0, "facts": 0, "entity_cards": 0},
+            "changes": [],
+            "counts": {"entities": 0, "facts": 0, "entity_cards": 0, "changes": 0},
         }
 
     store = KnowledgeStore(db_path)
@@ -310,6 +351,7 @@ def load_knowledge_payload(
             include_sensitive=include_sensitive,
             limit=max(limit, 1),
         )
+        changes = store.list_changes(limit=max(limit, 1))
         return {
             "enabled": True,
             "db_path": str(db_path),
@@ -322,10 +364,18 @@ def load_knowledge_payload(
                 for fact in facts
             ],
             "entity_cards": [card.to_dict() for card in entity_cards],
+            "changes": [
+                _serialize_knowledge_change(
+                    change,
+                    include_sensitive=include_sensitive,
+                )
+                for change in changes
+            ],
             "counts": {
                 "entities": len(entities),
                 "facts": len(facts),
                 "entity_cards": len(entity_cards),
+                "changes": len(changes),
             },
         }
     finally:

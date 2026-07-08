@@ -2472,6 +2472,7 @@ function createKnowledgeTable(columns, rows, emptyText, options = {}) {
         entity: "entityId",
         fact: "factId",
         card: "cardId",
+        change: "changeId",
       };
       const selectionKey = selectionKeys[options.itemType] || "entityId";
       const selected = state.knowledgeSelection?.[selectionKey] === rowId;
@@ -2507,6 +2508,7 @@ function findSelectedKnowledgeItem(type, rows) {
     entity: "entityId",
     fact: "factId",
     card: "cardId",
+    change: "changeId",
   };
   const selectionKey = selectionKeys[type] || "entityId";
   const selectionId = state.knowledgeSelection?.[selectionKey];
@@ -2516,6 +2518,7 @@ function findSelectedKnowledgeItem(type, rows) {
   const item = rows.find((row) => {
     if (type === "fact") return row.fact_id === selectionId;
     if (type === "card") return row.entity?.entity_id === selectionId;
+    if (type === "change") return row.change_id === selectionId;
     return row.entity_id === selectionId;
   });
   return item ? { type, item } : null;
@@ -2526,11 +2529,13 @@ function setKnowledgeSelection(type, id) {
     entity: "entityId",
     fact: "factId",
     card: "cardId",
+    change: "changeId",
   };
   state.knowledgeSelection = {
     entityId: state.knowledgeSelection?.entityId || null,
     factId: state.knowledgeSelection?.factId || null,
     cardId: state.knowledgeSelection?.cardId || null,
+    changeId: state.knowledgeSelection?.changeId || null,
     [selectionKeys[type] || "entityId"]: id,
   };
   renderKnowledgeView();
@@ -2705,14 +2710,19 @@ function renderKnowledgeDetailCard(selected) {
   const { type, item } = selected;
   const isFact = type === "fact";
   const isCard = type === "card";
+  const isChange = type === "change";
   const cardEntity = isCard ? item.entity || {} : null;
   const title = isCard
     ? cardEntity.canonical_name || cardEntity.entity_id || "Entity Card"
+    : isChange
+    ? `${item.operation || "change"} · ${item.key || item.target_id || ""}`
     : isFact
     ? `${item.subject_label || item.subject_name || item.subject_entity_id || "Fact"} · ${item.predicate || ""}`
     : item.canonical_name || item.entity_id || "Entity";
   const subtitle = isCard
     ? `${cardEntity.entity_type || "entity"} card · ${cardEntity.namespace_id || "default namespace"}`
+    : isChange
+    ? `${item.target_type || "target"} · ${item.target_id || ""}`
     : isFact
     ? `${item.sensitivity || "normal"} fact · ${item.namespace_id || "default namespace"}`
     : `${item.entity_type || "entity"} · ${item.namespace_id || "default namespace"}`;
@@ -2726,6 +2736,20 @@ function renderKnowledgeDetailCard(selected) {
         ["Properties", item.counts?.properties ?? 0],
         ["Outgoing", item.counts?.outgoing_relations ?? 0],
         ["Incoming", item.counts?.incoming_relations ?? 0],
+      ]
+    : isChange
+    ? [
+        ["Change ID", item.change_id],
+        ["Operation", item.operation],
+        ["Key", item.key],
+        ["Target Type", item.target_type],
+        ["Target ID", item.target_id],
+        ["Actor", item.actor_user_id],
+        ["Source Turn", item.source_turn_id],
+        ["Source Item", item.source_item_id],
+        ["Created", item.created_at],
+        ["Before", item.before],
+        ["After", item.after],
       ]
     : isFact
     ? [
@@ -2769,6 +2793,8 @@ function renderKnowledgeDetailCard(selected) {
   eyebrow.className = "eyebrow";
   eyebrow.textContent = isCard
     ? "Selected Entity Card"
+    : isChange
+    ? "Selected Change"
     : isFact
     ? "Selected Fact"
     : "Selected Entity";
@@ -2785,7 +2811,7 @@ function renderKnowledgeDetailCard(selected) {
   const actions = document.createElement("div");
   actions.className = "knowledge-detail-actions";
 
-  if (!isCard) {
+  if (!isCard && !isChange) {
     const deleteBtn = document.createElement("button");
     deleteBtn.type = "button";
     deleteBtn.className = "button button-danger";
@@ -2810,7 +2836,14 @@ function renderKnowledgeDetailCard(selected) {
       entityId: state.knowledgeSelection?.entityId || null,
       factId: state.knowledgeSelection?.factId || null,
       cardId: state.knowledgeSelection?.cardId || null,
-      [type === "fact" ? "factId" : type === "card" ? "cardId" : "entityId"]: null,
+      changeId: state.knowledgeSelection?.changeId || null,
+      [type === "fact"
+        ? "factId"
+        : type === "card"
+        ? "cardId"
+        : type === "change"
+        ? "changeId"
+        : "entityId"]: null,
     };
     renderKnowledgeView();
   });
@@ -2892,6 +2925,7 @@ function createKnowledgeRuntimeSection(payload) {
     ["entities", counts.entities ?? 0],
     ["facts", counts.facts ?? 0],
     ["cards", counts.entity_cards ?? 0],
+    ["changes", counts.changes ?? 0],
   ]) {
     const badge = document.createElement("span");
     badge.className = "knowledge-runtime-badge";
@@ -2962,9 +2996,11 @@ function renderKnowledgeView() {
   const entities = Array.isArray(payload.entities) ? payload.entities : [];
   const facts = Array.isArray(payload.facts) ? payload.facts : [];
   const entityCards = Array.isArray(payload.entity_cards) ? payload.entity_cards : [];
+  const changes = Array.isArray(payload.changes) ? payload.changes : [];
   let selectedEntity = findSelectedKnowledgeItem("entity", entities);
   let selectedFact = findSelectedKnowledgeItem("fact", facts);
   let selectedCard = findSelectedKnowledgeItem("card", entityCards);
+  let selectedChange = findSelectedKnowledgeItem("change", changes);
   if (state.knowledgeSelection?.entityId && !selectedEntity) {
     state.knowledgeSelection.entityId = null;
     selectedEntity = null;
@@ -2976,6 +3012,10 @@ function renderKnowledgeView() {
   if (state.knowledgeSelection?.cardId && !selectedCard) {
     state.knowledgeSelection.cardId = null;
     selectedCard = null;
+  }
+  if (state.knowledgeSelection?.changeId && !selectedChange) {
+    state.knowledgeSelection.changeId = null;
+    selectedChange = null;
   }
 
   elements.knowledgeContent.appendChild(createKnowledgeRuntimeSection(payload));
@@ -3087,6 +3127,31 @@ function renderKnowledgeView() {
           itemType: "fact",
           getRowId: (row) => row.fact_id,
           onSelect: (row) => setKnowledgeSelection("fact", row.fact_id),
+        }),
+      ),
+    ),
+  );
+
+  const changeColumns = [
+    { key: "change_id", label: "Change ID" },
+    { key: "operation", label: "Operation" },
+    { key: "key", label: "Key" },
+    { key: "target_type", label: "Target Type" },
+    { key: "target_id", label: "Target ID" },
+    { key: "actor_user_id", label: "Actor" },
+    { key: "source_turn_id", label: "Source Turn" },
+    { key: "created_at", label: "Created" },
+  ];
+  elements.knowledgeContent.appendChild(
+    createSettingsSection(
+      "Changes",
+      changes,
+      createKnowledgeSectionBody(
+        renderKnowledgeDetailCard(selectedChange),
+        createKnowledgeTable(changeColumns, changes, "No knowledge changes found.", {
+          itemType: "change",
+          getRowId: (row) => row.change_id,
+          onSelect: (row) => setKnowledgeSelection("change", row.change_id),
         }),
       ),
     ),
