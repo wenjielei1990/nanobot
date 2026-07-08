@@ -60,6 +60,16 @@ call `search_knowledge` first. If it returns the intended entity, include
 {"ref": "doctor", "type": "person", "entity_id": "person:abc123"}
 ```
 
+For updates to an existing entity, prefer this card-first flow:
+
+1. Call `search_knowledge` with the user's name/alias.
+2. If there is one intended entity, call `get_entity_card(entity_id=...)`.
+3. Compare the current card with the user's requested change.
+4. Call `remember_graph` with `set` and/or `delete` patch items.
+
+For brand-new introductions where there is no likely existing entity, you may
+call `remember_graph` directly.
+
 ## Subject
 
 - `self` — the current user ("I / my ..."). Resolves to their person entity.

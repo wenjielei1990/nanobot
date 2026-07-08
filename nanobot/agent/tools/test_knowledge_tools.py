@@ -8,6 +8,7 @@ import pytest
 
 from nanobot.agent.tools.factory import build_default_tools
 from nanobot.agent.tools.knowledge import (
+    GetEntityCardTool,
     RememberGraphTool,
     SearchKnowledgeTool,
 )
@@ -284,6 +285,60 @@ async def test_search_knowledge_returns_entity_and_facts(backend):
     assert payload["entities"][0]["canonical_name"] == "Home"
     assert payload["facts"][0]["predicate"] == "address.city"
     assert payload["facts"][0]["value"] == "Example City"
+    assert payload["next_step"]["tool"] == "get_entity_card"
+    assert payload["next_step"]["arguments"]["entity_id"] == payload["entities"][0]["entity_id"]
+
+
+@pytest.mark.asyncio
+async def test_get_entity_card_returns_current_card(backend):
+    result = backend.remember_graph(
+        entities=[
+            {"ref": "child", "type": "person", "name": "Baby Example"},
+            {"ref": "doctor", "type": "person", "name": "Dr. Jordan Example"},
+        ],
+        facts=[
+            {
+                "subject": "child",
+                "predicate": "profile.gender",
+                "predicate_source": "existing",
+                "value": "male",
+            },
+            {
+                "subject": "child",
+                "predicate": "healthcare.pediatrician",
+                "predicate_source": "existing",
+                "object": "doctor",
+            },
+        ],
+    )
+    backend.confirm_fact(confirmation_id=result.facts[1].pending_id or "")
+    child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
+    tool = GetEntityCardTool(backend)
+
+    public_output = await tool.execute(entity_id=child.entity_id)
+    public_payload = json.loads(public_output)
+    sensitive_output = await tool.execute(
+        entity_id=child.entity_id,
+        include_sensitive=True,
+    )
+    sensitive_payload = json.loads(sensitive_output)
+
+    assert public_payload["status"] == "ok"
+    public_card = public_payload["entity_card"]
+    assert public_card["entity"]["canonical_name"] == "Baby Example"
+    assert [(item["key"], item["value"]) for item in public_card["properties"]] == [
+        ("profile.gender", "male")
+    ]
+    assert public_card["outgoing_relations"] == []
+
+    sensitive_card = sensitive_payload["entity_card"]
+    assert [
+        item["relation_type"] for item in sensitive_card["outgoing_relations"]
+    ] == ["healthcare.pediatrician"]
+    assert (
+        sensitive_card["outgoing_relations"][0]["object_entity"]["canonical_name"]
+        == "Dr. Jordan Example"
+    )
 
 
 @pytest.mark.asyncio
@@ -359,4 +414,5 @@ async def test_default_tools_register_knowledge_tools(tmp_path):
     assert tools.has("remember_graph")
     assert not tools.has("remember_facts")
     assert tools.has("confirm_fact")
+    assert tools.has("get_entity_card")
     assert tools.has("search_knowledge")

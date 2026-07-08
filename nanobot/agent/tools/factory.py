@@ -89,12 +89,14 @@ def build_default_tools(
     if knowledge_backend is not None:
         from nanobot.agent.tools.knowledge import (
             ConfirmFactTool,
+            GetEntityCardTool,
             RememberGraphTool,
             SearchKnowledgeTool,
         )
 
         registry.register(RememberGraphTool(knowledge_backend))
         registry.register(ConfirmFactTool(knowledge_backend))
+        registry.register(GetEntityCardTool(knowledge_backend))
         registry.register(SearchKnowledgeTool(knowledge_backend))
 
     return registry

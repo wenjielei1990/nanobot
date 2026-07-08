@@ -17,6 +17,7 @@ from nanobot.knowledge.models import (
     DEFAULT_USER,
     ENTITY_TYPES,
     SENSITIVITY_LEVELS,
+    STATUS_ACTIVE,
     Entity,
     Fact,
     PredicateRecord,
@@ -1130,12 +1131,41 @@ class KnowledgeBackend:
             if len(entities) >= limit:
                 break
 
-        entity_by_id: dict[str, Entity] = {entity.id: entity for entity in entities}
         facts = self._store.search_facts(
             namespace_ids=namespace_ids or self._visible_fact_namespaces(request_user_id),
             include_sensitive=include_sensitive,
             limit=max(fact_limit or max(limit * 20, 200), 1),
         )
+        return self._entity_cards_from_facts(entities, facts)
+
+    def get_entity_card(
+        self,
+        *,
+        entity_id: str,
+        request_user_id: str = DEFAULT_USER,
+        namespace_ids: list[str] | None = None,
+        include_sensitive: bool = False,
+        fact_limit: int = 500,
+    ) -> EntityCardResult | None:
+        """Return one current-view entity card by stable entity id."""
+        entity = self._store.get_entity(entity_id)
+        if entity is None or entity.status != STATUS_ACTIVE:
+            return None
+        facts = self._store.search_facts(
+            namespace_ids=namespace_ids or self._visible_fact_namespaces(request_user_id),
+            include_sensitive=include_sensitive,
+            limit=max(fact_limit, 1),
+        )
+        cards = self._entity_cards_from_facts([entity], facts)
+        return cards[0] if cards else None
+
+    def _entity_cards_from_facts(
+        self,
+        entities: list[Entity],
+        facts: list[Fact],
+    ) -> list[EntityCardResult]:
+        """Build entity-card read models from a known entity set and visible facts."""
+        entity_by_id: dict[str, Entity] = {entity.id: entity for entity in entities}
         for fact in facts:
             for entity_id in (fact.subject_entity_id, fact.object_entity_id):
                 if entity_id and entity_id not in entity_by_id:

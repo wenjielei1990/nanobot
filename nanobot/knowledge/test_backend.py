@@ -734,6 +734,53 @@ def test_backend_projects_current_entity_cards_from_facts(tmp_path):
         store.close()
 
 
+def test_backend_get_entity_card_by_id_respects_sensitivity(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        result = backend.remember_graph(
+            entities=[
+                {"ref": "child", "type": "person", "name": "Baby Example"},
+                {"ref": "doctor", "type": "person", "name": "Dr. Jordan Example"},
+            ],
+            facts=[
+                {
+                    "subject": "child",
+                    "predicate": "profile.gender",
+                    "predicate_source": "existing",
+                    "value": "male",
+                },
+                {
+                    "subject": "child",
+                    "predicate": "healthcare.pediatrician",
+                    "predicate_source": "existing",
+                    "object": "doctor",
+                },
+            ],
+        )
+        backend.confirm_fact(confirmation_id=result.facts[1].pending_id or "")
+        child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
+
+        public_card = backend.get_entity_card(entity_id=child.entity_id)
+        sensitive_card = backend.get_entity_card(
+            entity_id=child.entity_id,
+            include_sensitive=True,
+        )
+
+        assert public_card is not None
+        assert [(item.key, item.value) for item in public_card.properties] == [
+            ("profile.gender", "male")
+        ]
+        assert public_card.outgoing_relations == []
+        assert sensitive_card is not None
+        assert [
+            relation.relation_type for relation in sensitive_card.outgoing_relations
+        ] == ["healthcare.pediatrician"]
+        assert backend.get_entity_card(entity_id="person:missing") is None
+    finally:
+        store.close()
+
+
 def test_backend_graph_deletes_properties_and_inverse_relations(tmp_path):
     store = KnowledgeStore(tmp_path / "knowledge.db")
     try:

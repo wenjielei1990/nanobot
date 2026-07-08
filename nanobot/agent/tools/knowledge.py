@@ -580,6 +580,74 @@ class ConfirmFactTool(Tool):
         return _json(payload)
 
 
+class GetEntityCardTool(Tool):
+    """Fetch one current-view entity card by entity id."""
+
+    def __init__(self, backend: KnowledgeBackend) -> None:
+        self._backend = backend
+
+    @property
+    def name(self) -> str:
+        return "get_entity_card"
+
+    @property
+    def description(self) -> str:
+        return (
+            "Fetch the current knowledge card for one entity_id. Use after "
+            "search_knowledge when updating an existing person/place/organization, "
+            "so you can inspect current properties and relations before writing a "
+            "remember_graph set/delete patch. Default hides private/secret facts; "
+            "set include_sensitive=true only when the user asks for or confirms "
+            "sensitive details."
+        )
+
+    @property
+    def parameters(self) -> dict[str, Any]:
+        return {
+            "type": "object",
+            "properties": {
+                "entity_id": {
+                    "type": "string",
+                    "description": "Stable entity id returned by search_knowledge.",
+                },
+                "include_sensitive": {
+                    "type": "boolean",
+                    "description": "Whether to include private/secret properties and relations. Default false.",
+                },
+            },
+            "required": ["entity_id"],
+        }
+
+    async def execute(
+        self,
+        entity_id: str | None = None,
+        include_sensitive: bool = False,
+        **kwargs: Any,
+    ) -> str:
+        del kwargs
+        entity_id = (entity_id or "").strip()
+        if not entity_id:
+            return _json({
+                "status": "error",
+                "message": "entity_id is required.",
+            })
+        card = self._backend.get_entity_card(
+            entity_id=entity_id,
+            request_user_id=ctx_request_user_id.get(),
+            include_sensitive=include_sensitive,
+        )
+        if card is None:
+            return _json({
+                "status": "not_found",
+                "entity_id": entity_id,
+                "message": "No active entity found for entity_id.",
+            })
+        return _json({
+            "status": "ok",
+            "entity_card": card.to_dict(),
+        })
+
+
 class SearchKnowledgeTool(Tool):
     """Search knowledge entities and list matching facts."""
 
@@ -598,7 +666,9 @@ class SearchKnowledgeTool(Tool):
             "family members, contacts, preferences, or addresses. This is not "
             "for transient memories or current external facts like weather/time. "
             "Results include entity_id; pass it into remember_graph when updating "
-            "or adding facts to a specific existing entity. "
+            "or adding facts to a specific existing entity. When exactly one "
+            "entity matches and you need to update it, call get_entity_card next "
+            "to inspect its current card before writing. "
             "If the result status is predicate_not_found, inspect "
             "available_predicates and retry with a relevant predicate or without "
             "a predicate filter."
@@ -733,6 +803,17 @@ class SearchKnowledgeTool(Tool):
             payload["resolved_predicates"] = canonical_predicates
         if available_predicates:
             payload["available_predicates"] = available_predicates
+        if len(entities) == 1:
+            payload["next_step"] = {
+                "tool": "get_entity_card",
+                "arguments": {
+                    "entity_id": entities[0].entity_id,
+                    "include_sensitive": include_sensitive,
+                },
+                "reason": (
+                    "Fetch the current entity card before updating this entity."
+                ),
+            }
         if message:
             payload["message"] = message
         return _json(payload)
