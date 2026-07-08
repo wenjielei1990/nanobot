@@ -109,27 +109,32 @@ service.*       household/service roles, e.g. service.cleaner
 relationship.*  non-family person relationships not listed above
 ```
 
-For learned role keys, facts should use `object` for the target entity ref. Also
-write the target entity's own facts separately. If a learned relationship is
-reciprocal, declare the needed predicate(s) and write both directions explicitly;
-the backend only repairs curated family inverse edges.
+For learned role keys, use `set.relations` with `object_ref` for the target
+entity ref. Also write the target entity's own properties separately. If a
+learned relationship is reciprocal, declare the needed predicate(s) and write
+both directions explicitly; the backend only repairs curated family inverse
+edges.
 
 ## Modeling rules (important)
 
 1. **Addresses live on a place, never on a person.** Don't write
    `address.city` with subject a person — it will be rejected.
-   "Dad lives in Example City" → graph facts:
+   "Dad lives in Example City" → one relation plus one place property:
    ```text
    remember_graph(graph_json='{
      "entities": [
        {"ref": "dad", "type": "person", "name": "Example Parent"},
        {"ref": "home", "type": "place", "name": "Home"}
-   ],
-   "facts": [
-       {"subject": "dad",  "predicate": "residence.place", "predicate_source": "existing", "object": "home"},
-       {"subject": "home", "predicate": "address.city",    "predicate_source": "existing", "value": "Example City"}
-   ]
- }')
+     ],
+     "set": {
+       "properties": [
+         {"entity_ref": "home", "key": "address.city", "value": "Example City"}
+       ],
+       "relations": [
+         {"subject_ref": "dad", "relation_type": "residence.place", "object_ref": "home"}
+       ]
+     }
+   }')
    ```
 2. **Work** splits into employer and location:
    `work.organization` (the company) and `work.place` (the office).
@@ -156,8 +161,8 @@ the backend only repairs curated family inverse edges.
    clinic/place address.* = ...
    ```
    Do not put address fields on the child or the doctor person.
-5. A **full address** is several fields → several graph facts on the place
-   entity (street, city, state, zip).
+5. A **full address** is several fields → several `set.properties` items on the
+   place entity (street, city, state, zip).
 6. **Birth dates require a full year** (`YYYY-MM-DD`). If the user only says
    "September 18" / "9月18日", ask which year instead of writing
    `profile.birth_date`.
@@ -193,20 +198,24 @@ Address details, phone, email, healthcare relationships, etc. are private:
     "entities": [
       {"ref": "home", "type": "place", "name": "Home"}
     ],
-    "facts": [
-      {"subject": "home", "predicate": "address.city", "predicate_source": "existing", "value": "Example City"},
-      {"subject": "home", "predicate": "address.state", "predicate_source": "existing", "value": "EX"},
-      {"subject": "home", "predicate": "address.zip", "predicate_source": "existing", "value": "99999"}
-    ]
+    "set": {
+      "properties": [
+        {"entity_ref": "home", "key": "address.city", "value": "Example City"},
+        {"entity_ref": "home", "key": "address.state", "value": "EX"},
+        {"entity_ref": "home", "key": "address.zip", "value": "99999"}
+      ]
+    }
   }')
   # address.zip is private → confirm if requested by the tool result
 
 "以后天气用摄氏"
   remember_graph(graph_json='{
     "entities": [],
-    "facts": [
-      {"subject": "self", "predicate": "preferences.temperature_unit", "predicate_source": "existing", "value": "celsius"}
-    ]
+    "set": {
+      "properties": [
+        {"entity_ref": "self", "key": "preferences.temperature_unit", "value": "celsius"}
+      ]
+    }
   }')
 
 "我配偶在 Example Org 上班,办公室在 Example Office"
@@ -216,12 +225,14 @@ Address details, phone, email, healthcare relationships, etc. are private:
       {"ref": "org", "type": "organization", "name": "Example Org"},
       {"ref": "office", "type": "place", "name": "Example Office"}
     ],
-    "facts": [
-      {"subject": "self", "predicate": "family.spouse", "predicate_source": "existing", "object": "spouse"},
-      {"subject": "spouse", "predicate": "family.spouse", "predicate_source": "existing", "object": "self"},
-      {"subject": "spouse", "predicate": "work.organization", "predicate_source": "existing", "object": "org"},
-      {"subject": "spouse", "predicate": "work.place", "predicate_source": "existing", "object": "office"}
-    ]
+    "set": {
+      "relations": [
+        {"subject_ref": "self", "relation_type": "family.spouse", "object_ref": "spouse"},
+        {"subject_ref": "spouse", "relation_type": "family.spouse", "object_ref": "self"},
+        {"subject_ref": "spouse", "relation_type": "work.organization", "object_ref": "org"},
+        {"subject_ref": "spouse", "relation_type": "work.place", "object_ref": "office"}
+      ]
+    }
   }')
 
 "我有个小宝宝，名字叫 Baby Example，生日是 2024-11-20，是个男宝宝"
@@ -229,14 +240,18 @@ Address details, phone, email, healthcare relationships, etc. are private:
     "entities": [
       {"ref": "child", "type": "person", "name": "Baby Example", "aliases": ["Baby"]}
     ],
-    "facts": [
-      {"subject": "self", "predicate": "family.child", "predicate_source": "existing", "object": "child"},
-      {"subject": "child", "predicate": "family.parent", "predicate_source": "existing", "object": "self"},
-      {"subject": "child", "predicate": "profile.name", "predicate_source": "existing", "value": "Baby Example"},
-      {"subject": "child", "predicate": "profile.nickname", "predicate_source": "existing", "value": "Baby"},
-      {"subject": "child", "predicate": "profile.birth_date", "predicate_source": "existing", "value": "2024-11-20"},
-      {"subject": "child", "predicate": "profile.gender", "predicate_source": "existing", "value": "male"}
-    ]
+    "set": {
+      "properties": [
+        {"entity_ref": "child", "key": "profile.name", "value": "Baby Example"},
+        {"entity_ref": "child", "key": "profile.nickname", "value": "Baby"},
+        {"entity_ref": "child", "key": "profile.birth_date", "value": "2024-11-20"},
+        {"entity_ref": "child", "key": "profile.gender", "value": "male"}
+      ],
+      "relations": [
+        {"subject_ref": "self", "relation_type": "family.child", "object_ref": "child"},
+        {"subject_ref": "child", "relation_type": "family.parent", "object_ref": "self"}
+      ]
+    }
   }')
   # profile.birth_date is private → confirm if requested by the tool result
 
@@ -247,15 +262,19 @@ Address details, phone, email, healthcare relationships, etc. are private:
       {"ref": "doctor", "type": "person", "name": "Dr. Jordan Example"},
       {"ref": "clinic", "type": "place", "name": "Example Medical Plaza"}
     ],
-    "facts": [
-      {"subject": "child", "predicate": "healthcare.pediatrician", "predicate_source": "existing", "object": "doctor"},
-      {"subject": "doctor", "predicate": "profile.name", "predicate_source": "existing", "value": "Dr. Jordan Example"},
-      {"subject": "doctor", "predicate": "work.place", "predicate_source": "existing", "object": "clinic"},
-      {"subject": "clinic", "predicate": "address.street", "predicate_source": "existing", "value": "123 Example Medical Plaza Suite 200"},
-      {"subject": "clinic", "predicate": "address.city", "predicate_source": "existing", "value": "Example City"},
-      {"subject": "clinic", "predicate": "address.state", "predicate_source": "existing", "value": "EX"},
-      {"subject": "clinic", "predicate": "address.zip", "predicate_source": "existing", "value": "99999"}
-    ]
+    "set": {
+      "properties": [
+        {"entity_ref": "doctor", "key": "profile.name", "value": "Dr. Jordan Example"},
+        {"entity_ref": "clinic", "key": "address.street", "value": "123 Example Medical Plaza Suite 200"},
+        {"entity_ref": "clinic", "key": "address.city", "value": "Example City"},
+        {"entity_ref": "clinic", "key": "address.state", "value": "EX"},
+        {"entity_ref": "clinic", "key": "address.zip", "value": "99999"}
+      ],
+      "relations": [
+        {"subject_ref": "child", "relation_type": "healthcare.pediatrician", "object_ref": "doctor"},
+        {"subject_ref": "doctor", "relation_type": "work.place", "object_ref": "clinic"}
+      ]
+    }
   }')
   # The edge keeps the link from Baby Example to the doctor. Address fields live
   # on the clinic/place reached via the doctor's work.place.
@@ -266,9 +285,11 @@ Address details, phone, email, healthcare relationships, etc. are private:
       {"ref": "person", "type": "person", "name": "Example Person"},
       {"ref": "dentist", "type": "person", "name": "Dr. Dental Example"}
     ],
-    "facts": [
-      {"subject": "person", "predicate": "healthcare.dentist", "predicate_source": "existing", "object": "dentist"}
-    ]
+    "set": {
+      "relations": [
+        {"subject_ref": "person", "relation_type": "healthcare.dentist", "object_ref": "dentist"}
+      ]
+    }
   }')
 
 "Example Person 的清洁服务联系人是 Jordan Cleaner"
@@ -288,8 +309,15 @@ Address details, phone, email, healthcare relationships, etc. are private:
       {"ref": "person", "type": "person", "name": "Example Person"},
       {"ref": "cleaner", "type": "person", "name": "Jordan Cleaner"}
     ],
-    "facts": [
-      {"subject": "person", "predicate": "service.cleaner", "predicate_source": "declared", "object": "cleaner"}
-    ]
+    "set": {
+      "relations": [
+        {
+          "subject_ref": "person",
+          "relation_type": "service.cleaner",
+          "predicate_source": "declared",
+          "object_ref": "cleaner"
+        }
+      ]
+    }
   }')
 ```
