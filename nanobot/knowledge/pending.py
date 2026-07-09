@@ -1,7 +1,7 @@
 """Session-scoped pending confirmation store.
 
-When ``remember_fact`` needs confirmation it stashes the *already-resolved and
-normalized* candidate here under a ``pending_id``; a later ``confirm_pending_fact``
+When ``write_item`` needs confirmation it stashes the *already-resolved and
+normalized* candidate here under a ``pending_id``; a later ``confirm_pending_item``
 pops it and writes it verbatim (no second resolve/normalize → no drift).
 """
 
@@ -13,7 +13,7 @@ from uuid import uuid4
 
 
 @dataclass
-class PendingFact:
+class PendingItem:
     """A resolved, normalized write awaiting user confirmation."""
 
     subject_entity_id: str
@@ -32,14 +32,14 @@ class PendingStore:
     """In-memory pending candidates, scoped by the acting user."""
 
     def __init__(self) -> None:
-        self._items: dict[str, tuple[str, PendingFact]] = {}
+        self._items: dict[str, tuple[str, PendingItem]] = {}
 
-    def put(self, candidate: PendingFact, *, actor_user_id: str) -> str:
+    def put(self, candidate: PendingItem, *, actor_user_id: str) -> str:
         pending_id = uuid4().hex[:12]
         self._items[pending_id] = (actor_user_id, candidate)
         return pending_id
 
-    def pop(self, pending_id: str, *, actor_user_id: str) -> PendingFact | None:
+    def pop(self, pending_id: str, *, actor_user_id: str) -> PendingItem | None:
         entry = self._items.get(pending_id)
         if entry is None or entry[0] != actor_user_id:  # missing or not the owner
             return None

@@ -8,7 +8,7 @@ resolves to the person whose ``account.user_id`` is the current request user.
 
 from __future__ import annotations
 
-from nanobot.knowledge.models import DEFAULT_NAMESPACE, Entity, Fact
+from nanobot.knowledge.models import DEFAULT_NAMESPACE, Entity, KnowledgeItem
 from nanobot.knowledge.store import KnowledgeStore
 
 # Keywords that mean "the current request user".
@@ -30,7 +30,7 @@ class EntityResolver:
         Created (with its account.user_id) if new — unless ``create=False`` (reads),
         in which case a missing self returns None.
         """
-        for fact in self._store.search_facts(
+        for fact in self._store.search_items(
             predicates=["account.user_id"], include_sensitive=True, namespace_ids=[self._ns]
         ):
             if fact.value == request_user_id:
@@ -40,8 +40,8 @@ class EntityResolver:
         person = self._store.upsert_entity(
             Entity(id="", entity_type="person", namespace_id=self._ns, aliases=["self", "我"])
         )
-        self._store.upsert_fact(
-            Fact(
+        self._store.upsert_item(
+            KnowledgeItem(
                 subject_entity_id=person.id, predicate="account.user_id",
                 value=request_user_id, value_type="string", sensitivity="private",
                 namespace_id=self._ns, owner_user_id=request_user_id,

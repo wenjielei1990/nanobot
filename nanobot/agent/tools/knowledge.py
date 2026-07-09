@@ -1,7 +1,8 @@
 """Agent tools for reading/writing the personal knowledge backend.
 
-``remember_graph`` records explicit entity declarations plus property/edge facts;
-sensitive facts come back needing confirmation, which ``confirm_fact`` finalizes.
+``remember_graph`` records explicit entity declarations plus property/relation
+patches. Secret writes come back needing confirmation, which
+``confirm_knowledge_write`` finalizes.
 The server resolves/creates entities, validates predicates, and enforces storage
 policy.
 """
@@ -20,9 +21,10 @@ _REMEMBER_GRAPH_DESC = (
     "Record an explicit knowledge graph chosen from the user's current message. "
     "Use this when the user introduces people, places, organizations, providers, "
     "family members, addresses, or relationships among multiple entities. You "
-    "decide the entity nodes and relationship/property facts; the backend only "
-    "resolves/creates entities, validates predicates/types, and asks for "
-    "confirmation on sensitive facts. Pass graph_json as one JSON object string "
+    "decide the entity nodes plus relationship/property writes; the backend only "
+    "resolves/creates entities, validates predicates/types, writes private "
+    "knowledge directly, and asks for confirmation only on secret writes. Pass "
+    "graph_json as one JSON object string "
     'with optional "predicates", plus "entities", "set", and "delete" patches. Entities use '
     '{"ref":"child","type":"person","name":"Baby Example","aliases":["Baby"]}. '
     "If search_knowledge returned an entity_id for an existing entity, include it "
@@ -34,12 +36,11 @@ _REMEMBER_GRAPH_DESC = (
     '{"subject_ref":"child","relation_type":"healthcare.pediatrician",'
     '"object_ref":"doctor"} for edges. Use delete.properties/delete.relations only '
     "when the user explicitly asks to remove, forget, or correct durable "
-    "knowledge. The older facts[] shape is still accepted; "
-    "when using facts[], every fact must include predicate_source: use existing "
-    "for catalog/search_knowledge predicates, and declared only for predicates "
-    "declared in this graph_json. "
+    "knowledge. Predicate catalog shapes determine placement: string/date/number/json "
+    "predicates must go in properties; A -> B predicates are entity_ref relations "
+    "and must go in relations. "
     "Do not invent compound predicates like family.child.name; create a child "
-    "entity, a family.child edge, and profile.* facts on the child."
+    "entity, a family.child relation, and profile.* properties on the child."
 )
 
 
@@ -53,10 +54,10 @@ def _write_result_payload(result: WriteResult) -> dict[str, Any]:
             "status": "written",
             "predicate": result.predicate,
             "value": result.value,
-            "fact_id": result.fact.id if result.fact else None,
-            "subject_entity_id": result.fact.subject_entity_id if result.fact else None,
-            "object_entity_id": result.fact.object_entity_id if result.fact else None,
-            "sensitivity": result.fact.sensitivity if result.fact else None,
+            "item_id": result.item.id if result.item else None,
+            "subject_entity_id": result.item.subject_entity_id if result.item else None,
+            "object_entity_id": result.item.object_entity_id if result.item else None,
+            "sensitivity": result.item.sensitivity if result.item else None,
         }
     if result.status == "needs_confirmation":
         return {
@@ -64,7 +65,7 @@ def _write_result_payload(result: WriteResult) -> dict[str, Any]:
             "predicate": result.predicate,
             "value": result.value,
             "confirmation_id": result.pending_id,
-            "message": "Ask the user to confirm before saving.",
+            "message": "Ask the user to confirm this secret write before saving.",
         }
     if result.status == "needs_clarification":
         return {
@@ -78,31 +79,52 @@ def _write_result_payload(result: WriteResult) -> dict[str, Any]:
             "status": "deleted",
             "predicate": result.predicate,
             "value": result.value,
-            "fact_id": result.fact.id if result.fact else None,
-            "subject_entity_id": result.fact.subject_entity_id if result.fact else None,
-            "object_entity_id": result.fact.object_entity_id if result.fact else None,
+            "item_id": result.item.id if result.item else None,
+            "subject_entity_id": result.item.subject_entity_id if result.item else None,
+            "object_entity_id": result.item.object_entity_id if result.item else None,
             "message": result.message,
         }
     return {"status": result.status, "message": result.message or "Nothing to do."}
 
 
-def _predicate_inventory(facts: list[Any]) -> list[dict[str, Any]]:
-    """Summarize available predicates without exposing fact values."""
+def _predicate_inventory(items: list[Any]) -> list[dict[str, Any]]:
+    """Summarize available property/relation keys without exposing values."""
     by_predicate: dict[str, dict[str, Any]] = {}
-    for fact in facts:
+    for item in items:
+        predicate = getattr(item, "key", None) or getattr(item, "relation_type", "")
         entry = by_predicate.setdefault(
-            fact.predicate,
+            predicate,
             {
-                "predicate": fact.predicate,
-                "value_type": fact.value_type,
-                "sensitivity": fact.sensitivity,
+                "predicate": predicate,
+                "value_type": getattr(item, "value_type", "entity_ref"),
+                "sensitivity": item.sensitivity,
                 "count": 0,
             },
         )
         entry["count"] += 1
-        if fact.sensitivity in {"secret", "private"}:
-            entry["sensitivity"] = fact.sensitivity
+        if item.sensitivity in {"secret", "private"}:
+            entry["sensitivity"] = item.sensitivity
     return sorted(by_predicate.values(), key=lambda item: item["predicate"])
+
+
+def _filter_card_items(
+    card: Any | None,
+    *,
+    predicates: list[str],
+) -> tuple[list[Any], list[Any]]:
+    """Return properties/relations on a card, optionally filtered by key."""
+    if card is None:
+        return [], []
+    predicate_set = set(predicates)
+    properties = [
+        item for item in card.properties
+        if not predicate_set or item.key in predicate_set
+    ]
+    relations = [
+        item for item in card.outgoing_relations
+        if not predicate_set or item.relation_type in predicate_set
+    ]
+    return properties, relations
 
 
 def _predicate_catalog(backend: KnowledgeBackend, *, limit: int = 80) -> str:
@@ -134,7 +156,7 @@ def _predicate_catalog(backend: KnowledgeBackend, *, limit: int = 80) -> str:
 
 
 class RememberGraphTool(Tool):
-    """Write explicit entity declarations plus property/edge facts."""
+    """Write explicit entity declarations plus property/relation patches."""
 
     def __init__(self, backend: KnowledgeBackend) -> None:
         self._backend = backend
@@ -188,13 +210,13 @@ class RememberGraphTool(Tool):
         return "declared" if predicate in declared_predicates else "existing"
 
     @classmethod
-    def _patch_facts(
+    def _patch_writes(
         cls,
         parsed: dict[str, Any],
         *,
         predicates: list[dict[str, Any]],
     ) -> list[dict[str, Any]]:
-        """Convert entity-card patch syntax into backend graph facts."""
+        """Convert entity-card patch syntax into backend graph write items."""
         set_patch = parsed.get("set", {})
         delete_patch = parsed.get("delete", {})
         if set_patch in (None, ""):
@@ -211,7 +233,7 @@ class RememberGraphTool(Tool):
             )
 
         declared = cls._declared_predicates(predicates)
-        facts: list[dict[str, Any]] = []
+        writes: list[dict[str, Any]] = []
         properties = set_patch.get("properties", [])
         relations = set_patch.get("relations", [])
         if not isinstance(properties, list):
@@ -238,7 +260,8 @@ class RememberGraphTool(Tool):
                 raise ValueError(
                     f"graph_json.set.properties[{index}] is missing 'value'"
                 )
-            facts.append({
+            writes.append({
+                "kind": "property",
                 "subject": str(subject),
                 "predicate": predicate,
                 "predicate_source": cls._predicate_source(
@@ -269,7 +292,8 @@ class RememberGraphTool(Tool):
                 raise ValueError(
                     f"graph_json.set.relations[{index}] is missing 'object_ref'"
                 )
-            facts.append({
+            writes.append({
+                "kind": "relation",
                 "subject": str(subject),
                 "predicate": predicate,
                 "predicate_source": cls._predicate_source(
@@ -280,7 +304,7 @@ class RememberGraphTool(Tool):
                 "object": str(object_ref),
             })
 
-        return facts
+        return writes
 
     @staticmethod
     def _patch_deletes(parsed: dict[str, Any]) -> list[dict[str, Any]]:
@@ -319,6 +343,7 @@ class RememberGraphTool(Tool):
                     f"graph_json.delete.properties[{index}] is missing 'key'"
                 )
             delete_item = {
+                "kind": "property",
                 "subject": str(subject),
                 "predicate": predicate,
             }
@@ -343,6 +368,7 @@ class RememberGraphTool(Tool):
                     f"graph_json.delete.relations[{index}] is missing 'relation_type'"
                 )
             delete_item = {
+                "kind": "relation",
                 "subject": str(subject),
                 "predicate": predicate,
             }
@@ -376,18 +402,20 @@ class RememberGraphTool(Tool):
             raise ValueError("graph_json must decode to an object")
         predicates = parsed.get("predicates", [])
         entities = parsed.get("entities", [])
-        legacy_facts = parsed.get("facts", [])
         if not isinstance(predicates, list):
             raise ValueError("graph_json.predicates must be an array")
         if not isinstance(entities, list):
             raise ValueError("graph_json.entities must be an array")
-        if not isinstance(legacy_facts, list):
-            raise ValueError("graph_json.facts must be an array")
-        facts = list(legacy_facts)
+        if "facts" in parsed:
+            raise ValueError(
+                "graph_json.facts is no longer supported; use set.properties "
+                "and set.relations"
+            )
+        writes: list[dict[str, Any]] = []
         deletes: list[dict[str, Any]] = []
         if "set" in parsed or "delete" in parsed:
-            facts.extend(
-                RememberGraphTool._patch_facts(parsed, predicates=predicates)
+            writes.extend(
+                RememberGraphTool._patch_writes(parsed, predicates=predicates)
             )
             deletes.extend(RememberGraphTool._patch_deletes(parsed))
         for index, item in enumerate(predicates):
@@ -403,22 +431,22 @@ class RememberGraphTool(Tool):
             for key in ("ref", "type"):
                 if key not in item:
                     raise ValueError(f"graph_json.entities[{index}] is missing {key!r}")
-        for index, item in enumerate(facts):
+        for index, item in enumerate(writes):
             if not isinstance(item, dict):
-                raise ValueError(f"graph_json.facts[{index}] must be an object")
+                raise ValueError(f"graph_json set write {index} must be an object")
             if "subject" not in item:
-                raise ValueError(f"graph_json.facts[{index}] is missing 'subject'")
+                raise ValueError(f"graph_json set write {index} is missing 'subject'")
             if "predicate" not in item and "key" not in item:
                 raise ValueError(
-                    f"graph_json.facts[{index}] is missing 'predicate'"
+                    f"graph_json set write {index} is missing 'predicate'"
                 )
             if "predicate_source" not in item and "predicateSource" not in item:
                 raise ValueError(
-                    f"graph_json.facts[{index}] is missing 'predicate_source'"
+                    f"graph_json set write {index} is missing 'predicate_source'"
                 )
             if "value" not in item and "object" not in item:
                 raise ValueError(
-                    f"graph_json.facts[{index}] must include value or object"
+                    f"graph_json set write {index} must include value or object"
                 )
         for index, item in enumerate(deletes):
             if not isinstance(item, dict):
@@ -429,7 +457,7 @@ class RememberGraphTool(Tool):
                 raise ValueError(
                     f"graph_json.delete item {index} is missing 'predicate'"
                 )
-        return predicates, entities, facts, deletes
+        return predicates, entities, writes, deletes
 
     async def execute(
         self,
@@ -439,7 +467,7 @@ class RememberGraphTool(Tool):
     ) -> str:
         del kwargs
         try:
-            predicates, entities, facts, deletes = self._parse_graph(
+            predicates, entities, writes, deletes = self._parse_graph(
                 graph_json=graph_json,
                 graph=graph,
             )
@@ -451,27 +479,29 @@ class RememberGraphTool(Tool):
         result = self._backend.remember_graph(
             predicates=predicates,
             entities=entities,
-            facts=facts,
+            properties=[item for item in writes if "value" in item],
+            relations=[item for item in writes if "object" in item],
             deletes=deletes,
             request_user_id=request_user_id,
             source_item_id=source_item_id,
         )
 
         counts: dict[str, int] = {}
-        fact_results = []
-        for index, (fact, write_result) in enumerate(zip(facts, result.facts, strict=False)):
+        write_results = []
+        for index, (write, write_result) in enumerate(zip(writes, result.writes, strict=False)):
             payload = _write_result_payload(write_result)
             counts[payload["status"]] = counts.get(payload["status"], 0) + 1
-            fact_results.append({
+            write_results.append({
                 "index": index,
                 "input": {
-                    "subject": fact.get("subject", ""),
-                    "predicate": fact.get("predicate") or fact.get("key") or "",
+                    "subject": write.get("subject", ""),
+                    "kind": write.get("kind", ""),
+                    "predicate": write.get("predicate") or write.get("key") or "",
                     "predicate_source": (
-                        fact.get("predicate_source") or fact.get("predicateSource") or ""
+                        write.get("predicate_source") or write.get("predicateSource") or ""
                     ),
-                    "value": fact.get("value"),
-                    "object": fact.get("object"),
+                    "value": write.get("value"),
+                    "object": write.get("object"),
                 },
                 **payload,
             })
@@ -485,6 +515,7 @@ class RememberGraphTool(Tool):
                 "index": index,
                 "input": {
                     "subject": delete.get("subject", ""),
+                    "kind": delete.get("kind", ""),
                     "predicate": delete.get("predicate") or delete.get("key") or "",
                     "value": delete.get("value"),
                     "object": delete.get("object"),
@@ -494,19 +525,22 @@ class RememberGraphTool(Tool):
 
         if counts.get("needs_confirmation"):
             status = "needs_confirmation"
-            message = "Ask the user to confirm the sensitive facts, then call confirm_fact."
+            message = (
+                "Ask the user to confirm the secret writes, then call "
+                "confirm_knowledge_write."
+            )
         elif counts.get("needs_clarification"):
             status = "partial" if counts.get("written") else "needs_clarification"
-            message = "Some graph facts need clarification before they can be saved."
+            message = "Some graph writes need clarification before they can be saved."
         elif counts.get("written"):
             status = "written"
-            message = "Graph facts saved."
+            message = "Graph writes saved."
         elif counts.get("deleted"):
             status = "deleted"
-            message = "Graph facts deleted."
+            message = "Graph writes deleted."
         else:
             status = "noop"
-            message = "No graph facts were saved."
+            message = "No graph writes were saved."
 
         entity_payloads = [entity.to_dict() for entity in result.entities]
         predicate_payloads = [predicate.to_dict() for predicate in result.predicates]
@@ -525,7 +559,7 @@ class RememberGraphTool(Tool):
                 status = "needs_clarification"
             message = (
                 "Some predicates or entities need clarification before all graph "
-                "facts can be saved."
+                "writes can be saved."
             )
 
         return _json({
@@ -534,25 +568,25 @@ class RememberGraphTool(Tool):
             "message": message,
             "predicates": predicate_payloads,
             "entities": entity_payloads,
-            "results": fact_results,
+            "results": write_results,
             "delete_results": delete_results,
         })
 
 
-class ConfirmFactTool(Tool):
-    """Finalize a fact that ``remember_graph`` flagged as needing confirmation."""
+class ConfirmKnowledgeWriteTool(Tool):
+    """Finalize a pending sensitive write from ``remember_graph``."""
 
     def __init__(self, backend: KnowledgeBackend) -> None:
         self._backend = backend
 
     @property
     def name(self) -> str:
-        return "confirm_fact"
+        return "confirm_knowledge_write"
 
     @property
     def description(self) -> str:
         return (
-            "Confirm and save a sensitive fact that a remember_graph result item "
+            "Confirm and save a sensitive knowledge write that a remember_graph result item "
             "returned as needing confirmation. Only call after the user has agreed."
         )
 
@@ -570,13 +604,13 @@ class ConfirmFactTool(Tool):
         }
 
     async def execute(self, **kwargs: Any) -> str:
-        result = self._backend.confirm_fact(
+        result = self._backend.confirm_write(
             confirmation_id=str(kwargs.get("confirmation_id", "")),
             request_user_id=ctx_request_user_id.get(),
         )
         payload = _write_result_payload(result)
         if result.status == "noop" and not payload.get("message"):
-            payload["message"] = "No pending fact with that id."
+            payload["message"] = "No pending knowledge write with that id."
         return _json(payload)
 
 
@@ -596,7 +630,7 @@ class GetEntityCardTool(Tool):
             "Fetch the current knowledge card for one entity_id. Use after "
             "search_knowledge when updating an existing person/place/organization, "
             "so you can inspect current properties and relations before writing a "
-            "remember_graph set/delete patch. Default hides private/secret facts; "
+            "remember_graph set/delete patch. Default hides private/secret properties and relations; "
             "set include_sensitive=true only when the user asks for or confirms "
             "sensitive details."
         )
@@ -649,7 +683,7 @@ class GetEntityCardTool(Tool):
 
 
 class SearchKnowledgeTool(Tool):
-    """Search knowledge entities and list matching facts."""
+    """Search knowledge entities and list matching properties/relations."""
 
     def __init__(self, backend: KnowledgeBackend) -> None:
         self._backend = backend
@@ -662,11 +696,11 @@ class SearchKnowledgeTool(Tool):
     def description(self) -> str:
         return (
             "Search structured personal/household knowledge. Use this when you "
-            "need known entities or durable facts such as home/work locations, "
+            "need known entities or durable properties/relations such as home/work locations, "
             "family members, contacts, preferences, or addresses. This is not "
             "for transient memories or current external facts like weather/time. "
             "Results include entity_id; pass it into remember_graph when updating "
-            "or adding facts to a specific existing entity. When exactly one "
+            "or adding properties/relations to a specific existing entity. When exactly one "
             "entity matches and you need to update it, call get_entity_card next "
             "to inspect its current card before writing. "
             "If the result status is predicate_not_found, inspect "
@@ -690,20 +724,20 @@ class SearchKnowledgeTool(Tool):
                 },
                 "subject_entity_id": {
                     "type": "string",
-                    "description": "Known entity id; when provided, facts are listed directly.",
+                    "description": "Known entity id; when provided, properties/relations are listed directly.",
                 },
                 "predicates": {
                     "type": "array",
                     "items": {"type": "string"},
-                    "description": "Optional fact predicates to fetch, e.g. address.city.",
+                    "description": "Optional property keys or relation types to fetch, e.g. address.city.",
                 },
                 "include_sensitive": {
                     "type": "boolean",
-                    "description": "Whether to include private/secret facts. Default false.",
+                    "description": "Whether to include private/secret properties/relations. Default false.",
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "Maximum entities/facts to return.",
+                    "description": "Maximum entities/properties/relations to return.",
                     "minimum": 1,
                     "maximum": 20,
                 },
@@ -743,12 +777,12 @@ class SearchKnowledgeTool(Tool):
                 limit=limit,
             )
 
-        fact_subject_id = subject_entity_id
-        if fact_subject_id is None and len(entities) == 1:
-            fact_subject_id = entities[0].entity_id
+        card_subject_id = subject_entity_id
+        if card_subject_id is None and len(entities) == 1:
+            card_subject_id = entities[0].entity_id
 
         if not include_sensitive and canonical_predicates and (
-            fact_subject_id is not None or not query
+            card_subject_id is not None or not query
         ):
             predicate_sensitivity = {
                 record.predicate: record.default_sensitivity
@@ -759,36 +793,65 @@ class SearchKnowledgeTool(Tool):
                 for predicate in canonical_predicates
             )
 
-        should_list_facts = fact_subject_id is not None or (
+        should_list_items = card_subject_id is not None or (
             not query and bool(canonical_predicates)
         )
-        facts = self._backend.list_facts(
-            subject_entity_id=fact_subject_id,
-            predicates=canonical_predicates or None,
-            request_user_id=request_user_id,
-            include_sensitive=include_sensitive,
-            limit=limit,
-        ) if should_list_facts else []
+        properties = []
+        relations = []
+        if should_list_items and card_subject_id is not None:
+            card = self._backend.get_entity_card(
+                entity_id=card_subject_id,
+                request_user_id=request_user_id,
+                include_sensitive=include_sensitive,
+            )
+            properties, relations = _filter_card_items(
+                card,
+                predicates=canonical_predicates,
+            )
+            properties = properties[:limit]
+            relations = relations[:limit]
+        elif should_list_items:
+            for card in self._backend.list_entity_cards(
+                request_user_id=request_user_id,
+                include_sensitive=include_sensitive,
+                limit=limit,
+            ):
+                card_properties, card_relations = _filter_card_items(
+                    card,
+                    predicates=canonical_predicates,
+                )
+                properties.extend(card_properties)
+                relations.extend(card_relations)
+                if len(properties) + len(relations) >= limit:
+                    break
+            properties = properties[:limit]
+            relations = relations[:limit]
 
         status = "ok"
         available_predicates = []
         message = None
-        if query and not entities and not facts:
+        if query and not entities and not properties and not relations:
             status = "not_found"
-        elif query and len(entities) > 1 and fact_subject_id is None:
+        elif query and len(entities) > 1 and card_subject_id is None:
             status = "candidates"
-        elif canonical_predicates and fact_subject_id is not None and not facts:
-            inventory_facts = self._backend.list_facts(
-                subject_entity_id=fact_subject_id,
-                predicates=None,
+        elif canonical_predicates and card_subject_id is not None and not (
+            properties or relations
+        ):
+            inventory_card = self._backend.get_entity_card(
+                entity_id=card_subject_id,
                 request_user_id=request_user_id,
                 include_sensitive=True,
-                limit=20,
             )
-            available_predicates = _predicate_inventory(inventory_facts)
+            inventory_properties, inventory_relations = _filter_card_items(
+                inventory_card,
+                predicates=[],
+            )
+            available_predicates = _predicate_inventory(
+                [*inventory_properties, *inventory_relations]
+            )
             status = "predicate_not_found"
             message = (
-                "Entity found, but no facts matched the requested predicates. "
+                "Entity found, but no properties or relations matched the requested predicates. "
                 "Use available_predicates to choose a better predicate or retry "
                 "without a predicate filter."
             )
@@ -796,7 +859,8 @@ class SearchKnowledgeTool(Tool):
         payload = {
             "status": status,
             "entities": [entity.to_dict() for entity in entities],
-            "facts": [fact.to_dict() for fact in facts],
+            "properties": [item.to_dict() for item in properties],
+            "relations": [item.to_dict() for item in relations],
         }
         if canonical_predicates:
             payload["requested_predicates"] = predicates

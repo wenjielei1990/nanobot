@@ -196,37 +196,66 @@ def _serialize_knowledge_entity(entity) -> dict[str, object]:
     }
 
 
-def _serialize_knowledge_fact(fact, entity_by_id: dict[str, object]) -> dict[str, object]:
-    """Render a fact row with entity ids and human labels kept separate."""
-    subject = entity_by_id.get(fact.subject_entity_id)
-    object_entity = entity_by_id.get(fact.object_entity_id) if fact.object_entity_id else None
+def _serialize_knowledge_property(item, entity_by_id: dict[str, object]) -> dict[str, object]:
+    """Render a current entity property with ids and human labels separated."""
+    subject = entity_by_id.get(item.subject_entity_id)
+    subject_label = getattr(subject, "canonical_name", "") if subject else ""
+    return {
+        "item_id": item.id,
+        "property_id": item.id,
+        "entity_id": item.subject_entity_id,
+        "entity_label": subject_label,
+        "entity_name": subject_label,
+        "key": item.predicate,
+        "slot_key": item.slot_key,
+        "value": item.value,
+        "value_type": item.value_type,
+        "confidence": item.confidence,
+        "sensitivity": item.sensitivity,
+        "status": item.status,
+        "namespace_id": item.namespace_id,
+        "owner_user_id": item.owner_user_id,
+        "source_turn_id": item.source_turn_id,
+        "source_item_id": item.source_item_id,
+        "supersedes_item_id": item.supersedes_item_id,
+        "valid_from": item.valid_from,
+        "valid_to": item.valid_to,
+        "metadata": dict(item.metadata),
+        "created_at": item.created_at,
+        "updated_at": item.updated_at,
+    }
+
+
+def _serialize_knowledge_relation(item, entity_by_id: dict[str, object]) -> dict[str, object]:
+    """Render a current relation edge with ids and human labels separated."""
+    subject = entity_by_id.get(item.subject_entity_id)
+    object_entity = entity_by_id.get(item.object_entity_id) if item.object_entity_id else None
     subject_label = getattr(subject, "canonical_name", "") if subject else ""
     object_label = getattr(object_entity, "canonical_name", "") if object_entity else ""
     return {
-        "fact_id": fact.id,
-        "subject_entity_id": fact.subject_entity_id,
+        "item_id": item.id,
+        "relation_id": item.id,
+        "subject_entity_id": item.subject_entity_id,
         "subject_label": subject_label,
         "subject_name": subject_label,
-        "predicate": fact.predicate,
-        "slot_key": fact.slot_key,
-        "value": fact.value,
-        "value_type": fact.value_type,
-        "object_entity_id": fact.object_entity_id,
+        "relation_type": item.predicate,
+        "slot_key": item.slot_key,
+        "object_entity_id": item.object_entity_id,
         "object_label": object_label,
         "object_name": object_label,
-        "confidence": fact.confidence,
-        "sensitivity": fact.sensitivity,
-        "status": fact.status,
-        "namespace_id": fact.namespace_id,
-        "owner_user_id": fact.owner_user_id,
-        "source_turn_id": fact.source_turn_id,
-        "source_item_id": fact.source_item_id,
-        "supersedes_fact_id": fact.supersedes_fact_id,
-        "valid_from": fact.valid_from,
-        "valid_to": fact.valid_to,
-        "metadata": dict(fact.metadata),
-        "created_at": fact.created_at,
-        "updated_at": fact.updated_at,
+        "confidence": item.confidence,
+        "sensitivity": item.sensitivity,
+        "status": item.status,
+        "namespace_id": item.namespace_id,
+        "owner_user_id": item.owner_user_id,
+        "source_turn_id": item.source_turn_id,
+        "source_item_id": item.source_item_id,
+        "supersedes_item_id": item.supersedes_item_id,
+        "valid_from": item.valid_from,
+        "valid_to": item.valid_to,
+        "metadata": dict(item.metadata),
+        "created_at": item.created_at,
+        "updated_at": item.updated_at,
     }
 
 
@@ -300,10 +329,17 @@ def load_knowledge_payload(
             "workspace_path": str(workspace),
             "include_sensitive": include_sensitive,
             "entities": [],
-            "facts": [],
+            "properties": [],
+            "relations": [],
             "entity_cards": [],
             "changes": [],
-            "counts": {"entities": 0, "facts": 0, "entity_cards": 0, "changes": 0},
+            "counts": {
+                "entities": 0,
+                "properties": 0,
+                "relations": 0,
+                "entity_cards": 0,
+                "changes": 0,
+            },
         }
 
     from nanobot.knowledge.backend import KnowledgeBackend
@@ -318,10 +354,17 @@ def load_knowledge_payload(
             "workspace_path": str(workspace),
             "include_sensitive": include_sensitive,
             "entities": [],
-            "facts": [],
+            "properties": [],
+            "relations": [],
             "entity_cards": [],
             "changes": [],
-            "counts": {"entities": 0, "facts": 0, "entity_cards": 0, "changes": 0},
+            "counts": {
+                "entities": 0,
+                "properties": 0,
+                "relations": 0,
+                "entity_cards": 0,
+                "changes": 0,
+            },
         }
 
     store = KnowledgeStore(db_path)
@@ -333,16 +376,18 @@ def load_knowledge_payload(
             reverse=True,
         )
         entity_by_id = {entity.id: entity for entity in entities}
-        facts = sorted(
-            store.search_facts(
+        items = sorted(
+            store.search_items(
                 include_sensitive=include_sensitive,
                 limit=max(limit, 1),
             ),
             key=_knowledge_debug_time_key,
             reverse=True,
         )
-        for fact in facts:
-            for entity_id in (fact.subject_entity_id, fact.object_entity_id):
+        properties = [item for item in items if item.object_entity_id is None]
+        relations = [item for item in items if item.object_entity_id is not None]
+        for item in items:
+            for entity_id in (item.subject_entity_id, item.object_entity_id):
                 if entity_id and entity_id not in entity_by_id:
                     entity = store.get_entity(entity_id)
                     if entity is not None:
@@ -359,9 +404,13 @@ def load_knowledge_payload(
             "workspace_path": str(workspace),
             "include_sensitive": include_sensitive,
             "entities": [_serialize_knowledge_entity(entity) for entity in entities],
-            "facts": [
-                _serialize_knowledge_fact(fact, entity_by_id)
-                for fact in facts
+            "properties": [
+                _serialize_knowledge_property(item, entity_by_id)
+                for item in properties
+            ],
+            "relations": [
+                _serialize_knowledge_relation(item, entity_by_id)
+                for item in relations
             ],
             "entity_cards": [card.to_dict() for card in entity_cards],
             "changes": [
@@ -373,7 +422,8 @@ def load_knowledge_payload(
             ],
             "counts": {
                 "entities": len(entities),
-                "facts": len(facts),
+                "properties": len(properties),
+                "relations": len(relations),
                 "entity_cards": len(entity_cards),
                 "changes": len(changes),
             },
@@ -388,7 +438,7 @@ def hard_delete_knowledge_entity_payload(
     config_path: Path | None = None,
     workspace_path: Path | None = None,
 ) -> dict[str, object]:
-    """Physically delete a knowledge entity and attached facts for local debug UI."""
+    """Physically delete a knowledge entity and attached items for local debug UI."""
     if not isinstance(entity_id, str) or not entity_id.strip():
         raise ValueError("entity_id is required")
     entity_id = entity_id.strip()
@@ -406,7 +456,7 @@ def hard_delete_knowledge_entity_payload(
             "workspace_path": str(workspace),
             "entity_id": entity_id,
             "deleted": False,
-            "counts": {"entities": 0, "facts": 0},
+            "counts": {"entities": 0, "properties": 0, "relations": 0},
         }
 
     if not db_path.exists():
@@ -416,7 +466,7 @@ def hard_delete_knowledge_entity_payload(
             "workspace_path": str(workspace),
             "entity_id": entity_id,
             "deleted": False,
-            "counts": {"entities": 0, "facts": 0},
+            "counts": {"entities": 0, "properties": 0, "relations": 0},
         }
 
     from nanobot.knowledge.backend import KnowledgeBackend
@@ -431,23 +481,27 @@ def hard_delete_knowledge_entity_payload(
             "db_path": str(db_path),
             "workspace_path": str(workspace),
             "entity_id": entity_id,
-            "deleted": counts["entities"] > 0 or counts["facts"] > 0,
+            "deleted": (
+                counts["entities"] > 0
+                or counts["properties"] > 0
+                or counts["relations"] > 0
+            ),
             "counts": counts,
         }
     finally:
         store.close()
 
 
-def hard_delete_knowledge_fact_payload(
-    fact_id: str,
+def hard_delete_knowledge_item_payload(
+    item_id: str,
     *,
     config_path: Path | None = None,
     workspace_path: Path | None = None,
 ) -> dict[str, object]:
-    """Physically delete a knowledge fact for local debug UI."""
-    if not isinstance(fact_id, str) or not fact_id.strip():
-        raise ValueError("fact_id is required")
-    fact_id = fact_id.strip()
+    """Physically delete a knowledge property/relation for local debug UI."""
+    if not isinstance(item_id, str) or not item_id.strip():
+        raise ValueError("item_id is required")
+    item_id = item_id.strip()
 
     resolved_config_path = (config_path or get_config_path()).expanduser().resolve()
     config = load_config(resolved_config_path)
@@ -460,7 +514,7 @@ def hard_delete_knowledge_fact_payload(
             "enabled": False,
             "db_path": str(db_path),
             "workspace_path": str(workspace),
-            "fact_id": fact_id,
+            "item_id": item_id,
             "deleted": False,
         }
 
@@ -469,7 +523,7 @@ def hard_delete_knowledge_fact_payload(
             "enabled": True,
             "db_path": str(db_path),
             "workspace_path": str(workspace),
-            "fact_id": fact_id,
+            "item_id": item_id,
             "deleted": False,
         }
 
@@ -479,12 +533,12 @@ def hard_delete_knowledge_fact_payload(
     store = KnowledgeStore(db_path)
     try:
         backend = KnowledgeBackend(store)
-        deleted = backend.hard_delete_fact(fact_id=fact_id)
+        deleted = backend.hard_delete_item(item_id=item_id)
         return {
             "enabled": True,
             "db_path": str(db_path),
             "workspace_path": str(workspace),
-            "fact_id": fact_id,
+            "item_id": item_id,
             "deleted": deleted,
         }
     finally:
@@ -900,12 +954,12 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
             return
         self._send_json(HTTPStatus.OK, result)
 
-    def _handle_delete_knowledge_fact(self) -> None:
+    def _handle_delete_knowledge_item(self) -> None:
         payload = self._read_json_body()
         if payload is None:
             return
         try:
-            result = hard_delete_knowledge_fact_payload(str(payload.get("fact_id", "")))
+            result = hard_delete_knowledge_item_payload(str(payload.get("item_id", "")))
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
@@ -922,8 +976,8 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
         if parsed.path == "/debug/knowledge/delete_entity":
             self._handle_delete_knowledge_entity()
             return
-        if parsed.path == "/debug/knowledge/delete_fact":
-            self._handle_delete_knowledge_fact()
+        if parsed.path == "/debug/knowledge/delete_item":
+            self._handle_delete_knowledge_item()
             return
         if parsed.path != "/debug/upload":
             self.send_error(HTTPStatus.NOT_FOUND, "Unknown endpoint")

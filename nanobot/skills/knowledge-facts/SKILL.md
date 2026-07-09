@@ -9,8 +9,9 @@ metadata: {"nanobot":{"emoji":"🧠"}}
 Use `remember_graph(graph_json="{...}")` when the user **explicitly states
 durable knowledge** involving people, places, organizations, providers, family
 members, or relationships among multiple entities. You choose the entities and
-the edges/properties; the server resolves/creates nodes, validates predicates,
-and asks for confirmation on sensitive facts.
+the relations/properties; the server resolves/creates nodes, validates
+predicates, writes private knowledge directly, and asks for confirmation only
+for secret writes.
 
 Never call this tool for current weather/time/traffic, transient locations, or
 anything you're guessing.
@@ -37,19 +38,20 @@ remember_graph(graph_json='{
 
 Use local `ref` values only inside the graph JSON. `set.properties` writes
 literal properties on an entity; `set.relations` writes entity-to-entity edges.
-The legacy `facts[]` shape is still accepted, but prefer `set`.
+Do not use the old `facts[]` shape.
 
 Use `delete.properties` / `delete.relations` only when the user explicitly asks
 to remove, forget, or correct durable knowledge. Delete by key/relation type and
 include a value or `object_ref` when needed to disambiguate.
 
-For legacy `facts[]`, every fact must include `predicate_source`:
+For learned predicates, every `set.properties` / `set.relations` item should
+use `predicate_source`:
 
 - `existing` — the predicate is already in the catalog or came from
   `search_knowledge` / the available predicate list.
 - `declared` — the predicate is declared in this same `graph_json.predicates[]`.
 
-If a predicate already exists, mark the fact as `existing`; do not redeclare it
+If a predicate already exists, mark the write as `existing`; do not redeclare it
 as if it were new.
 
 If you need to update a specific existing entity and there may be ambiguity,
@@ -153,7 +155,7 @@ edges.
 2. **Work** splits into employer and location:
    `work.organization` (the company) and `work.place` (the office).
    If the user names a new employer, write `work.organization` first, then
-   profile facts on that organization if needed.
+   profile properties on that organization if needed.
 3. **Family** is person-to-person: `family.spouse` / `family.parent` /
    `family.child` between people.
    When the inverse relationship is clear, write both directions explicitly:
@@ -180,12 +182,12 @@ edges.
 6. **Birth dates require a full year** (`YYYY-MM-DD`). If the user only says
    "September 18" / "9月18日", ask which year instead of writing
    `profile.birth_date`.
-7. A short introduction often contains many facts. Extract each explicit fact
-   separately, one item per fact.
-8. **Do not collapse "A's B" into a single subject when B has its own facts.**
+7. A short introduction often contains many durable properties and relations.
+   Extract each explicit item separately, one property/relation per item.
+8. **Do not collapse "A's B" into a single subject when B has its own properties.**
    If the user says "A's B address/phone/website is ...", write both:
-   - a role/association fact from A to B
-   - facts on the B entity itself
+   - a role/association relation from A to B
+   - properties on the B entity itself
 
    Example shape:
    ```text
@@ -197,12 +199,17 @@ edges.
    If no curated edge exists for the role, use a learned role key with a safe
    prefix such as `healthcare.*`, `provider.*`, or `service.*`.
 
-## Sensitive facts
+## Sensitive writes
 
-Address details, phone, email, healthcare relationships, etc. are private:
-`remember_graph` returns result items with `status: needs_confirmation` and a
-`confirmation_id`. Ask the user to confirm, then call
-`confirm_fact(confirmation_id)`.
+Address details, phone, email, birthdays, and healthcare relationships are
+private: `remember_graph` writes them directly, but default reads/debug views
+hide them unless `include_sensitive=true`.
+
+Only secret values require a second confirmation step: SSNs, credit card
+numbers, bank account/routing numbers, passports, driver's licenses, passwords,
+API keys, recovery codes, and similar credentials. For those, `remember_graph`
+returns result items with `status: needs_confirmation` and a `confirmation_id`.
+Ask the user to confirm, then call `confirm_knowledge_write(confirmation_id)`.
 
 ## Examples
 
@@ -220,7 +227,7 @@ Address details, phone, email, healthcare relationships, etc. are private:
       ]
     }
   }')
-  # address.zip is private → confirm if requested by the tool result
+  # address.zip is private and writes directly; it is hidden from default reads.
 
 "以后天气用摄氏"
   remember_graph(graph_json='{
@@ -267,7 +274,7 @@ Address details, phone, email, healthcare relationships, etc. are private:
       ]
     }
   }')
-  # profile.birth_date is private → confirm if requested by the tool result
+  # profile.birth_date is private and writes directly; it is hidden from default reads.
 
 "Baby Example 的儿医叫 Dr. Jordan Example, 诊所在 123 Example Medical Plaza Suite 200, Example City, EX 99999"
   remember_graph(graph_json='{

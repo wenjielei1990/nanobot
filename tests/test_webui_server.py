@@ -16,7 +16,7 @@ from nanobot.webui_server import (
     MAX_UPLOAD_BYTES,
     delete_session_payload,
     hard_delete_knowledge_entity_payload,
-    hard_delete_knowledge_fact_payload,
+    hard_delete_knowledge_item_payload,
     load_compression_trace_detail_payload,
     load_compression_traces_payload,
     load_knowledge_payload,
@@ -49,6 +49,20 @@ def _make_store(tmp_path: Path) -> tuple[MemStore, Path, Path]:
     _write_test_config(config_path, workspace, db_path)
     store = MemStore(db_path)
     return store, config_path, workspace
+
+
+def _remember_graph(
+    backend: KnowledgeBackend,
+    *,
+    entities: list[dict] | None = None,
+    properties: list[dict] | None = None,
+    relations: list[dict] | None = None,
+) -> None:
+    backend.remember_graph(
+        entities=entities or [],
+        properties=properties or [],
+        relations=relations or [],
+    )
 
 
 def _add_session(
@@ -167,7 +181,7 @@ def test_load_settings_payload_redacts_config_and_loads_bootstrap_files(
     assert files[1]["content"] == ""
 
 
-def test_load_knowledge_payload_returns_entities_and_public_facts(tmp_path: Path) -> None:
+def test_load_knowledge_payload_returns_entities_and_public_properties(tmp_path: Path) -> None:
     config_path = tmp_path / "config.json"
     workspace = tmp_path / "workspace"
     workspace.mkdir()
@@ -184,11 +198,14 @@ def test_load_knowledge_payload_returns_entities_and_public_facts(tmp_path: Path
     store = KnowledgeStore(db_path)
     try:
         backend = KnowledgeBackend(store)
-        backend.remember_fact(subject="home", key="address.city", value="Example City")
-        pending = backend.remember_fact(
-            subject="home", key="address.street", value="1 Infinite Loop"
+        result = backend.remember_graph(
+            entities=[{"ref": "home", "type": "place", "name": "Home"}],
+            properties=[
+                {"entity_ref": "home", "key": "address.city", "value": "Example City"},
+                {"entity_ref": "home", "key": "address.street", "value": "1 Infinite Loop"},
+            ],
         )
-        backend.confirm_fact(confirmation_id=pending.pending_id or "")
+        backend.confirm_write(confirmation_id=result.writes[1].pending_id or "")
     finally:
         store.close()
 
@@ -200,15 +217,13 @@ def test_load_knowledge_payload_returns_entities_and_public_facts(tmp_path: Path
     assert payload["counts"]["entity_cards"] == 1
     assert payload["counts"]["changes"] == 2
     assert payload["entities"][0]["canonical_name"] == "Home"
-    assert [fact["predicate"] for fact in payload["facts"]] == ["address.city"]
+    assert [item["key"] for item in payload["properties"]] == ["address.city"]
     assert [
         item["key"] for item in payload["entity_cards"][0]["properties"]
     ] == ["address.city"]
-    assert payload["facts"][0]["subject_label"] == "Home"
-    assert payload["facts"][0]["subject_name"] == "Home"
-    assert payload["facts"][0]["subject_entity_id"].startswith("place:")
-    assert payload["facts"][0]["object_label"] == ""
-    assert payload["facts"][0]["object_entity_id"] is None
+    assert payload["properties"][0]["entity_label"] == "Home"
+    assert payload["properties"][0]["entity_name"] == "Home"
+    assert payload["properties"][0]["entity_id"].startswith("place:")
     assert payload["changes"][0]["operation"] == "set"
     assert payload["changes"][0]["key"] == "address.street"
     assert payload["changes"][0]["after"]["value"] == "[redacted]"
@@ -218,7 +233,7 @@ def test_load_knowledge_payload_returns_entities_and_public_facts(tmp_path: Path
         config_path=config_path,
         include_sensitive=True,
     )
-    assert {fact["predicate"] for fact in sensitive["facts"]} == {
+    assert {item["key"] for item in sensitive["properties"]} == {
         "address.city",
         "address.street",
     }
@@ -248,21 +263,29 @@ def test_load_knowledge_payload_separates_edge_labels_from_entity_ids(
     store = KnowledgeStore(db_path)
     try:
         backend = KnowledgeBackend(store)
-        backend.remember_fact(subject="self", key="family.child", value="Baby Example")
+        _remember_graph(
+            backend,
+            entities=[{"ref": "child", "type": "person", "name": "Baby Example"}],
+            relations=[
+                {
+                    "subject_ref": "self",
+                    "relation_type": "family.child",
+                    "object_ref": "child",
+                }
+            ],
+        )
     finally:
         store.close()
 
     payload = load_knowledge_payload(config_path=config_path, include_sensitive=True)
-    family_fact = next(
-        fact for fact in payload["facts"] if fact["predicate"] == "family.child"
+    family_relation = next(
+        item for item in payload["relations"] if item["relation_type"] == "family.child"
     )
 
-    assert family_fact["value"] is None
-    assert family_fact["value_type"] == "entity_ref"
-    assert family_fact["subject_entity_id"].startswith("person:")
-    assert family_fact["object_entity_id"].startswith("person:")
-    assert family_fact["object_label"] == "Baby Example"
-    assert family_fact["object_name"] == "Baby Example"
+    assert family_relation["subject_entity_id"].startswith("person:")
+    assert family_relation["object_entity_id"].startswith("person:")
+    assert family_relation["object_label"] == "Baby Example"
+    assert family_relation["object_name"] == "Baby Example"
 
 
 def test_load_knowledge_payload_sorts_knowledge_rows_newest_first(
@@ -284,8 +307,17 @@ def test_load_knowledge_payload_sorts_knowledge_rows_newest_first(
     store = KnowledgeStore(db_path)
     try:
         backend = KnowledgeBackend(store)
-        backend.remember_fact(subject="home", key="address.city", value="Example City")
-        backend.remember_fact(subject="Baby Example", key="profile.name", value="Baby Example")
+        _remember_graph(
+            backend,
+            entities=[
+                {"ref": "home", "type": "place", "name": "Home"},
+                {"ref": "baby", "type": "person", "name": "Baby Example"},
+            ],
+            properties=[
+                {"entity_ref": "home", "key": "address.city", "value": "Example City"},
+                {"entity_ref": "baby", "key": "profile.name", "value": "Baby Example"},
+            ],
+        )
         store._conn.execute(
             "UPDATE knowledge_entities SET updated_at = ? WHERE canonical_name = ?",
             ("2026-01-01T00:00:00+00:00", "Home"),
@@ -294,13 +326,23 @@ def test_load_knowledge_payload_sorts_knowledge_rows_newest_first(
             "UPDATE knowledge_entities SET updated_at = ? WHERE canonical_name = ?",
             ("2026-01-02T00:00:00+00:00", "Baby Example"),
         )
+        home = store.search_entities(text="Home")[0]
+        baby = store.search_entities(text="Baby Example")[0]
+        home_props = dict(home.properties)
+        baby_props = dict(baby.properties)
+        for record in home_props.values():
+            if record["predicate"] == "address.city":
+                record["updated_at"] = "2026-01-01T00:00:00+00:00"
+        for record in baby_props.values():
+            if record["predicate"] == "profile.name":
+                record["updated_at"] = "2026-01-02T00:00:00+00:00"
         store._conn.execute(
-            "UPDATE knowledge_facts SET updated_at = ? WHERE predicate = ?",
-            ("2026-01-01T00:00:00+00:00", "address.city"),
+            "UPDATE knowledge_entities SET properties_json = ? WHERE id = ?",
+            (json.dumps(home_props), home.id),
         )
         store._conn.execute(
-            "UPDATE knowledge_facts SET updated_at = ? WHERE predicate = ?",
-            ("2026-01-02T00:00:00+00:00", "profile.name"),
+            "UPDATE knowledge_entities SET properties_json = ? WHERE id = ?",
+            (json.dumps(baby_props), baby.id),
         )
         store._conn.commit()
     finally:
@@ -312,7 +354,7 @@ def test_load_knowledge_payload_sorts_knowledge_rows_newest_first(
         "Baby Example",
         "Home",
     ]
-    assert [fact["predicate"] for fact in payload["facts"]] == [
+    assert [item["key"] for item in payload["properties"]] == [
         "profile.name",
         "address.city",
     ]
@@ -341,7 +383,8 @@ def test_load_knowledge_payload_does_not_create_missing_database(
     assert payload["db_exists"] is False
     assert payload["counts"] == {
         "entities": 0,
-        "facts": 0,
+        "properties": 0,
+        "relations": 0,
         "entity_cards": 0,
         "changes": 0,
     }
@@ -350,7 +393,7 @@ def test_load_knowledge_payload_does_not_create_missing_database(
     assert not db_path.exists()
 
 
-def test_hard_delete_knowledge_entity_payload_cascades_attached_facts(
+def test_hard_delete_knowledge_entity_payload_cascades_attached_items(
     tmp_path: Path,
 ) -> None:
     config_path = tmp_path / "config.json"
@@ -369,11 +412,20 @@ def test_hard_delete_knowledge_entity_payload_cascades_attached_facts(
     store = KnowledgeStore(db_path)
     try:
         backend = KnowledgeBackend(store)
-        backend.remember_facts(
-            facts=[
-                {"subject": "self", "key": "family.child.name", "value": "Baby Example"},
-                {"subject": "Baby Example", "key": "profile.gender", "value": "male"},
-            ]
+        _remember_graph(
+            backend,
+            entities=[{"ref": "child", "type": "person", "name": "Baby Example"}],
+            properties=[
+                {"entity_ref": "child", "key": "profile.name", "value": "Baby Example"},
+                {"entity_ref": "child", "key": "profile.gender", "value": "male"},
+            ],
+            relations=[
+                {
+                    "subject_ref": "self",
+                    "relation_type": "family.child",
+                    "object_ref": "child",
+                }
+            ],
         )
         child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
     finally:
@@ -386,15 +438,16 @@ def test_hard_delete_knowledge_entity_payload_cascades_attached_facts(
     payload = load_knowledge_payload(config_path=config_path, include_sensitive=True)
 
     assert result["deleted"] is True
-    assert result["counts"] == {"entities": 1, "facts": 4}
+    assert result["counts"] == {"entities": 1, "properties": 2, "relations": 2}
     assert payload["counts"]["entities"] == 1
-    assert payload["counts"]["facts"] == 1
+    assert payload["counts"]["properties"] == 1
+    assert payload["counts"]["relations"] == 0
     assert payload["counts"]["entity_cards"] == 1
     assert payload["counts"]["changes"] >= 1
-    assert [fact["predicate"] for fact in payload["facts"]] == ["account.user_id"]
+    assert [item["key"] for item in payload["properties"]] == ["account.user_id"]
 
 
-def test_hard_delete_knowledge_fact_payload_removes_one_fact(
+def test_hard_delete_knowledge_item_payload_removes_one_property(
     tmp_path: Path,
 ) -> None:
     config_path = tmp_path / "config.json"
@@ -413,23 +466,30 @@ def test_hard_delete_knowledge_fact_payload_removes_one_fact(
     store = KnowledgeStore(db_path)
     try:
         backend = KnowledgeBackend(store)
-        backend.remember_fact(subject="home", key="address.city", value="Example City")
-        fact = backend.list_facts(
+        _remember_graph(
+            backend,
+            entities=[{"ref": "home", "type": "place", "name": "Home"}],
+            properties=[
+                {"entity_ref": "home", "key": "address.city", "value": "Example City"},
+            ],
+        )
+        item = backend.list_items(
             subject="home",
             predicates=["address.city"],
         )[0]
     finally:
         store.close()
 
-    result = hard_delete_knowledge_fact_payload(fact.fact_id, config_path=config_path)
+    result = hard_delete_knowledge_item_payload(item.item_id, config_path=config_path)
     payload = load_knowledge_payload(config_path=config_path, include_sensitive=True)
 
     assert result["deleted"] is True
     assert payload["counts"] == {
         "entities": 1,
-        "facts": 0,
+        "properties": 0,
+        "relations": 0,
         "entity_cards": 1,
-        "changes": 1,
+        "changes": 0,
     }
 
 

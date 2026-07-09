@@ -12,7 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
-from nanobot.knowledge.models import DEFAULT_USER, Fact
+from nanobot.knowledge.models import DEFAULT_USER, KnowledgeItem
 from nanobot.knowledge.predicates import namespace_for
 from nanobot.knowledge.resolver import EntityResolver
 from nanobot.knowledge.store import KnowledgeStore
@@ -110,7 +110,7 @@ class KnowledgeContextProvider:
         )
         if subject_id is None:  # entity doesn't exist yet — nothing to inject
             return None
-        fact = self._store.get_fact(
+        fact = self._store.get_item(
             subject_entity_id=subject_id,
             predicate=predicate,
             namespace_id=namespace_for(predicate, request_user_id),
@@ -129,7 +129,7 @@ class KnowledgeContextProvider:
         )
 
     @staticmethod
-    def _render(fact: Fact) -> str:
+    def _render(fact: KnowledgeItem) -> str:
         template = _RENDER.get(fact.predicate)
         if template is not None:
             return template.format(value=fact.value)

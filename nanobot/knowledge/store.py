@@ -1,8 +1,14 @@
-"""SQLite-backed knowledge store: entities + property/edge facts.
+"""SQLite-backed entity-centric knowledge store.
 
-Standalone SQLite file (separate from memstore). Enforces at-most-one-active
-fact per ``(namespace, subject, slot_key)`` via a partial unique index; updates
-supersede the prior active fact in a single transaction.
+The physical current-view schema is:
+
+* ``knowledge_entities.properties_json`` for literal entity properties.
+* ``knowledge_relations`` for typed entity-to-entity relations.
+* ``knowledge_changes`` for append-only set/delete history.
+
+The public store methods still accept/return ``KnowledgeItem`` values as a compatibility
+DTO for the backend/tool layer. Internally, property items are persisted on the
+entity card and relation items are persisted as relation rows.
 """
 
 from __future__ import annotations
@@ -20,19 +26,19 @@ from nanobot.knowledge.models import (
     STATUS_DELETED,
     STATUS_SUPERSEDED,
     Entity,
-    Fact,
     KnowledgeChange,
+    KnowledgeItem,
     PredicateRecord,
     new_change_id,
     new_entity_id,
-    new_fact_id,
+    new_item_id,
+    new_relation_id,
     utcnow,
 )
 from nanobot.knowledge.predicates import (
     CURATED_PREDICATES,
     MULTI_EDGE,
     MULTI_LITERAL,
-    SINGLE_PROPERTY,
     canonicalize_learned_predicate_key,
     derive_slot_key,
     normalize_predicate_key,
@@ -52,6 +58,12 @@ CREATE TABLE IF NOT EXISTS knowledge_entities (
   canonical_name TEXT,
   aliases TEXT,
   description TEXT,
+  summary TEXT,
+  summary_updated_at TEXT,
+  summary_source_change_id TEXT,
+  properties_json TEXT,
+  notes_json TEXT,
+  narrative_links_json TEXT,
   tags TEXT,
   status TEXT NOT NULL,
   source_turn_id TEXT,
@@ -61,22 +73,23 @@ CREATE TABLE IF NOT EXISTS knowledge_entities (
   updated_at TEXT
 );
 
-CREATE TABLE IF NOT EXISTS knowledge_facts (
+CREATE INDEX IF NOT EXISTS ix_entities_namespace_type
+  ON knowledge_entities(namespace_id, entity_type, status);
+
+CREATE TABLE IF NOT EXISTS knowledge_relations (
   id TEXT PRIMARY KEY,
   owner_user_id TEXT NOT NULL,
   namespace_id TEXT NOT NULL,
   subject_entity_id TEXT NOT NULL,
-  predicate TEXT NOT NULL,
+  relation_type TEXT NOT NULL,
   slot_key TEXT NOT NULL,
-  value TEXT,
-  value_type TEXT NOT NULL,
-  object_entity_id TEXT,
+  object_entity_id TEXT NOT NULL,
   confidence REAL,
   sensitivity TEXT,
   status TEXT NOT NULL,
   source_turn_id TEXT,
   source_item_id TEXT,
-  supersedes_fact_id TEXT,
+  supersedes_relation_id TEXT,
   valid_from TEXT,
   valid_to TEXT,
   metadata TEXT,
@@ -84,12 +97,12 @@ CREATE TABLE IF NOT EXISTS knowledge_facts (
   updated_at TEXT
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS ux_facts_one_active
-  ON knowledge_facts(namespace_id, subject_entity_id, slot_key)
+CREATE UNIQUE INDEX IF NOT EXISTS ux_relations_one_active
+  ON knowledge_relations(namespace_id, subject_entity_id, slot_key)
   WHERE status = 'active';
 
-CREATE INDEX IF NOT EXISTS ix_facts_lookup
-  ON knowledge_facts(namespace_id, subject_entity_id, predicate, status);
+CREATE INDEX IF NOT EXISTS ix_relations_lookup
+  ON knowledge_relations(namespace_id, subject_entity_id, relation_type, status);
 
 CREATE TABLE IF NOT EXISTS knowledge_predicates (
   predicate TEXT NOT NULL,
@@ -131,14 +144,15 @@ CREATE INDEX IF NOT EXISTS ix_changes_target
 
 _ENTITY_COLUMNS = (
     "id owner_user_id namespace_id entity_type canonical_name aliases description "
-    "tags status source_turn_id source_item_id metadata created_at updated_at"
+    "summary summary_updated_at summary_source_change_id properties_json notes_json "
+    "narrative_links_json tags status source_turn_id source_item_id metadata "
+    "created_at updated_at"
 ).split()
 
-_FACT_COLUMNS = (
-    "id owner_user_id namespace_id subject_entity_id predicate slot_key value "
-    "value_type object_entity_id confidence sensitivity status source_turn_id "
-    "source_item_id supersedes_fact_id valid_from valid_to metadata created_at "
-    "updated_at"
+_RELATION_COLUMNS = (
+    "id owner_user_id namespace_id subject_entity_id relation_type slot_key "
+    "object_entity_id confidence sensitivity status source_turn_id source_item_id "
+    "supersedes_relation_id valid_from valid_to metadata created_at updated_at"
 ).split()
 
 _PREDICATE_COLUMNS = (
@@ -152,18 +166,8 @@ _CHANGE_COLUMNS = (
     "source_turn_id source_item_id actor_user_id created_at"
 ).split()
 
-_PREDICATE_SCHEMA_ADDITIONS = {
-    "object_type": "TEXT",
-    "subject_types": "TEXT",
-    "values_json": "TEXT",
-    "description": "TEXT",
-    "inverse_predicate": "TEXT",
-    "auto_inverse": "INTEGER DEFAULT 0",
-}
-
-
 class KnowledgeStore:
-    """Entity + fact CRUD with supersede-on-update."""
+    """Entity-card CRUD with relation edges and append-only change history."""
 
     def __init__(self, db_path: str | Path) -> None:
         self._path = str(db_path)
@@ -171,21 +175,7 @@ class KnowledgeStore:
         self._conn.row_factory = sqlite3.Row
         self._conn.executescript(_SCHEMA)
         self._conn.commit()
-        self._ensure_predicate_schema()
         self._seed_curated_predicates()
-
-    def _ensure_predicate_schema(self) -> None:
-        """Add predicate-registry columns missing from older local DBs."""
-        existing = {
-            row["name"]
-            for row in self._conn.execute("PRAGMA table_info(knowledge_predicates)")
-        }
-        for column, column_type in _PREDICATE_SCHEMA_ADDITIONS.items():
-            if column not in existing:
-                self._conn.execute(
-                    f"ALTER TABLE knowledge_predicates ADD COLUMN {column} {column_type}"
-                )
-        self._conn.commit()
 
     def _seed_curated_predicates(self) -> None:
         """Mirror curated predicates into SQLite for runtime discovery."""
@@ -271,11 +261,7 @@ class KnowledgeStore:
         *,
         namespace_id: str = DEFAULT_NAMESPACE,
     ):
-        """Resolve a key/alias through curated aliases, then the DB registry.
-
-        Unknown keys are returned as learned-predicate candidates with ``spec``
-        None. The write path registers them if they pass policy.
-        """
+        """Resolve a key/alias through curated aliases, then the DB registry."""
         norm = normalize_predicate_key(key)
         predicate, spec = resolve_predicate(key)
         if spec is not None:
@@ -304,7 +290,7 @@ class KnowledgeStore:
         namespace_id: str = DEFAULT_NAMESPACE,
         owner_user_id: str = DEFAULT_USER,
         value_type: str = "string",
-        cardinality: str = SINGLE_PROPERTY,
+        cardinality: str = "single_property",
         default_sensitivity: str = "normal",
         source_turn_id: str | None = None,
     ) -> PredicateRecord:
@@ -345,7 +331,6 @@ class KnowledgeStore:
 
     # --- entities ---------------------------------------------------------
 
-
     def upsert_entity(self, entity: Entity) -> Entity:
         now = utcnow()
         if not entity.id:
@@ -353,6 +338,20 @@ class KnowledgeStore:
         entity.updated_at = now
         existing = self.get_entity(entity.id)
         entity.created_at = existing.created_at if existing else (entity.created_at or now)
+        if existing is not None:
+            if not entity.properties and existing.properties:
+                entity.properties = dict(existing.properties)
+            if not entity.notes and existing.notes:
+                entity.notes = list(existing.notes)
+            if not entity.narrative_links and existing.narrative_links:
+                entity.narrative_links = list(existing.narrative_links)
+            entity.summary = entity.summary or existing.summary
+            entity.summary_updated_at = (
+                entity.summary_updated_at or existing.summary_updated_at
+            )
+            entity.summary_source_change_id = (
+                entity.summary_source_change_id or existing.summary_source_change_id
+            )
         self._conn.execute(
             f"INSERT OR REPLACE INTO knowledge_entities "
             f"({','.join(_ENTITY_COLUMNS)}) "
@@ -388,7 +387,7 @@ class KnowledgeStore:
         if entity_type is not None:
             sql.append("AND entity_type = ?")
             params.append(entity_type)
-        sql.append("LIMIT ?")
+        sql.append("ORDER BY updated_at DESC LIMIT ?")
         params.append(limit)
         rows = self._conn.execute(" ".join(sql), params).fetchall()
         entities = [self._row_to_entity(r) for r in rows]
@@ -398,13 +397,16 @@ class KnowledgeStore:
                 e
                 for e in entities
                 if needle in e.canonical_name.lower()
+                or needle in e.description.lower()
+                or needle in e.summary.lower()
                 or any(needle in a.lower() for a in e.aliases)
+                or any(needle in tag.lower() for tag in e.tags)
             ]
         return entities
 
-    # --- facts ------------------------------------------------------------
+    # --- property/relation facts -----------------------------------------
 
-    def _validate_fact_entities(self, fact: Fact) -> None:
+    def _validate_item_entities(self, fact: KnowledgeItem) -> None:
         """Ensure fact endpoints are stored entity ids, not raw labels."""
         if not fact.subject_entity_id or self.get_entity(fact.subject_entity_id) is None:
             raise ValueError(
@@ -417,58 +419,116 @@ class KnowledgeStore:
                 f"{fact.object_entity_id!r}"
             )
 
-    def upsert_fact(self, fact: Fact) -> Fact:
-        """Insert ``fact`` as active, superseding any prior active in the same slot.
+    def upsert_item(self, fact: KnowledgeItem) -> KnowledgeItem:
+        """Upsert a literal property or relation into the entity-centric schema."""
+        self._validate_item_entities(fact)
+        if fact.object_entity_id:
+            return self._upsert_relation(fact)
+        return self._upsert_property(fact)
 
-        No-op (returns the existing fact) when the active fact already holds the
-        same value/object — avoids churning history on idempotent writes.
-        """
-        self._validate_fact_entities(fact)
+    def _upsert_property(self, fact: KnowledgeItem) -> KnowledgeItem:
+        fact.slot_key = self._derive_slot_key(fact.predicate, None, fact.value)
+        now = utcnow()
+        with self._conn:
+            entity = self.get_entity(fact.subject_entity_id)
+            if entity is None:
+                raise ValueError(
+                    "fact.subject_entity_id must reference an existing entity: "
+                    f"{fact.subject_entity_id!r}"
+                )
+            properties = dict(entity.properties)
+            prior = properties.get(fact.slot_key)
+            if prior is not None and prior.get("value") == fact.value:
+                return self._property_to_item(entity.id, fact.slot_key, prior)
+
+            prior_id = str(prior.get("id") or "") if isinstance(prior, dict) else ""
+            fact.id = fact.id or new_item_id()
+            if prior_id:
+                fact.supersedes_item_id = prior_id
+            fact.status = STATUS_ACTIVE
+            fact.created_at = str(
+                prior.get("created_at") if prior else fact.created_at or now
+            )
+            fact.updated_at = now
+            fact.valid_from = str(
+                prior.get("valid_from") if prior else fact.valid_from or now
+            )
+            fact.valid_to = None
+            record = self._property_record_from_item(
+                fact,
+                prior=prior if isinstance(prior, dict) else None,
+                now=now,
+            )
+            before = dict(prior) if isinstance(prior, dict) else None
+            properties[fact.slot_key] = record
+            entity.properties = properties
+            self._update_entity_current_view(entity, now=now)
+            change = self._insert_change(
+                KnowledgeChange(
+                    id="",
+                    target_type="entity_property",
+                    target_id=entity.id,
+                    operation="set",
+                    key=fact.predicate,
+                    before=self._property_snapshot(entity.id, fact.slot_key, before)
+                    if before
+                    else None,
+                    after=self._property_snapshot(entity.id, fact.slot_key, record),
+                    source_turn_id=fact.source_turn_id,
+                    source_item_id=fact.source_item_id,
+                    actor_user_id=fact.owner_user_id,
+                    created_at=now,
+                )
+            )
+            record["last_change_id"] = change.id
+            entity.properties = properties
+            self._update_entity_current_view(entity, now=now)
+        return self._property_to_item(fact.subject_entity_id, fact.slot_key, record)
+
+    def _upsert_relation(self, fact: KnowledgeItem) -> KnowledgeItem:
         fact.slot_key = self._derive_slot_key(
             fact.predicate,
             fact.object_entity_id,
             fact.value,
         )
         now = utcnow()
-        with self._conn:  # single transaction
+        with self._conn:
             prior = self._conn.execute(
-                "SELECT * FROM knowledge_facts WHERE namespace_id = ? AND "
+                "SELECT * FROM knowledge_relations WHERE namespace_id = ? AND "
                 "subject_entity_id = ? AND slot_key = ? AND status = ?",
                 (fact.namespace_id, fact.subject_entity_id, fact.slot_key, STATUS_ACTIVE),
             ).fetchone()
             if prior is not None:
-                prior_fact = self._row_to_fact(prior)
-                if prior_fact.value == fact.value and (
-                    prior_fact.object_entity_id == fact.object_entity_id
-                ):
+                prior_fact = self._row_to_relation_item(prior)
+                if prior_fact.object_entity_id == fact.object_entity_id:
                     return prior_fact
                 self._conn.execute(
-                    "UPDATE knowledge_facts SET status = ?, valid_to = ?, updated_at = ? "
-                    "WHERE id = ?",
+                    "UPDATE knowledge_relations SET status = ?, valid_to = ?, "
+                    "updated_at = ? WHERE id = ?",
                     (STATUS_SUPERSEDED, now, now, prior_fact.id),
                 )
-                fact.supersedes_fact_id = prior_fact.id
+                fact.supersedes_item_id = prior_fact.id
 
-            fact.id = fact.id or new_fact_id()
+            fact.id = fact.id or new_relation_id()
             fact.status = STATUS_ACTIVE
             fact.created_at = fact.created_at or now
             fact.updated_at = now
             fact.valid_from = fact.valid_from or now
             self._conn.execute(
-                f"INSERT INTO knowledge_facts "
-                f"({','.join(_FACT_COLUMNS)}) "
-                f"VALUES ({','.join('?' for _ in _FACT_COLUMNS)})",
-                self._fact_row(fact),
+                f"INSERT INTO knowledge_relations "
+                f"({','.join(_RELATION_COLUMNS)}) "
+                f"VALUES ({','.join('?' for _ in _RELATION_COLUMNS)})",
+                self._relation_row(fact),
             )
             self._insert_change(
                 KnowledgeChange(
                     id="",
-                    target_type="fact",
+                    target_type="relation",
                     target_id=fact.id,
                     operation="set",
                     key=fact.predicate,
-                    before=self._fact_snapshot(prior_fact) if prior is not None else None,
-                    after=self._fact_snapshot(fact),
+                    before=self._item_snapshot(prior_fact) if prior is not None else None,
+                    after=self._item_snapshot(fact),
                     source_turn_id=fact.source_turn_id,
                     source_item_id=fact.source_item_id,
                     actor_user_id=fact.owner_user_id,
@@ -477,31 +537,26 @@ class KnowledgeStore:
             )
         return fact
 
-    def get_fact(
+    def get_item(
         self,
         *,
         subject_entity_id: str,
         predicate: str,
         namespace_id: str = DEFAULT_NAMESPACE,
         owner_user_id: str | None = None,
-    ) -> Fact | None:
-        """The single active fact for a single-valued predicate (else the first)."""
-        sql = [
-            "SELECT * FROM knowledge_facts WHERE namespace_id = ? AND "
-            "subject_entity_id = ? AND predicate = ? AND status = ?"
-        ]
-        params: list[Any] = [namespace_id, subject_entity_id, predicate, STATUS_ACTIVE]
-        if owner_user_id is not None:
-            sql.append("AND owner_user_id = ?")
-            params.append(owner_user_id)
-        sql.append("ORDER BY updated_at DESC LIMIT 1")
-        row = self._conn.execute(
-            " ".join(sql),
-            params,
-        ).fetchone()
-        return self._row_to_fact(row) if row else None
+    ) -> KnowledgeItem | None:
+        """Return the newest active property/relation for a predicate."""
+        facts = self.search_items(
+            subject_entity_id=subject_entity_id,
+            predicates=[predicate],
+            namespace_ids=[namespace_id],
+            include_sensitive=True,
+            owner_user_id=owner_user_id,
+            limit=1,
+        )
+        return facts[0] if facts else None
 
-    def search_facts(
+    def search_items(
         self,
         *,
         subject_entity_id: str | None = None,
@@ -510,8 +565,23 @@ class KnowledgeStore:
         include_sensitive: bool = False,
         owner_user_id: str | None = None,
         limit: int = 50,
-    ) -> list[Fact]:
-        sql = ["SELECT * FROM knowledge_facts WHERE status = ?"]
+    ) -> list[KnowledgeItem]:
+        """Search active current-view properties and relations."""
+        results: list[KnowledgeItem] = []
+        predicate_set = set(predicates or [])
+        namespace_set = set(namespace_ids or [])
+        for fact in self._iter_property_items(
+            subject_entity_id=subject_entity_id,
+            predicate_set=predicate_set,
+            namespace_set=namespace_set,
+            include_sensitive=include_sensitive,
+            owner_user_id=owner_user_id,
+        ):
+            results.append(fact)
+            if len(results) >= limit:
+                return sorted(results, key=lambda f: f.updated_at, reverse=True)
+
+        sql = ["SELECT * FROM knowledge_relations WHERE status = ?"]
         params: list[Any] = [STATUS_ACTIVE]
         if owner_user_id is not None:
             sql.append("AND owner_user_id = ?")
@@ -523,72 +593,136 @@ class KnowledgeStore:
             sql.append("AND subject_entity_id = ?")
             params.append(subject_entity_id)
         if predicates:
-            sql.append(f"AND predicate IN ({','.join('?' for _ in predicates)})")
+            sql.append(f"AND relation_type IN ({','.join('?' for _ in predicates)})")
             params.extend(predicates)
         if not include_sensitive:
             sql.append(f"AND sensitivity NOT IN ({','.join('?' for _ in _PRIVATE)})")
             params.extend(_PRIVATE)
-        sql.append("LIMIT ?")
-        params.append(limit)
+        sql.append("ORDER BY updated_at DESC LIMIT ?")
+        params.append(max(limit - len(results), 1))
         rows = self._conn.execute(" ".join(sql), params).fetchall()
-        return [self._row_to_fact(r) for r in rows]
+        results.extend(self._row_to_relation_item(row) for row in rows)
+        return sorted(results, key=lambda f: f.updated_at, reverse=True)[:limit]
 
-    def delete_fact(self, fact_id: str) -> None:
-        """Soft delete: mark the fact ``deleted`` (frees its active slot)."""
+    def delete_item(self, item_id: str) -> None:
+        """Delete a current-view property or relation by current fact id."""
+        if self._delete_property(item_id):
+            return
+        self._delete_relation(item_id)
+
+    def _delete_property(self, item_id: str) -> bool:
+        now = utcnow()
+        with self._conn:
+            found = self._find_property_by_id(item_id)
+            if found is None:
+                return False
+            entity, slot_key, record = found
+            properties = dict(entity.properties)
+            properties.pop(slot_key, None)
+            entity.properties = properties
+            self._update_entity_current_view(entity, now=now)
+            deleted = dict(record)
+            deleted["status"] = STATUS_DELETED
+            deleted["valid_to"] = now
+            deleted["updated_at"] = now
+            self._insert_change(
+                KnowledgeChange(
+                    id="",
+                    target_type="entity_property",
+                    target_id=entity.id,
+                    operation="delete",
+                    key=str(record.get("predicate") or slot_key),
+                    before=self._property_snapshot(entity.id, slot_key, record),
+                    after=self._property_snapshot(entity.id, slot_key, deleted),
+                    source_turn_id=record.get("source_turn_id"),
+                    source_item_id=record.get("source_item_id"),
+                    actor_user_id=record.get("owner_user_id"),
+                    created_at=now,
+                )
+            )
+        return True
+
+    def _delete_relation(self, relation_id: str) -> bool:
         now = utcnow()
         with self._conn:
             prior = self._conn.execute(
-                "SELECT * FROM knowledge_facts WHERE id = ?",
-                (fact_id,),
+                "SELECT * FROM knowledge_relations WHERE id = ?",
+                (relation_id,),
             ).fetchone()
             if prior is None:
-                return
-            prior_fact = self._row_to_fact(prior)
+                return False
+            prior_fact = self._row_to_relation_item(prior)
             self._conn.execute(
-                "UPDATE knowledge_facts SET status = ?, valid_to = ?, updated_at = ? "
-                "WHERE id = ?",
-                (STATUS_DELETED, now, now, fact_id),
+                "UPDATE knowledge_relations SET status = ?, valid_to = ?, "
+                "updated_at = ? WHERE id = ?",
+                (STATUS_DELETED, now, now, relation_id),
             )
-            after_fact = self._row_to_fact(
+            after_fact = self._row_to_relation_item(
                 self._conn.execute(
-                    "SELECT * FROM knowledge_facts WHERE id = ?",
-                    (fact_id,),
+                    "SELECT * FROM knowledge_relations WHERE id = ?",
+                    (relation_id,),
                 ).fetchone()
             )
             self._insert_change(
                 KnowledgeChange(
                     id="",
-                    target_type="fact",
-                    target_id=fact_id,
+                    target_type="relation",
+                    target_id=relation_id,
                     operation="delete",
                     key=prior_fact.predicate,
-                    before=self._fact_snapshot(prior_fact),
-                    after=self._fact_snapshot(after_fact),
+                    before=self._item_snapshot(prior_fact),
+                    after=self._item_snapshot(after_fact),
                     source_turn_id=after_fact.source_turn_id,
                     source_item_id=after_fact.source_item_id,
                     actor_user_id=after_fact.owner_user_id,
                     created_at=now,
                 )
             )
+        return True
 
-    def hard_delete_fact(self, fact_id: str) -> bool:
-        """Physically remove one fact row. Intended for local debug cleanup."""
+    def hard_delete_item(self, item_id: str) -> bool:
+        """Physically remove one current property/relation. Local debug only."""
+        if self._hard_delete_property(item_id):
+            return True
         with self._conn:
             cursor = self._conn.execute(
-                "DELETE FROM knowledge_facts WHERE id = ?",
-                (fact_id,),
+                "DELETE FROM knowledge_relations WHERE id = ?",
+                (item_id,),
+            )
+            self._conn.execute(
+                "DELETE FROM knowledge_changes WHERE target_type = ? AND target_id = ?",
+                ("relation", item_id),
             )
         return cursor.rowcount > 0
 
-    def hard_delete_entity(self, entity_id: str) -> dict[str, int]:
-        """Physically remove an entity and every fact attached to it.
-
-        Attached facts include both outgoing facts where the entity is the
-        subject and edge facts where the entity is the object.
-        """
+    def _hard_delete_property(self, item_id: str) -> bool:
         with self._conn:
-            fact_cursor = self._conn.execute(
-                "DELETE FROM knowledge_facts "
+            found = self._find_property_by_id(item_id)
+            if found is None:
+                return False
+            entity, slot_key, record = found
+            properties = dict(entity.properties)
+            properties.pop(slot_key, None)
+            entity.properties = properties
+            self._update_entity_current_view(entity, now=utcnow())
+            self._conn.execute(
+                "DELETE FROM knowledge_changes WHERE target_type = ? "
+                "AND target_id = ? AND key = ?",
+                (
+                    "entity_property",
+                    entity.id,
+                    str(record.get("predicate") or slot_key),
+                ),
+            )
+        return True
+
+    def hard_delete_entity(self, entity_id: str) -> dict[str, int]:
+        """Physically remove an entity and every attached property/relation."""
+        entity = self.get_entity(entity_id)
+        property_count = len(entity.properties) if entity is not None else 0
+        with self._conn:
+            relation_cursor = self._conn.execute(
+                "DELETE FROM knowledge_relations "
                 "WHERE subject_entity_id = ? OR object_entity_id = ?",
                 (entity_id, entity_id),
             )
@@ -598,7 +732,8 @@ class KnowledgeStore:
             )
         return {
             "entities": max(entity_cursor.rowcount, 0),
-            "facts": max(fact_cursor.rowcount, 0),
+            "properties": property_count,
+            "relations": max(relation_cursor.rowcount, 0),
         }
 
     def history(
@@ -607,14 +742,41 @@ class KnowledgeStore:
         subject_entity_id: str,
         predicate: str,
         namespace_id: str = DEFAULT_NAMESPACE,
-    ) -> list[Fact]:
-        """All facts (active + superseded + deleted) for a predicate, newest first."""
+    ) -> list[KnowledgeItem]:
+        """Best-effort property/relation history reconstructed from changes."""
+        active = self.get_item(
+            subject_entity_id=subject_entity_id,
+            predicate=predicate,
+            namespace_id=namespace_id,
+        )
+        facts: list[KnowledgeItem] = [active] if active is not None else []
         rows = self._conn.execute(
-            "SELECT * FROM knowledge_facts WHERE namespace_id = ? AND "
-            "subject_entity_id = ? AND predicate = ? ORDER BY created_at DESC",
-            (namespace_id, subject_entity_id, predicate),
+            "SELECT * FROM knowledge_changes WHERE key = ? AND created_at IS NOT NULL "
+            "ORDER BY created_at DESC",
+            (predicate,),
         ).fetchall()
-        return [self._row_to_fact(r) for r in rows]
+        seen = {active.id} if active else set()
+        for row in rows:
+            change = self._row_to_change(row)
+            snapshots = [change.before]
+            if active is None and change.after:
+                snapshots.insert(0, change.after)
+            for snapshot in snapshots:
+                fact = self._snapshot_to_item(snapshot)
+                if fact is None:
+                    continue
+                if fact.subject_entity_id != subject_entity_id:
+                    continue
+                if fact.namespace_id != namespace_id:
+                    continue
+                if fact.id in seen:
+                    continue
+                if snapshot is change.before and change.operation == "set":
+                    fact.status = STATUS_SUPERSEDED
+                    fact.valid_to = change.created_at
+                seen.add(fact.id)
+                facts.append(fact)
+        return facts
 
     def list_changes(
         self,
@@ -637,7 +799,7 @@ class KnowledgeStore:
         rows = self._conn.execute(" ".join(sql), params).fetchall()
         return [self._row_to_change(row) for row in rows]
 
-    # --- row (de)serialization -------------------------------------------
+    # --- row/current-view helpers ----------------------------------------
 
     def _insert_change(self, change: KnowledgeChange) -> KnowledgeChange:
         change.id = change.id or new_change_id()
@@ -650,8 +812,133 @@ class KnowledgeStore:
         )
         return change
 
+    def _update_entity_current_view(self, entity: Entity, *, now: str) -> None:
+        entity.updated_at = now
+        self._conn.execute(
+            f"INSERT OR REPLACE INTO knowledge_entities "
+            f"({','.join(_ENTITY_COLUMNS)}) "
+            f"VALUES ({','.join('?' for _ in _ENTITY_COLUMNS)})",
+            self._entity_row(entity),
+        )
+
+    def _iter_property_items(
+        self,
+        *,
+        subject_entity_id: str | None,
+        predicate_set: set[str],
+        namespace_set: set[str],
+        include_sensitive: bool,
+        owner_user_id: str | None,
+    ) -> list[KnowledgeItem]:
+        sql = ["SELECT * FROM knowledge_entities WHERE status = ?"]
+        params: list[Any] = [STATUS_ACTIVE]
+        if subject_entity_id is not None:
+            sql.append("AND id = ?")
+            params.append(subject_entity_id)
+        rows = self._conn.execute(" ".join(sql), params).fetchall()
+        facts: list[KnowledgeItem] = []
+        for row in rows:
+            entity = self._row_to_entity(row)
+            for slot_key, record in entity.properties.items():
+                if not isinstance(record, dict):
+                    continue
+                predicate = str(record.get("predicate") or slot_key)
+                if predicate_set and predicate not in predicate_set:
+                    continue
+                namespace_id = str(record.get("namespace_id") or entity.namespace_id)
+                if namespace_set and namespace_id not in namespace_set:
+                    continue
+                if owner_user_id is not None and record.get("owner_user_id") != owner_user_id:
+                    continue
+                sensitivity = str(record.get("sensitivity") or "normal")
+                if not include_sensitive and sensitivity in _PRIVATE:
+                    continue
+                facts.append(self._property_to_item(entity.id, slot_key, record))
+        return sorted(facts, key=lambda f: f.updated_at, reverse=True)
+
+    def _find_property_by_id(self, item_id: str) -> tuple[Entity, str, dict[str, Any]] | None:
+        for entity in self.search_entities(limit=10000):
+            for slot_key, record in entity.properties.items():
+                if isinstance(record, dict) and record.get("id") == item_id:
+                    return entity, slot_key, record
+        return None
+
     @staticmethod
-    def _fact_snapshot(f: Fact) -> dict[str, Any]:
+    def _property_record_from_item(
+        fact: KnowledgeItem,
+        *,
+        prior: dict[str, Any] | None,
+        now: str,
+    ) -> dict[str, Any]:
+        return {
+            "id": fact.id,
+            "predicate": fact.predicate,
+            "slot_key": fact.slot_key,
+            "value": fact.value,
+            "value_type": fact.value_type,
+            "confidence": fact.confidence,
+            "sensitivity": fact.sensitivity,
+            "status": STATUS_ACTIVE,
+            "namespace_id": fact.namespace_id,
+            "owner_user_id": fact.owner_user_id,
+            "source_turn_id": fact.source_turn_id,
+            "source_item_id": fact.source_item_id,
+            "valid_from": prior.get("valid_from") if prior else fact.valid_from or now,
+            "valid_to": None,
+            "metadata": dict(fact.metadata),
+            "supersedes_item_id": fact.supersedes_item_id,
+            "created_at": prior.get("created_at") if prior else fact.created_at or now,
+            "updated_at": now,
+            "version": int(prior.get("version", 0)) + 1 if prior else 1,
+            "last_change_id": prior.get("last_change_id") if prior else None,
+        }
+
+    @staticmethod
+    def _property_to_item(
+        subject_entity_id: str,
+        slot_key: str,
+        record: dict[str, Any],
+    ) -> KnowledgeItem:
+        return KnowledgeItem(
+            id=str(record.get("id") or ""),
+            subject_entity_id=subject_entity_id,
+            predicate=str(record.get("predicate") or slot_key),
+            slot_key=str(record.get("slot_key") or slot_key),
+            value=record.get("value"),
+            value_type=str(record.get("value_type") or "string"),
+            object_entity_id=None,
+            confidence=float(record.get("confidence") or 1.0),
+            sensitivity=str(record.get("sensitivity") or "normal"),
+            status=str(record.get("status") or STATUS_ACTIVE),
+            owner_user_id=str(record.get("owner_user_id") or DEFAULT_USER),
+            namespace_id=str(record.get("namespace_id") or DEFAULT_NAMESPACE),
+            source_turn_id=record.get("source_turn_id"),
+            source_item_id=record.get("source_item_id"),
+            supersedes_item_id=record.get("supersedes_item_id"),
+            valid_from=record.get("valid_from"),
+            valid_to=record.get("valid_to"),
+            metadata=dict(record.get("metadata") or {}),
+            created_at=str(record.get("created_at") or ""),
+            updated_at=str(record.get("updated_at") or ""),
+        )
+
+    @staticmethod
+    def _property_snapshot(
+        subject_entity_id: str,
+        slot_key: str,
+        record: dict[str, Any] | None,
+    ) -> dict[str, Any] | None:
+        if record is None:
+            return None
+        snapshot = dict(record)
+        snapshot["subject_entity_id"] = subject_entity_id
+        snapshot["predicate"] = snapshot.get("predicate") or slot_key
+        snapshot["slot_key"] = snapshot.get("slot_key") or slot_key
+        snapshot["object_entity_id"] = None
+        return snapshot
+
+    @staticmethod
+    def _item_snapshot(f: KnowledgeItem) -> dict[str, Any]:
         return {
             "id": f.id,
             "subject_entity_id": f.subject_entity_id,
@@ -664,61 +951,137 @@ class KnowledgeStore:
             "status": f.status,
             "namespace_id": f.namespace_id,
             "owner_user_id": f.owner_user_id,
-            "supersedes_fact_id": f.supersedes_fact_id,
+            "supersedes_item_id": f.supersedes_item_id,
             "valid_from": f.valid_from,
             "valid_to": f.valid_to,
             "created_at": f.created_at,
             "updated_at": f.updated_at,
         }
 
+    def _snapshot_to_item(self, snapshot: Any) -> KnowledgeItem | None:
+        if not isinstance(snapshot, dict):
+            return None
+        if snapshot.get("object_entity_id"):
+            return KnowledgeItem(
+                id=str(snapshot.get("id") or ""),
+                subject_entity_id=str(snapshot.get("subject_entity_id") or ""),
+                predicate=str(snapshot.get("predicate") or ""),
+                slot_key=str(snapshot.get("slot_key") or ""),
+                value=snapshot.get("value"),
+                value_type=str(snapshot.get("value_type") or "entity_ref"),
+                object_entity_id=str(snapshot.get("object_entity_id") or ""),
+                sensitivity=str(snapshot.get("sensitivity") or "normal"),
+                status=str(snapshot.get("status") or STATUS_ACTIVE),
+                owner_user_id=str(snapshot.get("owner_user_id") or DEFAULT_USER),
+                namespace_id=str(snapshot.get("namespace_id") or DEFAULT_NAMESPACE),
+                supersedes_item_id=snapshot.get("supersedes_item_id"),
+                valid_from=snapshot.get("valid_from"),
+                valid_to=snapshot.get("valid_to"),
+                created_at=str(snapshot.get("created_at") or ""),
+                updated_at=str(snapshot.get("updated_at") or ""),
+            )
+        slot_key = str(snapshot.get("slot_key") or snapshot.get("predicate") or "")
+        subject_entity_id = str(snapshot.get("subject_entity_id") or snapshot.get("target_id") or "")
+        if not subject_entity_id or not slot_key:
+            return None
+        return self._property_to_item(subject_entity_id, slot_key, snapshot)
+
     @staticmethod
     def _entity_row(e: Entity) -> tuple:
         return (
-            e.id, e.owner_user_id, e.namespace_id, e.entity_type, e.canonical_name,
-            json.dumps(e.aliases, ensure_ascii=False), e.description,
-            json.dumps(e.tags, ensure_ascii=False), e.status, e.source_turn_id,
-            e.source_item_id, json.dumps(e.metadata, ensure_ascii=False),
-            e.created_at, e.updated_at,
+            e.id,
+            e.owner_user_id,
+            e.namespace_id,
+            e.entity_type,
+            e.canonical_name,
+            json.dumps(e.aliases, ensure_ascii=False),
+            e.description,
+            e.summary,
+            e.summary_updated_at,
+            e.summary_source_change_id,
+            json.dumps(e.properties, ensure_ascii=False),
+            json.dumps(e.notes, ensure_ascii=False),
+            json.dumps(e.narrative_links, ensure_ascii=False),
+            json.dumps(e.tags, ensure_ascii=False),
+            e.status,
+            e.source_turn_id,
+            e.source_item_id,
+            json.dumps(e.metadata, ensure_ascii=False),
+            e.created_at,
+            e.updated_at,
         )
 
     @staticmethod
     def _row_to_entity(r: sqlite3.Row) -> Entity:
         return Entity(
-            id=r["id"], entity_type=r["entity_type"],
+            id=r["id"],
+            entity_type=r["entity_type"],
             canonical_name=r["canonical_name"] or "",
             aliases=json.loads(r["aliases"] or "[]"),
             description=r["description"] or "",
-            tags=json.loads(r["tags"] or "[]"), status=r["status"],
-            owner_user_id=r["owner_user_id"], namespace_id=r["namespace_id"],
-            source_turn_id=r["source_turn_id"], source_item_id=r["source_item_id"],
+            summary=r["summary"] or "",
+            summary_updated_at=r["summary_updated_at"],
+            summary_source_change_id=r["summary_source_change_id"],
+            properties=json.loads(r["properties_json"] or "{}"),
+            notes=json.loads(r["notes_json"] or "[]"),
+            narrative_links=json.loads(r["narrative_links_json"] or "[]"),
+            tags=json.loads(r["tags"] or "[]"),
+            status=r["status"],
+            owner_user_id=r["owner_user_id"],
+            namespace_id=r["namespace_id"],
+            source_turn_id=r["source_turn_id"],
+            source_item_id=r["source_item_id"],
             metadata=json.loads(r["metadata"] or "{}"),
-            created_at=r["created_at"] or "", updated_at=r["updated_at"] or "",
+            created_at=r["created_at"] or "",
+            updated_at=r["updated_at"] or "",
         )
 
     @staticmethod
-    def _fact_row(f: Fact) -> tuple:
+    def _relation_row(f: KnowledgeItem) -> tuple:
         return (
-            f.id, f.owner_user_id, f.namespace_id, f.subject_entity_id, f.predicate,
-            f.slot_key, json.dumps(f.value, ensure_ascii=False), f.value_type,
-            f.object_entity_id, f.confidence, f.sensitivity, f.status,
-            f.source_turn_id, f.source_item_id, f.supersedes_fact_id, f.valid_from,
-            f.valid_to, json.dumps(f.metadata, ensure_ascii=False), f.created_at,
+            f.id,
+            f.owner_user_id,
+            f.namespace_id,
+            f.subject_entity_id,
+            f.predicate,
+            f.slot_key,
+            f.object_entity_id,
+            f.confidence,
+            f.sensitivity,
+            f.status,
+            f.source_turn_id,
+            f.source_item_id,
+            f.supersedes_item_id,
+            f.valid_from,
+            f.valid_to,
+            json.dumps(f.metadata, ensure_ascii=False),
+            f.created_at,
             f.updated_at,
         )
 
     @staticmethod
-    def _row_to_fact(r: sqlite3.Row) -> Fact:
-        return Fact(
-            id=r["id"], subject_entity_id=r["subject_entity_id"],
-            predicate=r["predicate"], slot_key=r["slot_key"],
-            value=json.loads(r["value"]) if r["value"] is not None else None,
-            value_type=r["value_type"], object_entity_id=r["object_entity_id"],
-            confidence=r["confidence"], sensitivity=r["sensitivity"], status=r["status"],
-            owner_user_id=r["owner_user_id"], namespace_id=r["namespace_id"],
-            source_turn_id=r["source_turn_id"], source_item_id=r["source_item_id"],
-            supersedes_fact_id=r["supersedes_fact_id"], valid_from=r["valid_from"],
-            valid_to=r["valid_to"], metadata=json.loads(r["metadata"] or "{}"),
-            created_at=r["created_at"] or "", updated_at=r["updated_at"] or "",
+    def _row_to_relation_item(r: sqlite3.Row) -> KnowledgeItem:
+        return KnowledgeItem(
+            id=r["id"],
+            subject_entity_id=r["subject_entity_id"],
+            predicate=r["relation_type"],
+            slot_key=r["slot_key"],
+            value=None,
+            value_type="entity_ref",
+            object_entity_id=r["object_entity_id"],
+            confidence=r["confidence"],
+            sensitivity=r["sensitivity"],
+            status=r["status"],
+            owner_user_id=r["owner_user_id"],
+            namespace_id=r["namespace_id"],
+            source_turn_id=r["source_turn_id"],
+            source_item_id=r["source_item_id"],
+            supersedes_item_id=r["supersedes_relation_id"],
+            valid_from=r["valid_from"],
+            valid_to=r["valid_to"],
+            metadata=json.loads(r["metadata"] or "{}"),
+            created_at=r["created_at"] or "",
+            updated_at=r["updated_at"] or "",
         )
 
     @staticmethod
@@ -750,7 +1113,7 @@ class KnowledgeStore:
             tier=r["tier"],
             owner_user_id=r["owner_user_id"],
             value_type=r["value_type"] or "string",
-            cardinality=r["cardinality"] or SINGLE_PROPERTY,
+            cardinality=r["cardinality"] or "single_property",
             default_sensitivity=r["default_sensitivity"] or "normal",
             object_type=r["object_type"],
             subject_types=json.loads(r["subject_types"] or "[]"),
@@ -787,8 +1150,8 @@ class KnowledgeStore:
             target_id=r["target_id"],
             operation=r["operation"],
             key=r["key"],
-            before=json.loads(r["before_json"]) if r["before_json"] is not None else None,
-            after=json.loads(r["after_json"]) if r["after_json"] is not None else None,
+            before=json.loads(r["before_json"]) if r["before_json"] else None,
+            after=json.loads(r["after_json"]) if r["after_json"] else None,
             source_turn_id=r["source_turn_id"],
             source_item_id=r["source_item_id"],
             actor_user_id=r["actor_user_id"],

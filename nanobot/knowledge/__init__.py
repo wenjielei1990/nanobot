@@ -1,9 +1,9 @@
-"""Personal knowledge store — typed entities + property/edge facts.
+"""Personal knowledge store — typed entities plus property/relation items.
 
 A structured, graph-ready knowledge layer alongside transcript and memstore
 (see docs/memory/personal-knowledge-store-v1-brief.md). This package holds the
-storage substrate: the entity/fact models, the curated predicate registry, and
-the SQLite-backed store.
+storage substrate: entity/item models, the curated predicate registry, and the
+SQLite-backed store.
 """
 
 from nanobot.knowledge.backend import (
@@ -11,22 +11,22 @@ from nanobot.knowledge.backend import (
     EntityPropertyResult,
     EntityRelationResult,
     EntityResult,
-    FactResult,
     GraphEntityResult,
     GraphPredicateResult,
     GraphWriteResult,
     KnowledgeBackend,
+    KnowledgeItemResult,
 )
 from nanobot.knowledge.models import (
     DEFAULT_NAMESPACE,
     DEFAULT_USER,
     Entity,
-    Fact,
     KnowledgeChange,
+    KnowledgeItem,
     PredicateRecord,
     new_change_id,
     new_entity_id,
-    new_fact_id,
+    new_item_id,
 )
 from nanobot.knowledge.predicates import (
     CURATED_PREDICATES,
@@ -48,8 +48,8 @@ __all__ = [
     "EntityRelationResult",
     "EntityResolver",
     "EntityResult",
-    "Fact",
-    "FactResult",
+    "KnowledgeItem",
+    "KnowledgeItemResult",
     "GraphEntityResult",
     "GraphPredicateResult",
     "GraphWriteResult",
@@ -63,6 +63,6 @@ __all__ = [
     "derive_slot_key",
     "new_change_id",
     "new_entity_id",
-    "new_fact_id",
+    "new_item_id",
     "resolve_predicate",
 ]

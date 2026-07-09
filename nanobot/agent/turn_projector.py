@@ -227,19 +227,20 @@ class DeterministicTurnProjector:
 
         result_status = str(payload.get("status") or status)
         if result_status != "predicate_not_found":
-            returned_predicates = self._format_fact_predicate_inventory(
-                payload.get("facts")
+            returned_predicates = self._format_knowledge_item_inventory(
+                payload.get("properties"),
+                payload.get("relations"),
             )
             if returned_predicates:
                 return (
                     f"search_knowledge {result_status}; "
                     f"returned_predicates={returned_predicates}; "
-                    "fact values omitted from history. Re-run the tool if exact "
-                    "values are needed."
+                    "property/relation values omitted from history. Re-run the "
+                    "tool if exact values are needed."
                 )
             return (
-                f"search_knowledge {result_status}; fact values omitted from "
-                "history. Re-run the tool if exact values are needed."
+                f"search_knowledge {result_status}; property/relation values "
+                "omitted from history. Re-run the tool if exact values are needed."
             )
 
         requested = self._string_list(payload.get("requested_predicates"))
@@ -249,8 +250,9 @@ class DeterministicTurnProjector:
             "search_knowledge predicate_not_found; "
             f"requested_predicates={requested}; "
             f"resolved_predicates={resolved}; "
-            f"available_predicates={inventory}; fact values omitted from history. "
-            "Retry with a relevant available predicate or without a predicate filter."
+            f"available_predicates={inventory}; property/relation values omitted "
+            "from history. Retry with a relevant available predicate or without a "
+            "predicate filter."
         )
 
     @staticmethod
@@ -280,21 +282,27 @@ class DeterministicTurnProjector:
         return formatted
 
     @staticmethod
-    def _format_fact_predicate_inventory(value: Any) -> list[str]:
-        if not isinstance(value, list):
-            return []
+    def _format_knowledge_item_inventory(
+        properties: Any,
+        relations: Any,
+    ) -> list[str]:
+        items: list[Any] = []
+        if isinstance(properties, list):
+            items.extend(properties)
+        if isinstance(relations, list):
+            items.extend(relations)
         by_predicate: dict[str, dict[str, Any]] = {}
-        for item in value:
+        for item in items:
             if not isinstance(item, dict):
                 continue
-            predicate = item.get("predicate")
+            predicate = item.get("key") or item.get("relation_type")
             if not isinstance(predicate, str) or not predicate:
                 continue
             entry = by_predicate.setdefault(
                 predicate,
                 {
                     "predicate": predicate,
-                    "value_type": item.get("value_type") or "unknown",
+                    "value_type": item.get("value_type") or "entity_ref",
                     "sensitivity": item.get("sensitivity") or "normal",
                     "count": 0,
                 },

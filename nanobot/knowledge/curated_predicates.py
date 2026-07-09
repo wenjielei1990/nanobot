@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Callable
 
-# Cardinality: how many active facts a (subject, predicate) may hold at once.
+# Cardinality: how many active items a (subject, predicate) may hold at once.
 # single_* -> only one (a new value supersedes the old); multi_* -> many coexist.
 SINGLE_PROPERTY = "single_property"  # e.g. address.city - one active, updates supersede
 SINGLE_EDGE = "single_edge"  # e.g. work.place - one active target, updates supersede
@@ -34,7 +34,7 @@ class PredicateSpec:
     # For entity_ref (edge) predicates: the entity_type the object should be
     # (e.g. residence.place -> "place"). None for property predicates.
     object_type: str | None = None
-    # Entity types allowed as the fact subject. Empty means unconstrained.
+    # Entity types allowed as the item subject. Empty means unconstrained.
     subject_types: tuple[str, ...] = ()
     # For entity_ref predicates whose inverse is durable knowledge too.
     inverse_predicate: str | None = None
@@ -518,7 +518,7 @@ PREDICATE_ALIASES_BY_CANONICAL = {
     "healthcare.dentist": [
         "dentist",
         "牙医",
-        # Deprecated input alias only: prefer healthcare.dentist in stored facts.
+        # Deprecated input alias only: prefer healthcare.dentist in stored items.
         "provider.dentist",
     ],
     "healthcare.pharmacy": ["pharmacy", "药房", "药店"],

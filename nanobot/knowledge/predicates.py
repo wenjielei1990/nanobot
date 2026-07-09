@@ -2,7 +2,7 @@
 
 ``predicate`` is the single canonical semantic key. ``slot_key`` is derived from
 a predicate's ``cardinality`` and controls the at-most-one-active uniqueness:
-single-valued facts supersede, multi-valued edges coexist (one slot per object).
+single-valued items supersede, multi-valued edges coexist (one slot per object).
 """
 
 from __future__ import annotations
@@ -74,7 +74,7 @@ def predicate_spec_from_record(record: PredicateRecord) -> PredicateSpec:
     """Build a runtime spec from a registry row.
 
     Curated predicates keep their Python normalizers. Learned V1 predicates use
-    lightweight literal normalization and cannot create arbitrary edge facts.
+    lightweight literal normalization and cannot create arbitrary relation items.
     """
     curated = CURATED_PREDICATES.get(record.predicate)
     if curated is not None:
@@ -117,7 +117,7 @@ def resolve_predicate(key: str) -> tuple[str, PredicateSpec | None]:
 
 
 def namespace_for(predicate: str, request_user_id: str) -> str:
-    """Which namespace a predicate's facts live in.
+    """Which namespace a predicate's items live in.
 
     Personal preferences are private to one person; everything else is shared
     household knowledge. Kept here so the writer and the reader agree.
@@ -128,7 +128,7 @@ def namespace_for(predicate: str, request_user_id: str) -> str:
 
 
 def cardinality_of(predicate: str) -> str:
-    """Whether a (subject, predicate) holds one active fact (new value supersedes
+    """Whether a (subject, predicate) holds one active item (new value supersedes
     the old) or many (values coexist). Learned/unknown predicates default to single."""
     spec = CURATED_PREDICATES.get(predicate)
     return spec.cardinality if spec else SINGLE_PROPERTY

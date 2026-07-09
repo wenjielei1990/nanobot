@@ -1,4 +1,4 @@
-"""remember_fact write path: resolve → normalize/classify → policy → store.
+"""Knowledge item write path: resolve → normalize/classify → policy → store.
 
 This is the explicit-write upper entry (brief §7–9). The LLM supplies only
 ``subject`` / ``key`` / ``value``; everything else (entity ids, canonical
@@ -11,13 +11,24 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from nanobot.knowledge.fact_normalizer import ENTITY_COMPOUND_PREFIXES
-from nanobot.knowledge.models import DEFAULT_USER, Fact
-from nanobot.knowledge.pending import PendingFact, PendingStore
+from nanobot.knowledge.models import DEFAULT_USER, KnowledgeItem
+from nanobot.knowledge.pending import PendingItem, PendingStore
 from nanobot.knowledge.policy import classify_sensitivity, decide
 from nanobot.knowledge.predicates import PredicateSpec, namespace_for
 from nanobot.knowledge.resolver import EntityResolver
 from nanobot.knowledge.store import KnowledgeStore
+
+ENTITY_COMPOUND_PREFIXES = frozenset({
+    "family.child",
+    "family.parent",
+    "family.spouse",
+    "relationship.friend",
+    "relationship.coworker",
+    "relationship.neighbor",
+    "work.organization",
+    "healthcare.pediatrician",
+    "healthcare.dentist",
+})
 
 
 @dataclass
@@ -25,7 +36,7 @@ class WriteResult:
     """Outcome of a write attempt."""
 
     status: str  # written | needs_confirmation | needs_clarification | noop
-    fact: Fact | None = None
+    item: KnowledgeItem | None = None
     pending_id: str | None = None
     predicate: str = ""
     value: Any = None
@@ -33,7 +44,7 @@ class WriteResult:
 
 
 class KnowledgeWriter:
-    """Turn an LLM ``remember_fact(subject, key, value)`` into a stored fact."""
+    """Turn a normalized property/relation write into a stored knowledge item."""
 
     def __init__(self, store: KnowledgeStore, *, pending: PendingStore | None = None) -> None:
         self._store = store
@@ -91,7 +102,7 @@ class KnowledgeWriter:
         predicate: str,
         value: Any,
     ) -> None:
-        """Keep profile name/nickname facts searchable through entity labels."""
+        """Keep profile name/nickname writes searchable through entity labels."""
         if predicate not in ("profile.name", "profile.nickname"):
             return
         if not isinstance(value, str) or not value.strip():
@@ -117,7 +128,7 @@ class KnowledgeWriter:
         namespace_id: str,
     ) -> bool:
         """Return whether the inverse edge already exists."""
-        candidates = self._store.search_facts(
+        candidates = self._store.search_items(
             subject_entity_id=subject_id,
             predicates=[predicate],
             namespace_ids=[namespace_id],
@@ -128,7 +139,7 @@ class KnowledgeWriter:
 
     def _maybe_write_inverse_edge(
         self,
-        fact: Fact,
+        fact: KnowledgeItem,
         spec: PredicateSpec | None,
         *,
         request_user_id: str,
@@ -156,8 +167,8 @@ class KnowledgeWriter:
             namespace_id=fact.namespace_id,
         ):
             return
-        self._store.upsert_fact(
-            Fact(
+        self._store.upsert_item(
+            KnowledgeItem(
                 subject_entity_id=fact.object_entity_id,
                 predicate=inverse_predicate,
                 value=None,
@@ -172,7 +183,7 @@ class KnowledgeWriter:
             )
         )
 
-    def remember_fact(
+    def write_item(
         self,
         *,
         subject: str,
@@ -201,7 +212,7 @@ class KnowledgeWriter:
 
         object_id: str | None = None
         if spec is not None and spec.value_type == "entity_ref":
-            # Edge fact: the value names the target entity → resolve/create it.
+            # Edge write: the value names the target entity, so resolve/create it.
             object_id = self._resolver.resolve(
                 str(value), request_user_id=request_user_id, expected_type=spec.object_type
             )
@@ -243,8 +254,8 @@ class KnowledgeWriter:
                     predicate=predicate,
                     value=value,
                     message=(
-                        f"{predicate} looks like a compound entity fact; write "
-                        "the relationship edge plus profile facts on the target entity"
+                        f"{predicate} looks like a compound entity key; write "
+                        "the relationship edge plus profile properties on the target entity"
                     ),
                 )
             # Learned property: keep the value, classify sensitivity conservatively.
@@ -258,12 +269,12 @@ class KnowledgeWriter:
                 source_turn_id=source_turn_id,
             )
 
-        prior = self._store.get_fact(
+        prior = self._store.get_item(
             subject_entity_id=subject_id, predicate=predicate, namespace_id=namespace
         )
         if decide(sensitivity, prior) == "needs_confirmation":
             pending_id = self._pending.put(
-                PendingFact(
+                PendingItem(
                     subject_entity_id=subject_id, predicate=predicate, value=store_value,
                     value_type=value_type, sensitivity=sensitivity, object_entity_id=object_id,
                     namespace_id=namespace, owner_user_id=request_user_id,
@@ -276,8 +287,8 @@ class KnowledgeWriter:
                 predicate=predicate, value=store_value,
             )
 
-        fact = self._store.upsert_fact(
-            Fact(
+        item = self._store.upsert_item(
+            KnowledgeItem(
                 subject_entity_id=subject_id, predicate=predicate, value=store_value,
                 value_type=value_type, object_entity_id=object_id, sensitivity=sensitivity,
                 namespace_id=namespace, owner_user_id=request_user_id,
@@ -290,22 +301,22 @@ class KnowledgeWriter:
             value=store_value,
         )
         self._maybe_write_inverse_edge(
-            fact,
+            item,
             spec,
             request_user_id=request_user_id,
             source_turn_id=source_turn_id,
             source_item_id=source_item_id,
         )
-        return WriteResult(status="written", fact=fact, predicate=predicate, value=store_value)
+        return WriteResult(status="written", item=item, predicate=predicate, value=store_value)
 
-    def confirm_pending_fact(
+    def confirm_pending_item(
         self, pending_id: str, *, request_user_id: str = DEFAULT_USER
     ) -> WriteResult:
         candidate = self._pending.pop(pending_id, actor_user_id=request_user_id)
         if candidate is None:
             return WriteResult(status="noop", message="pending not found or not yours")
-        fact = self._store.upsert_fact(
-            Fact(
+        item = self._store.upsert_item(
+            KnowledgeItem(
                 subject_entity_id=candidate.subject_entity_id, predicate=candidate.predicate,
                 value=candidate.value, value_type=candidate.value_type,
                 object_entity_id=candidate.object_entity_id, sensitivity=candidate.sensitivity,
@@ -318,12 +329,12 @@ class KnowledgeWriter:
             namespace_id=candidate.namespace_id,
         )
         self._maybe_write_inverse_edge(
-            fact,
+            item,
             spec,
             request_user_id=candidate.owner_user_id,
             source_turn_id=candidate.source_turn_id,
             source_item_id=candidate.source_item_id,
         )
         return WriteResult(
-            status="written", fact=fact, predicate=candidate.predicate, value=candidate.value
+            status="written", item=item, predicate=candidate.predicate, value=candidate.value
         )

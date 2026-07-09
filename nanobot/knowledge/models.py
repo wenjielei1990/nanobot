@@ -1,4 +1,4 @@
-"""Entity / Fact models and shared constants for the knowledge store."""
+"""Entity / KnowledgeItem models and shared constants for the knowledge store."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ DEFAULT_NAMESPACE = "household:default"
 # Entity types V1 recognizes (brief §3).
 ENTITY_TYPES = ("person", "place", "organization", "custom")
 
-# Fact status lifecycle.
+# KnowledgeItem status lifecycle.
 STATUS_ACTIVE = "active"
 STATUS_SUPERSEDED = "superseded"
 STATUS_DELETED = "deleted"
@@ -33,8 +33,12 @@ def new_entity_id(entity_type: str) -> str:
     return f"{entity_type}:{uuid4().hex[:12]}"
 
 
-def new_fact_id() -> str:
-    return f"fact:{uuid4().hex[:16]}"
+def new_item_id() -> str:
+    return f"item:{uuid4().hex[:16]}"
+
+
+def new_relation_id() -> str:
+    return f"relation:{uuid4().hex[:16]}"
 
 
 def new_change_id() -> str:
@@ -45,7 +49,7 @@ def new_change_id() -> str:
 class Entity:
     """A stable node in the graph — a person, place, organization, or custom entity.
 
-    Facts hang off entities (as subject or object). The id is generated and
+    Knowledge items hang off entities (as subject or object). The id is generated and
     opaque (e.g. ``person:ab12…``); human labels like "dad" / "妈妈" / "home"
     live in ``aliases`` so the resolver can match them without id collisions.
     """
@@ -55,13 +59,19 @@ class Entity:
     canonical_name: str = ""  # display name, e.g. "Example Parent", "Home"
     aliases: list[str] = field(default_factory=list)  # match keys: ["dad", "爸爸"]
     description: str = ""
+    summary: str = ""
+    summary_updated_at: str | None = None
+    summary_source_change_id: str | None = None
+    properties: dict[str, dict[str, Any]] = field(default_factory=dict)
+    notes: list[dict[str, Any]] = field(default_factory=list)
+    narrative_links: list[dict[str, Any]] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
     status: str = STATUS_ACTIVE  # active | archived
     # Two orthogonal multi-user columns (reserved but defaulted in V1, brief §0):
     #   owner_user_id — WHO wrote/owns this row → attribution + edit/delete rights.
     #   namespace_id  — WHERE it's visible (scope): "household:default" is shared
     #     with the family; "personal:<user>" is private to one person.
-    # Both are needed because they diverge: one namespace can hold facts from many
+    # Both are needed because they diverge: one namespace can hold items from many
     # owners (dad and mom both write to household:default), and one owner can write
     # to several namespaces. Reads filter by namespace (the privacy boundary);
     # owner drives attribution/permissions. Equal by default in single-user V1.
@@ -76,32 +86,32 @@ class Entity:
 
 
 @dataclass
-class Fact:
+class KnowledgeItem:
     """One edge/property in the graph, read as a triple.
 
-    Property fact (``object_entity_id`` is None) — a literal attribute::
+    Property item (``object_entity_id`` is None) — a literal attribute::
 
         subject . predicate = value
         place:abc123 . address.city = "Example City"
 
-    Edge fact (``object_entity_id`` set) — a link to another entity::
+    Relation item (``object_entity_id`` set) — a link to another entity::
 
         subject --predicate--> object
         person:def456 --residence.place--> place:abc123
     """
 
-    # The entity this fact is ABOUT — the node it hangs off (e.g. place:abc123,
+    # The entity this item is ABOUT — the node it hangs off (e.g. place:abc123,
     # person:def456). Always an entity id, never a raw label.
     subject_entity_id: str
     # Canonical semantic key (e.g. "address.city", "residence.place"). The single
     # source of truth for matching; the LLM-supplied key is resolved to this.
     predicate: str
-    # Literal value for a PROPERTY fact ("Example City", "fahrenheit", a list).
-    # Left None for an edge fact (the payload is the object instead).
+    # Literal value for a PROPERTY item ("Example City", "fahrenheit", a list).
+    # Left None for a relation item (the payload is the object instead).
     value: Any = None
     value_type: str = "string"  # string | number | address | date | entity_ref | json | ...
-    # For an EDGE fact, the target entity the subject points to (e.g. place:abc123).
-    # None means this is a property fact.
+    # For a RELATION item, the target entity the subject points to (e.g. place:abc123).
+    # None means this is a property item.
     object_entity_id: str | None = None
     # Server-derived uniqueness slot (single-valued → the predicate; multi-edge →
     # "predicate:object"). Only used for the "≤1 active per slot" constraint;
@@ -115,26 +125,26 @@ class Fact:
     #   owner_user_id — WHO wrote/owns this row → attribution + edit/delete rights.
     #   namespace_id  — WHERE it's visible (scope): "household:default" is shared
     #     with the family; "personal:<user>" is private to one person.
-    # Both are needed because they diverge: one namespace can hold facts from many
+    # Both are needed because they diverge: one namespace can hold items from many
     # owners (dad and mom both write to household:default), and one owner can write
     # to several namespaces. Reads filter by namespace (the privacy boundary);
     # owner drives attribution/permissions. Equal by default in single-user V1.
     owner_user_id: str = DEFAULT_USER
     namespace_id: str = DEFAULT_NAMESPACE
-    # Provenance: which turn / source item this fact came from.
+    # Provenance: which turn / source item this knowledge item came from.
     source_turn_id: str | None = None
     source_item_id: str | None = None
-    # Set when this fact replaced a prior active one (the update chain).
-    supersedes_fact_id: str | None = None
+    # Set when this item replaced a prior active one (the update chain).
+    supersedes_item_id: str | None = None
     valid_from: str | None = None
-    valid_to: str | None = None  # set when the fact is superseded/deleted
+    valid_to: str | None = None  # set when the item is superseded/deleted
     metadata: dict[str, Any] = field(default_factory=dict)
     created_at: str = ""
     updated_at: str = ""
 
     @property
     def is_edge(self) -> bool:
-        """True for an edge fact (points to another entity), False for a property."""
+        """True for a relation item (points to another entity), False for a property."""
         return self.object_entity_id is not None
 
 
@@ -144,7 +154,7 @@ class PredicateRecord:
 
     Curated predicates are seeded from code into SQLite so tools can expose the
     current inventory to the model. Learned predicates are registered when the
-    user writes a clear fact with a non-curated key; V1 learned predicates are
+    user writes a clear item with a non-curated key; V1 learned predicates are
     literal properties only.
     """
 
@@ -171,7 +181,7 @@ class KnowledgeChange:
     """Append-only history row for current-view knowledge mutations."""
 
     id: str
-    target_type: str  # fact in the current facts-backed V1
+    target_type: str  # entity_property | relation
     target_id: str
     operation: str  # set | delete
     key: str

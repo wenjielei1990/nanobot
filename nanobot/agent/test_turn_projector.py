@@ -86,7 +86,8 @@ def test_search_knowledge_predicate_inventory_is_preserved_without_values() -> N
     result = {
         "status": "predicate_not_found",
         "entities": [{"canonical_name": "Example Child Fullname"}],
-        "facts": [],
+        "properties": [],
+        "relations": [],
         "requested_predicates": ["favorite_food"],
         "resolved_predicates": ["favorite_food"],
         "available_predicates": [
@@ -135,26 +136,27 @@ def test_search_knowledge_success_keeps_predicates_without_values() -> None:
     result = {
         "status": "ok",
         "entities": [{"canonical_name": "Example Child Fullname"}],
-        "facts": [
+        "properties": [
             {
-                "predicate": "profile.birth_date",
+                "key": "profile.birth_date",
                 "value": "2026-09-18",
                 "value_type": "date",
                 "sensitivity": "private",
             },
             {
-                "predicate": "profile.nickname",
+                "key": "profile.nickname",
                 "value": "Little Bear",
                 "value_type": "string",
                 "sensitivity": "normal",
             },
-                {
-                    "predicate": "profile.nickname",
-                    "value": "Example Nickname Alt",
-                    "value_type": "string",
-                    "sensitivity": "normal",
-                },
+            {
+                "key": "profile.nickname",
+                "value": "Example Nickname Alt",
+                "value_type": "string",
+                "sensitivity": "normal",
+            },
         ],
+        "relations": [],
     }
     turn = [
         {"role": "user", "content": "Baby Example profile?"},

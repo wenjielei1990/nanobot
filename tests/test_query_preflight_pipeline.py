@@ -538,10 +538,10 @@ def test_preflight_injects_knowledge_for_weather_turn(tmp_path: Path) -> None:
     store = KnowledgeStore(tmp_path / "knowledge.db")
     writer = KnowledgeWriter(store)
     # A cli/user request resolves to request_user_id "cli:user".
-    writer.remember_fact(
+    writer.write_item(
         subject="home", key="address.city", value="Example City", request_user_id="cli:user"
     )
-    writer.remember_fact(
+    writer.write_item(
         subject="self", key="preferences.temperature_unit", value="fahrenheit",
         request_user_id="cli:user",
     )

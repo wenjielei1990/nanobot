@@ -11,7 +11,6 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
-from nanobot.knowledge.fact_normalizer import normalize_facts
 from nanobot.knowledge.models import (
     DEFAULT_NAMESPACE,
     DEFAULT_USER,
@@ -19,7 +18,7 @@ from nanobot.knowledge.models import (
     SENSITIVITY_LEVELS,
     STATUS_ACTIVE,
     Entity,
-    Fact,
+    KnowledgeItem,
     PredicateRecord,
 )
 from nanobot.knowledge.predicates import (
@@ -55,10 +54,10 @@ class EntityResult:
 
 
 @dataclass
-class FactResult:
-    """Compact fact view returned by the runtime backend."""
+class KnowledgeItemResult:
+    """Compact current property/relation view returned by the runtime backend."""
 
-    fact_id: str
+    item_id: str
     subject_entity_id: str
     predicate: str
     value: Any
@@ -84,7 +83,7 @@ class FactResult:
 class EntityPropertyResult:
     """One current literal property on an entity card."""
 
-    fact_id: str
+    item_id: str
     key: str
     value: Any
     value_type: str
@@ -101,7 +100,7 @@ class EntityPropertyResult:
 class EntityRelationResult:
     """One current relation edge projected onto an entity card."""
 
-    fact_id: str
+    item_id: str
     relation_type: str
     subject_entity_id: str
     object_entity_id: str
@@ -123,7 +122,7 @@ class EntityRelationResult:
 
 @dataclass
 class EntityCardResult:
-    """Current-view knowledge card assembled from one entity and active facts."""
+    """Current-view knowledge card assembled from one entity and active items."""
 
     entity: EntityResult
     properties: list[EntityPropertyResult]
@@ -186,7 +185,7 @@ class GraphWriteResult:
 
     predicates: list[GraphPredicateResult]
     entities: list[GraphEntityResult]
-    facts: list[WriteResult]
+    writes: list[WriteResult]
     deletes: list[WriteResult] = field(default_factory=list)
 
 
@@ -205,12 +204,7 @@ class KnowledgeBackend:
         self._writer = writer or KnowledgeWriter(store)
         self._resolver = EntityResolver(store)
 
-    @classmethod
-    def from_writer(cls, writer: KnowledgeWriter) -> "KnowledgeBackend":
-        """Compatibility constructor for older wiring that already has a writer."""
-        return cls(writer.store, writer=writer)
-
-    def remember_fact(
+    def _write_property_or_relation(
         self,
         *,
         subject: str,
@@ -221,8 +215,8 @@ class KnowledgeBackend:
         source_item_id: str | None = None,
         allow_learned_predicate: bool = True,
     ) -> WriteResult:
-        """Write a durable fact through the server-side normalization pipeline."""
-        return self._writer.remember_fact(
+        """Write one normalized property/relation through the writer pipeline."""
+        return self._writer.write_item(
             subject=subject,
             key=key,
             value=value,
@@ -232,54 +226,25 @@ class KnowledgeBackend:
             allow_learned_predicate=allow_learned_predicate,
         )
 
-    def remember_facts(
-        self,
-        *,
-        facts: list[dict[str, Any]],
-        request_user_id: str = DEFAULT_USER,
-        source_turn_id: str | None = None,
-        source_item_id: str | None = None,
-        limit: int = 20,
-    ) -> list[WriteResult]:
-        """Write several durable facts through the same normalization pipeline."""
-        results: list[WriteResult] = []
-        for fact in normalize_facts(facts)[: max(limit, 1)]:
-            results.append(
-                self.remember_fact(
-                    subject=str(fact.get("subject", "")),
-                    key=str(fact.get("key", "")),
-                    value=fact.get("value"),
-                    request_user_id=request_user_id,
-                    source_turn_id=source_turn_id,
-                    source_item_id=source_item_id,
-                )
-            )
-        return results
-
-    @staticmethod
-    def normalize_facts(facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
-        """Compatibility wrapper around the knowledge fact normalizer."""
-        return normalize_facts(facts)
-
     def remember_graph(
         self,
         *,
         predicates: list[dict[str, Any]] | None = None,
         entities: list[dict[str, Any]],
-        facts: list[dict[str, Any]],
+        properties: list[dict[str, Any]] | None = None,
+        relations: list[dict[str, Any]] | None = None,
         deletes: list[dict[str, Any]] | None = None,
         request_user_id: str = DEFAULT_USER,
         source_turn_id: str | None = None,
         source_item_id: str | None = None,
         entity_limit: int = 20,
-        fact_limit: int = 40,
+        write_limit: int = 40,
     ) -> GraphWriteResult:
-        """Write an explicit entity/fact graph chosen by the model.
+        """Write an explicit entity property/relation graph chosen by the model.
 
         The model owns semantic decomposition. The backend only resolves local
         refs to entity ids, creates/updates declared entities, then routes each
-        fact through the same validation/confirmation writer path as
-        ``remember_fact``.
+        property/relation write through the validation/confirmation writer path.
         """
         preexisting_predicates = {
             record.predicate
@@ -316,8 +281,13 @@ class KnowledgeBackend:
             if result.entity is not None and result.ref:
                 ref_map[result.ref] = result.entity.entity_id
 
-        fact_results: list[WriteResult] = []
-        for item in facts[: max(fact_limit, 1)]:
+        writes = self._graph_write_items(
+            properties=properties or [],
+            relations=relations or [],
+            declared_predicates=declared_predicates,
+        )
+        write_results: list[WriteResult] = []
+        for item in writes[: max(write_limit, 1)]:
             key = str(item.get("predicate") or item.get("key") or "").strip()
             predicate, spec = self._resolve_graph_predicate(
                 key,
@@ -333,10 +303,10 @@ class KnowledgeBackend:
                 declared_predicates=declared_predicates,
             )
             if source_error is not None:
-                fact_results.append(source_error)
+                write_results.append(source_error)
                 continue
             if spec is None:
-                fact_results.append(
+                write_results.append(
                     WriteResult(
                         status="needs_clarification",
                         predicate=predicate,
@@ -348,9 +318,17 @@ class KnowledgeBackend:
                     )
                 )
                 continue
+            kind_error = self._validate_graph_item_kind(
+                kind=str(item.get("kind") or "").strip(),
+                predicate=predicate,
+                spec=spec,
+            )
+            if kind_error is not None:
+                write_results.append(kind_error)
+                continue
             subject_raw = str(item.get("subject") or "").strip()
             if subject_raw in declared_refs and subject_raw not in ref_map:
-                fact_results.append(
+                write_results.append(
                     WriteResult(
                         status="needs_clarification",
                         predicate=key,
@@ -362,7 +340,7 @@ class KnowledgeBackend:
             if "object" in item and item.get("object") is not None:
                 object_raw = str(item.get("object") or "").strip()
                 if object_raw in declared_refs and object_raw not in ref_map:
-                    fact_results.append(
+                    write_results.append(
                         WriteResult(
                             status="needs_clarification",
                             predicate=key,
@@ -375,7 +353,7 @@ class KnowledgeBackend:
                 value = item.get("value")
             if predicate in staged_predicate_records:
                 record = staged_predicate_records[predicate]
-                declared_error = self._validate_fact_against_declared_predicate(
+                declared_error = self._validate_write_against_declared_predicate(
                     predicate=predicate,
                     spec=spec,
                     subject=subject,
@@ -383,7 +361,7 @@ class KnowledgeBackend:
                     request_user_id=request_user_id,
                 )
                 if declared_error is not None:
-                    fact_results.append(declared_error)
+                    write_results.append(declared_error)
                     continue
                 staged_result = staged_predicate_results[predicate]
                 if staged_result.status == "unused":
@@ -391,8 +369,8 @@ class KnowledgeBackend:
                     staged_result.status = "created"
                     staged_result.record = persisted
                     staged_result.message = ""
-            fact_results.append(
-                self.remember_fact(
+            write_results.append(
+                self._write_property_or_relation(
                     subject=subject,
                     key=key,
                     value=value,
@@ -403,9 +381,9 @@ class KnowledgeBackend:
                 )
             )
         delete_results: list[WriteResult] = []
-        for item in (deletes or [])[: max(fact_limit, 1)]:
+        for item in (deletes or [])[: max(write_limit, 1)]:
             delete_results.append(
-                self._delete_graph_fact(
+                self._delete_graph_item(
                     item,
                     ref_map=ref_map,
                     declared_refs=declared_refs,
@@ -415,18 +393,74 @@ class KnowledgeBackend:
         return GraphWriteResult(
             predicates=predicate_results,
             entities=entity_results,
-            facts=fact_results,
+            writes=write_results,
             deletes=delete_results,
         )
 
-    def confirm_fact(
+    @staticmethod
+    def _graph_write_items(
+        *,
+        properties: list[dict[str, Any]],
+        relations: list[dict[str, Any]],
+        declared_predicates: set[str],
+    ) -> list[dict[str, Any]]:
+        """Normalize graph patch property/relation items into write items."""
+        writes: list[dict[str, Any]] = []
+        for item in properties:
+            predicate = str(item.get("key") or item.get("predicate") or "").strip()
+            writes.append({
+                "kind": "property",
+                "subject": str(
+                    item.get("entity_ref")
+                    or item.get("subject_ref")
+                    or item.get("subject")
+                    or ""
+                ),
+                "predicate": predicate,
+                "predicate_source": KnowledgeBackend._graph_predicate_source(
+                    item,
+                    predicate=predicate,
+                    declared_predicates=declared_predicates,
+                ),
+                "value": item.get("value"),
+            })
+        for item in relations:
+            predicate = str(
+                item.get("relation_type") or item.get("predicate") or ""
+            ).strip()
+            writes.append({
+                "kind": "relation",
+                "subject": str(item.get("subject_ref") or item.get("subject") or ""),
+                "predicate": predicate,
+                "predicate_source": KnowledgeBackend._graph_predicate_source(
+                    item,
+                    predicate=predicate,
+                    declared_predicates=declared_predicates,
+                ),
+                "object": str(item.get("object_ref") or item.get("object") or ""),
+            })
+        return writes
+
+    @staticmethod
+    def _graph_predicate_source(
+        item: dict[str, Any],
+        *,
+        predicate: str,
+        declared_predicates: set[str],
+    ) -> str:
+        explicit = item.get("predicate_source") or item.get("predicateSource")
+        if explicit:
+            return str(explicit)
+        return "declared" if predicate in declared_predicates else "existing"
+
+    def confirm_write(
         self,
         *,
         confirmation_id: str,
         request_user_id: str = DEFAULT_USER,
     ) -> WriteResult:
-        """Confirm and save a previously pending sensitive fact."""
-        return self._writer.confirm_pending_fact(
+        """Confirm and save a previously pending sensitive knowledge write."""
+        return self._writer.confirm_pending_item(
             confirmation_id,
             request_user_id=request_user_id,
         )
@@ -447,12 +481,12 @@ class KnowledgeBackend:
         """Resolve an agent-supplied predicate key through the backend registry."""
         return self._store.resolve_predicate(key)
 
-    def hard_delete_fact(self, *, fact_id: str) -> bool:
-        """Physically delete a fact row for local debug cleanup."""
-        return self._store.hard_delete_fact(fact_id)
+    def hard_delete_item(self, *, item_id: str) -> bool:
+        """Physically delete a current property/relation for local debug cleanup."""
+        return self._store.hard_delete_item(item_id)
 
     def hard_delete_entity(self, *, entity_id: str) -> dict[str, int]:
-        """Physically delete an entity and all facts attached to it."""
+        """Physically delete an entity and all properties/relations attached to it."""
         return self._store.hard_delete_entity(entity_id)
 
     def _stage_graph_predicate(
@@ -554,7 +588,7 @@ class KnowledgeBackend:
             predicate=predicate,
             status="unused",
             record=record,
-            message="valid declaration; not persisted until a fact uses it",
+            message="valid declaration; not persisted until a graph write uses it",
         )
 
     def _resolve_graph_predicate(
@@ -569,7 +603,38 @@ class KnowledgeBackend:
                 return predicate, predicate_spec_from_record(record)
         return predicate, spec
 
-    def _validate_fact_against_declared_predicate(
+    @staticmethod
+    def _validate_graph_item_kind(
+        *,
+        kind: str,
+        predicate: str,
+        spec: PredicateSpec,
+    ) -> WriteResult | None:
+        expected = "relation" if spec.value_type == "entity_ref" else "property"
+        if kind == expected:
+            return None
+        if kind not in {"property", "relation"}:
+            return WriteResult(
+                status="needs_clarification",
+                predicate=predicate,
+                message=(
+                    f"{predicate} write is missing kind; expected {expected} "
+                    "based on predicate value_type"
+                ),
+            )
+        target = "set.relations/delete.relations" if expected == "relation" else (
+            "set.properties/delete.properties"
+        )
+        return WriteResult(
+            status="needs_clarification",
+            predicate=predicate,
+            message=(
+                f"{predicate} is a {spec.value_type} predicate and must be placed "
+                f"in {target}, not {kind}s"
+            ),
+        )
+
+    def _validate_write_against_declared_predicate(
         self,
         *,
         predicate: str,
@@ -644,7 +709,7 @@ class KnowledgeBackend:
                 )
         return None
 
-    def _delete_graph_fact(
+    def _delete_graph_item(
         self,
         item: dict[str, Any],
         *,
@@ -662,6 +727,16 @@ class KnowledgeBackend:
                 predicate=predicate,
                 message=f"predicate {predicate!r} is not registered",
             )
+        kind = str(item.get("kind") or "").strip()
+        if not kind:
+            kind = "relation" if item.get("object") else "property"
+        kind_error = self._validate_graph_item_kind(
+            kind=kind,
+            predicate=predicate,
+            spec=spec,
+        )
+        if kind_error is not None:
+            return kind_error
         subject_raw = str(
             item.get("subject")
             or item.get("subject_ref")
@@ -690,7 +765,7 @@ class KnowledgeBackend:
             )
 
         namespace = namespace_for(predicate, request_user_id)
-        candidates = self._store.search_facts(
+        candidates = self._store.search_items(
             subject_entity_id=subject_id,
             predicates=[predicate],
             namespace_ids=[namespace],
@@ -739,20 +814,20 @@ class KnowledgeBackend:
 
         deleted_count = 0
         for fact in candidates:
-            self._store.delete_fact(fact.id)
+            self._store.delete_item(fact.id)
             deleted_count += 1
             deleted_count += self._delete_inverse_edge(fact, spec)
         return WriteResult(
             status="deleted",
-            fact=candidates[0],
+            item=candidates[0],
             predicate=predicate,
             value={"deleted": deleted_count},
-            message=f"Deleted {deleted_count} active fact(s).",
+            message=f"Deleted {deleted_count} active item(s).",
         )
 
     def _filter_delete_edge_candidates(
         self,
-        candidates: list[Fact],
+        candidates: list[KnowledgeItem],
         item: dict[str, Any],
         *,
         ref_map: dict[str, str],
@@ -760,7 +835,7 @@ class KnowledgeBackend:
         predicate: str,
         spec: PredicateSpec,
         request_user_id: str,
-    ) -> list[Fact]:
+    ) -> list[KnowledgeItem]:
         object_raw = str(item.get("object_ref") or item.get("object") or "").strip()
         if not object_raw:
             return candidates
@@ -779,7 +854,7 @@ class KnowledgeBackend:
 
     def _delete_inverse_edge(
         self,
-        fact: Fact,
+        fact: KnowledgeItem,
         spec: PredicateSpec | None,
     ) -> int:
         if (
@@ -792,7 +867,7 @@ class KnowledgeBackend:
         inverse_predicate, inverse_spec = self.resolve_predicate(spec.inverse_predicate)
         if inverse_spec is None:
             return 0
-        candidates = self._store.search_facts(
+        candidates = self._store.search_items(
             subject_entity_id=fact.object_entity_id,
             predicates=[inverse_predicate],
             namespace_ids=[fact.namespace_id],
@@ -803,7 +878,7 @@ class KnowledgeBackend:
         for candidate in candidates:
             if candidate.object_entity_id != fact.subject_entity_id:
                 continue
-            self._store.delete_fact(candidate.id)
+            self._store.delete_item(candidate.id)
             deleted += 1
         return deleted
 
@@ -820,13 +895,13 @@ class KnowledgeBackend:
         preexisting_predicates: set[str],
         declared_predicates: set[str],
     ) -> WriteResult | None:
-        """Check the model's declared predicate provenance before writing a fact."""
+        """Check the model's declared predicate provenance before writing an item."""
         if predicate_source not in self._PREDICATE_SOURCES:
             return WriteResult(
                 status="needs_clarification",
                 predicate=predicate,
                 message=(
-                    "fact predicate_source must be 'existing' or 'declared' so "
+                    "predicate_source must be 'existing' or 'declared' so "
                     "the backend can validate predicate intent"
                 ),
             )
@@ -836,7 +911,7 @@ class KnowledgeBackend:
                     status="needs_clarification",
                     predicate=predicate,
                     message=(
-                        f"predicate {predicate!r} already exists; mark the fact "
+                        f"predicate {predicate!r} already exists; mark the write "
                         "with predicate_source='existing'"
                     ),
                 )
@@ -848,7 +923,7 @@ class KnowledgeBackend:
                     predicate=predicate,
                     message=(
                         f"predicate {predicate!r} was declared in this graph; "
-                        "mark the fact with predicate_source='declared'"
+                        "mark the write with predicate_source='declared'"
                     ),
                 )
             return None
@@ -1061,7 +1136,7 @@ class KnowledgeBackend:
                         return results
         return results
 
-    def list_facts(
+    def list_items(
         self,
         *,
         subject: str | None = None,
@@ -1071,8 +1146,8 @@ class KnowledgeBackend:
         namespace_ids: list[str] | None = None,
         include_sensitive: bool = False,
         limit: int = 20,
-    ) -> list[FactResult]:
-        """List active facts, optionally scoped to a subject and/or predicates."""
+    ) -> list[KnowledgeItemResult]:
+        """List active knowledge items, optionally scoped to a subject and/or predicates."""
         resolved_subject_id = subject_entity_id
         if resolved_subject_id is None and subject:
             resolved_subject_id = self._resolver.resolve(
@@ -1089,14 +1164,14 @@ class KnowledgeBackend:
                 self.resolve_predicate(predicate)[0] for predicate in predicates if predicate
             ]
 
-        facts = self._store.search_facts(
+        items = self._store.search_items(
             subject_entity_id=resolved_subject_id,
             predicates=canonical_predicates,
-            namespace_ids=namespace_ids or self._visible_fact_namespaces(request_user_id),
+            namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
             include_sensitive=include_sensitive,
             limit=max(limit, 1),
         )
-        return [self._fact_result(fact) for fact in facts]
+        return [self._item_result(item) for item in items]
 
     def list_entity_cards(
         self,
@@ -1105,11 +1180,11 @@ class KnowledgeBackend:
         namespace_ids: list[str] | None = None,
         include_sensitive: bool = False,
         limit: int = 50,
-        fact_limit: int | None = None,
+        item_limit: int | None = None,
     ) -> list[EntityCardResult]:
-        """Project active facts into current-view entity cards.
+        """Project active items into current-view entity cards.
 
-        This is a read model over the current entity/fact schema. It keeps the
+        This is a read model over the current entity/item schema. It keeps the
         storage model unchanged while exposing the shape we want for debug UI
         and future prompt/context use: one entity plus its current properties,
         outgoing relations, and incoming relations.
@@ -1131,12 +1206,12 @@ class KnowledgeBackend:
             if len(entities) >= limit:
                 break
 
-        facts = self._store.search_facts(
-            namespace_ids=namespace_ids or self._visible_fact_namespaces(request_user_id),
+        items = self._store.search_items(
+            namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
             include_sensitive=include_sensitive,
-            limit=max(fact_limit or max(limit * 20, 200), 1),
+            limit=max(item_limit or max(limit * 20, 200), 1),
         )
-        return self._entity_cards_from_facts(entities, facts)
+        return self._entity_cards_from_items(entities, items)
 
     def get_entity_card(
         self,
@@ -1145,29 +1220,29 @@ class KnowledgeBackend:
         request_user_id: str = DEFAULT_USER,
         namespace_ids: list[str] | None = None,
         include_sensitive: bool = False,
-        fact_limit: int = 500,
+        item_limit: int = 500,
     ) -> EntityCardResult | None:
         """Return one current-view entity card by stable entity id."""
         entity = self._store.get_entity(entity_id)
         if entity is None or entity.status != STATUS_ACTIVE:
             return None
-        facts = self._store.search_facts(
-            namespace_ids=namespace_ids or self._visible_fact_namespaces(request_user_id),
+        items = self._store.search_items(
+            namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
             include_sensitive=include_sensitive,
-            limit=max(fact_limit, 1),
+            limit=max(item_limit, 1),
         )
-        cards = self._entity_cards_from_facts([entity], facts)
+        cards = self._entity_cards_from_items([entity], items)
         return cards[0] if cards else None
 
-    def _entity_cards_from_facts(
+    def _entity_cards_from_items(
         self,
         entities: list[Entity],
-        facts: list[Fact],
+        items: list[KnowledgeItem],
     ) -> list[EntityCardResult]:
-        """Build entity-card read models from a known entity set and visible facts."""
+        """Build entity-card read models from a known entity set and visible items."""
         entity_by_id: dict[str, Entity] = {entity.id: entity for entity in entities}
-        for fact in facts:
-            for entity_id in (fact.subject_entity_id, fact.object_entity_id):
+        for item in items:
+            for entity_id in (item.subject_entity_id, item.object_entity_id):
                 if entity_id and entity_id not in entity_by_id:
                     entity = self._store.get_entity(entity_id)
                     if entity is not None:
@@ -1177,21 +1252,21 @@ class KnowledgeBackend:
         outgoing_by_subject: dict[str, list[EntityRelationResult]] = {}
         incoming_by_object: dict[str, list[EntityRelationResult]] = {}
         card_entity_ids = {entity.id for entity in entities}
-        for fact in facts:
-            if fact.object_entity_id:
-                relation = self._relation_result(fact, entity_by_id)
-                if fact.subject_entity_id in card_entity_ids:
-                    outgoing_by_subject.setdefault(fact.subject_entity_id, []).append(
+        for item in items:
+            if item.object_entity_id:
+                relation = self._relation_result(item, entity_by_id)
+                if item.subject_entity_id in card_entity_ids:
+                    outgoing_by_subject.setdefault(item.subject_entity_id, []).append(
                         relation
                     )
-                if fact.object_entity_id in card_entity_ids:
-                    incoming_by_object.setdefault(fact.object_entity_id, []).append(
+                if item.object_entity_id in card_entity_ids:
+                    incoming_by_object.setdefault(item.object_entity_id, []).append(
                         relation
                     )
                 continue
-            if fact.subject_entity_id in card_entity_ids:
-                properties_by_subject.setdefault(fact.subject_entity_id, []).append(
-                    self._property_result(fact)
+            if item.subject_entity_id in card_entity_ids:
+                properties_by_subject.setdefault(item.subject_entity_id, []).append(
+                    self._property_result(item)
                 )
 
         return [
@@ -1205,7 +1280,7 @@ class KnowledgeBackend:
         ]
 
     @staticmethod
-    def _visible_fact_namespaces(request_user_id: str) -> list[str]:
+    def _visible_item_namespaces(request_user_id: str) -> list[str]:
         return [DEFAULT_NAMESPACE, f"personal:{request_user_id}"]
 
     @staticmethod
@@ -1221,61 +1296,61 @@ class KnowledgeBackend:
             owner_user_id=entity.owner_user_id,
         )
 
-    def _fact_result(self, fact: Fact) -> FactResult:
-        subject = self._store.get_entity(fact.subject_entity_id)
+    def _item_result(self, item: KnowledgeItem) -> KnowledgeItemResult:
+        subject = self._store.get_entity(item.subject_entity_id)
         object_entity = (
-            self._store.get_entity(fact.object_entity_id)
-            if fact.object_entity_id
+            self._store.get_entity(item.object_entity_id)
+            if item.object_entity_id
             else None
         )
-        return FactResult(
-            fact_id=fact.id,
-            subject_entity_id=fact.subject_entity_id,
-            predicate=fact.predicate,
-            value=fact.value,
-            value_type=fact.value_type,
-            object_entity_id=fact.object_entity_id,
-            sensitivity=fact.sensitivity,
-            namespace_id=fact.namespace_id,
-            owner_user_id=fact.owner_user_id,
-            updated_at=fact.updated_at,
+        return KnowledgeItemResult(
+            item_id=item.id,
+            subject_entity_id=item.subject_entity_id,
+            predicate=item.predicate,
+            value=item.value,
+            value_type=item.value_type,
+            object_entity_id=item.object_entity_id,
+            sensitivity=item.sensitivity,
+            namespace_id=item.namespace_id,
+            owner_user_id=item.owner_user_id,
+            updated_at=item.updated_at,
             subject=self._entity_result(subject) if subject else None,
             object_entity=self._entity_result(object_entity) if object_entity else None,
         )
 
     @staticmethod
-    def _property_result(fact: Fact) -> EntityPropertyResult:
+    def _property_result(item: KnowledgeItem) -> EntityPropertyResult:
         return EntityPropertyResult(
-            fact_id=fact.id,
-            key=fact.predicate,
-            value=fact.value,
-            value_type=fact.value_type,
-            sensitivity=fact.sensitivity,
-            namespace_id=fact.namespace_id,
-            owner_user_id=fact.owner_user_id,
-            updated_at=fact.updated_at,
+            item_id=item.id,
+            key=item.predicate,
+            value=item.value,
+            value_type=item.value_type,
+            sensitivity=item.sensitivity,
+            namespace_id=item.namespace_id,
+            owner_user_id=item.owner_user_id,
+            updated_at=item.updated_at,
         )
 
     def _relation_result(
         self,
-        fact: Fact,
+        item: KnowledgeItem,
         entity_by_id: dict[str, Entity],
     ) -> EntityRelationResult:
-        subject = entity_by_id.get(fact.subject_entity_id)
+        subject = entity_by_id.get(item.subject_entity_id)
         object_entity = (
-            entity_by_id.get(fact.object_entity_id)
-            if fact.object_entity_id
+            entity_by_id.get(item.object_entity_id)
+            if item.object_entity_id
             else None
         )
         return EntityRelationResult(
-            fact_id=fact.id,
-            relation_type=fact.predicate,
-            subject_entity_id=fact.subject_entity_id,
-            object_entity_id=fact.object_entity_id or "",
-            sensitivity=fact.sensitivity,
-            namespace_id=fact.namespace_id,
-            owner_user_id=fact.owner_user_id,
-            updated_at=fact.updated_at,
+            item_id=item.id,
+            relation_type=item.predicate,
+            subject_entity_id=item.subject_entity_id,
+            object_entity_id=item.object_entity_id or "",
+            sensitivity=item.sensitivity,
+            namespace_id=item.namespace_id,
+            owner_user_id=item.owner_user_id,
+            updated_at=item.updated_at,
             subject=self._entity_result(subject) if subject else None,
             object_entity=self._entity_result(object_entity) if object_entity else None,
         )

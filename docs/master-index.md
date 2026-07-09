@@ -43,6 +43,10 @@ Memory-related design documents are grouped under [`./memory/`](./memory/README.
    Minimal in-repo Web UI for local debugging with multimodal-ready input and chat-space isolation.
 13. [Chat Turn UI Projection Design](./chat-turn-ui-projection-design.md)
    Unified turn-level chat rendering for real-time updates and transcript-backed recovery, with collapsible intermediate process display.
+14. [Tool Gating and Dynamic Exposure Design](./tool-gating-and-dynamic-exposure-design.md)
+   Layered tool exposure strategy to reduce fixed `tool_schemas` prompt cost while preserving tool discovery, safety, and future large-tool ecosystems.
+15. [Commute Traffic Design](./feature/commute-traffic-design.md)
+   Google Routes API based commute ETA and traffic summary feature for daily assistant workflows.
 
 ## 4. Future Topics
 

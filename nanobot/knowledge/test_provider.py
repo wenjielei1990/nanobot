@@ -20,9 +20,9 @@ def env(tmp_path):
 
 
 def _seed_home_and_units(writer):
-    writer.remember_fact(subject="home", key="address.city", value="Example City")
-    writer.remember_fact(subject="home", key="address.state", value="EX")
-    writer.remember_fact(subject="self", key="preferences.temperature_unit", value="华氏")
+    writer.write_item(subject="home", key="address.city", value="Example City")
+    writer.write_item(subject="home", key="address.state", value="EX")
+    writer.write_item(subject="self", key="preferences.temperature_unit", value="华氏")
 
 
 def test_weather_query_injects_home_and_units(env):
@@ -57,8 +57,8 @@ def test_missing_facts_are_skipped(env):
 def test_fetch_filters_sensitive_by_default(env):
     writer, provider = env
     # address.street is private → goes through confirmation
-    res = writer.remember_fact(subject="home", key="address.street", value="1 Infinite Loop")
-    writer.confirm_pending_fact(res.pending_id)
+    res = writer.write_item(subject="home", key="address.street", value="1 Infinite Loop")
+    writer.confirm_pending_item(res.pending_id)
 
     # A private fact is withheld by default, surfaced only when explicitly allowed.
     assert provider._fetch("home", "address.street", "default", False) is None
@@ -68,11 +68,11 @@ def test_fetch_filters_sensitive_by_default(env):
 
 def test_per_user_units_are_isolated(env):
     writer, provider = env
-    writer.remember_fact(
+    writer.write_item(
         subject="self", key="preferences.temperature_unit", value="c",
         request_user_id="telegram:dad",
     )
-    writer.remember_fact(
+    writer.write_item(
         subject="self", key="preferences.temperature_unit", value="f",
         request_user_id="telegram:mom",
     )

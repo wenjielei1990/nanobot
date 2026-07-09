@@ -49,6 +49,8 @@ def test_remember_graph_description_exposes_predicate_catalog(backend):
     assert "preferences.weight_unit" in description
     assert "pediatrician or primary child healthcare provider" in description
     assert "address.city" in description
+    assert "string/date/number/json predicates must go in properties" in description
+    assert "A -> B predicates are entity_ref relations" in description
 
 
 @pytest.mark.asyncio
@@ -62,39 +64,41 @@ async def test_remember_graph_records_explicit_entities_and_edges(backend):
                     {"ref": "child", "type": "person", "name": "Baby Example"},
                     {"ref": "doctor", "type": "person", "name": "Dr. Jordan Example"},
                 ],
-                "facts": [
-                    {
-                        "subject": "self",
-                        "predicate": "family.child",
-                        "predicate_source": "existing",
-                        "object": "child",
-                    },
-                    {
-                        "subject": "child",
-                        "predicate": "profile.name",
-                        "predicate_source": "existing",
-                        "value": "Baby Example",
-                    },
-                    {
-                        "subject": "child",
-                        "predicate": "healthcare.pediatrician",
-                        "predicate_source": "existing",
-                        "object": "doctor",
-                    },
-                ],
+                "set": {
+                    "properties": [
+                        {
+                            "entity_ref": "child",
+                            "key": "profile.name",
+                            "value": "Baby Example",
+                        }
+                    ],
+                    "relations": [
+                        {
+                            "subject_ref": "self",
+                            "relation_type": "family.child",
+                            "object_ref": "child",
+                        },
+                        {
+                            "subject_ref": "child",
+                            "relation_type": "healthcare.pediatrician",
+                            "object_ref": "doctor",
+                        },
+                    ],
+                },
             }
         ),
     )
     payload = json.loads(output)
 
-    assert payload["status"] == "needs_confirmation"
+    assert payload["status"] == "written"
     assert [entity["status"] for entity in payload["entities"]] == ["resolved", "resolved"]
     assert [item["predicate"] for item in payload["results"]] == [
-        "family.child",
         "profile.name",
+        "family.child",
         "healthcare.pediatrician",
     ]
-    assert payload["results"][2]["confirmation_id"]
+    assert payload["results"][2]["status"] == "written"
+    assert payload["results"][2]["sensitivity"] == "private"
 
 
 @pytest.mark.asyncio
@@ -134,14 +138,15 @@ async def test_remember_graph_accepts_entity_card_patch_shape(backend):
     )
     payload = json.loads(output)
 
-    assert payload["status"] == "needs_confirmation"
+    assert payload["status"] == "written"
     assert [item["predicate"] for item in payload["results"]] == [
         "profile.gender",
         "family.child",
         "healthcare.pediatrician",
     ]
     assert payload["results"][0]["status"] == "written"
-    assert payload["results"][2]["confirmation_id"]
+    assert payload["results"][2]["status"] == "written"
+    assert payload["results"][2]["sensitivity"] == "private"
 
 
 @pytest.mark.asyncio
@@ -202,7 +207,7 @@ async def test_remember_graph_accepts_delete_patch_shape(backend):
         "profile.nickname",
         "family.child",
     ]
-    assert backend.list_facts(predicates=["profile.nickname", "family.child"]) == []
+    assert backend.list_items(predicates=["profile.nickname", "family.child"]) == []
 
 
 @pytest.mark.asyncio
@@ -227,32 +232,35 @@ async def test_remember_graph_accepts_explicit_predicate_declarations(backend):
                     {"ref": "person", "type": "person", "name": "Example Person"},
                     {"ref": "cleaner", "type": "person", "name": "Jordan Cleaner"},
                 ],
-                "facts": [
-                    {
-                        "subject": "person",
-                        "predicate": "service.cleaner",
-                        "predicate_source": "declared",
-                        "object": "cleaner",
-                    }
-                ],
+                "set": {
+                    "relations": [
+                        {
+                            "subject_ref": "person",
+                            "relation_type": "service.cleaner",
+                            "predicate_source": "declared",
+                            "object_ref": "cleaner",
+                        }
+                    ]
+                },
             }
         ),
     )
     payload = json.loads(output)
 
-    assert payload["status"] == "needs_confirmation"
+    assert payload["status"] == "written"
     assert payload["predicates"][0]["status"] == "created"
     assert payload["results"][0]["predicate"] == "service.cleaner"
+    assert payload["results"][0]["status"] == "written"
+    assert payload["results"][0]["sensitivity"] == "private"
 
 
 @pytest.mark.asyncio
-async def test_remember_graph_requires_fact_predicate_source(backend):
+async def test_remember_graph_rejects_legacy_facts_shape(backend):
     tool = RememberGraphTool(backend)
 
     output = await tool.execute(
         graph_json=json.dumps(
             {
-                "entities": [],
                 "facts": [
                     {
                         "subject": "self",
@@ -265,13 +273,18 @@ async def test_remember_graph_requires_fact_predicate_source(backend):
     )
 
     assert output.startswith("Error: Invalid graph_json")
-    assert "predicate_source" in output
+    assert "facts is no longer supported" in output
 
 
 @pytest.mark.asyncio
-async def test_search_knowledge_returns_entity_and_facts(backend):
-    backend.remember_fact(subject="home", key="address.city", value="Example City")
-    backend.remember_fact(subject="home", key="address.state", value="EX")
+async def test_search_knowledge_returns_entity_and_properties(backend):
+    backend.remember_graph(
+        entities=[{"ref": "home", "type": "place", "name": "Home"}],
+        properties=[
+            {"entity_ref": "home", "key": "address.city", "value": "Example City"},
+            {"entity_ref": "home", "key": "address.state", "value": "EX"},
+        ],
+    )
     tool = SearchKnowledgeTool(backend)
 
     output = await tool.execute(
@@ -283,8 +296,9 @@ async def test_search_knowledge_returns_entity_and_facts(backend):
 
     assert payload["status"] == "ok"
     assert payload["entities"][0]["canonical_name"] == "Home"
-    assert payload["facts"][0]["predicate"] == "address.city"
-    assert payload["facts"][0]["value"] == "Example City"
+    assert payload["properties"][0]["key"] == "address.city"
+    assert payload["properties"][0]["value"] == "Example City"
+    assert payload["relations"] == []
     assert payload["next_step"]["tool"] == "get_entity_card"
     assert payload["next_step"]["arguments"]["entity_id"] == payload["entities"][0]["entity_id"]
 
@@ -296,22 +310,24 @@ async def test_get_entity_card_returns_current_card(backend):
             {"ref": "child", "type": "person", "name": "Baby Example"},
             {"ref": "doctor", "type": "person", "name": "Dr. Jordan Example"},
         ],
-        facts=[
+        properties=[
             {
-                "subject": "child",
-                "predicate": "profile.gender",
+                "entity_ref": "child",
+                "key": "profile.gender",
                 "predicate_source": "existing",
                 "value": "male",
             },
+        ],
+        relations=[
             {
-                "subject": "child",
-                "predicate": "healthcare.pediatrician",
+                "subject_ref": "child",
+                "relation_type": "healthcare.pediatrician",
                 "predicate_source": "existing",
-                "object": "doctor",
+                "object_ref": "doctor",
             },
         ],
     )
-    backend.confirm_fact(confirmation_id=result.facts[1].pending_id or "")
+    backend.confirm_write(confirmation_id=result.writes[1].pending_id or "")
     child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
     tool = GetEntityCardTool(backend)
 
@@ -343,14 +359,26 @@ async def test_get_entity_card_returns_current_card(backend):
 
 @pytest.mark.asyncio
 async def test_search_knowledge_fetches_explicit_private_curated_predicate(backend):
-    backend.remember_fact(subject="Baby Example", key="profile.name", value="Example Child Fullname")
-    backend.remember_fact(subject="Example Child Fullname", key="profile.nickname", value="Baby Example")
-    pending = backend.remember_fact(
-        subject="Example Child Fullname",
-        key="profile.birth_date",
-        value="2026-09-18",
+    result = backend.remember_graph(
+        entities=[
+            {
+                "ref": "child",
+                "type": "person",
+                "name": "Example Child Fullname",
+                "aliases": ["Baby Example"],
+            }
+        ],
+        properties=[
+            {
+                "entity_ref": "child",
+                "key": "profile.name",
+                "value": "Example Child Fullname",
+            },
+            {"entity_ref": "child", "key": "profile.nickname", "value": "Baby Example"},
+            {"entity_ref": "child", "key": "profile.birth_date", "value": "2026-09-18"},
+        ],
     )
-    backend.confirm_fact(confirmation_id=pending.pending_id or "")
+    backend.confirm_write(confirmation_id=result.writes[2].pending_id or "")
     tool = SearchKnowledgeTool(backend)
 
     output = await tool.execute(
@@ -361,21 +389,33 @@ async def test_search_knowledge_fetches_explicit_private_curated_predicate(backe
     payload = json.loads(output)
 
     assert payload["status"] == "ok"
-    assert payload["facts"][0]["predicate"] == "profile.birth_date"
-    assert payload["facts"][0]["value"] == "2026-09-18"
-    assert payload["facts"][0]["sensitivity"] == "private"
+    assert payload["properties"][0]["key"] == "profile.birth_date"
+    assert payload["properties"][0]["value"] == "2026-09-18"
+    assert payload["properties"][0]["sensitivity"] == "private"
 
 
 @pytest.mark.asyncio
 async def test_search_knowledge_returns_predicate_inventory_on_filter_miss(backend):
-    backend.remember_fact(subject="Baby Example", key="profile.name", value="Example Child Fullname")
-    backend.remember_fact(subject="Example Child Fullname", key="profile.nickname", value="Baby Example")
-    pending = backend.remember_fact(
-        subject="Example Child Fullname",
-        key="profile.birth_date",
-        value="2026-09-18",
+    result = backend.remember_graph(
+        entities=[
+            {
+                "ref": "child",
+                "type": "person",
+                "name": "Example Child Fullname",
+                "aliases": ["Baby Example"],
+            }
+        ],
+        properties=[
+            {
+                "entity_ref": "child",
+                "key": "profile.name",
+                "value": "Example Child Fullname",
+            },
+            {"entity_ref": "child", "key": "profile.nickname", "value": "Baby Example"},
+            {"entity_ref": "child", "key": "profile.birth_date", "value": "2026-09-18"},
+        ],
     )
-    backend.confirm_fact(confirmation_id=pending.pending_id or "")
+    backend.confirm_write(confirmation_id=result.writes[2].pending_id or "")
     tool = SearchKnowledgeTool(backend)
 
     output = await tool.execute(
@@ -386,7 +426,8 @@ async def test_search_knowledge_returns_predicate_inventory_on_filter_miss(backe
     payload = json.loads(output)
 
     assert payload["status"] == "predicate_not_found"
-    assert payload["facts"] == []
+    assert payload["properties"] == []
+    assert payload["relations"] == []
     assert payload["requested_predicates"] == ["favorite_food"]
     assert payload["resolved_predicates"] == ["favorite_food"]
     assert {
@@ -410,9 +451,10 @@ async def test_default_tools_register_knowledge_tools(tmp_path):
         knowledge_backend=backend,
     )
 
-    assert not tools.has("remember_fact")  # singular is backend-only now
+    assert not tools.has("remember_fact")  # old fact-writing tools are gone
     assert tools.has("remember_graph")
     assert not tools.has("remember_facts")
-    assert tools.has("confirm_fact")
+    assert not tools.has("confirm_fact")
+    assert tools.has("confirm_knowledge_write")
     assert tools.has("get_entity_card")
     assert tools.has("search_knowledge")

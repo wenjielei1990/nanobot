@@ -579,7 +579,7 @@ body {
   border-left: 4px solid rgba(181, 77, 22, 0.58);
 }
 
-.knowledge-detail-card.fact {
+.knowledge-detail-card.item {
   border-left: 4px solid rgba(47, 125, 68, 0.58);
 }
 
@@ -742,6 +742,21 @@ body {
 }
 
 .knowledge-card-raw .debug-object {
+  margin-top: 10px;
+}
+
+.knowledge-card-raw-content {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  margin-top: 10px;
+}
+
+.knowledge-card-raw-json {
+  padding-top: 2px;
+}
+
+.knowledge-card-raw-json .debug-object {
   margin-top: 10px;
 }
 
