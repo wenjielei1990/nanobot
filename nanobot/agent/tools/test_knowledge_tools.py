@@ -301,6 +301,30 @@ async def test_search_knowledge_returns_entity_and_properties(backend):
     assert payload["relations"] == []
     assert payload["next_step"]["tool"] == "get_entity_card"
     assert payload["next_step"]["arguments"]["entity_id"] == payload["entities"][0]["entity_id"]
+    assert payload["search_results"][0]["entity"]["canonical_name"] == "Home"
+    assert payload["search_results"][0]["score"] > 0
+    assert "entity_name" in payload["search_results"][0]["matched_fields"]
+
+
+@pytest.mark.asyncio
+async def test_search_knowledge_matches_property_value_with_rank_metadata(backend):
+    backend.remember_graph(
+        entities=[{"ref": "home", "type": "place", "name": "Home"}],
+        properties=[
+            {"entity_ref": "home", "key": "address.city", "value": "Example City"},
+            {"entity_ref": "home", "key": "address.state", "value": "EX"},
+        ],
+    )
+    tool = SearchKnowledgeTool(backend)
+
+    output = await tool.execute(query="Example City")
+    payload = json.loads(output)
+
+    assert payload["status"] == "ok"
+    assert payload["entities"][0]["canonical_name"] == "Home"
+    assert any(item["key"] == "address.city" for item in payload["properties"])
+    assert "property_value" in payload["search_results"][0]["matched_fields"]
+    assert "address.city" in payload["search_results"][0]["matched_predicates"]
 
 
 @pytest.mark.asyncio

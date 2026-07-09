@@ -32,6 +32,7 @@ from nanobot.knowledge.predicates import (
     predicate_spec_from_record,
 )
 from nanobot.knowledge.resolver import EntityResolver
+from nanobot.knowledge.search import KnowledgeSearchEngine
 from nanobot.knowledge.store import KnowledgeStore
 from nanobot.knowledge.writer import KnowledgeWriter, WriteResult
 
@@ -145,6 +146,27 @@ class EntityCardResult:
                 "outgoing_relations": len(self.outgoing_relations),
                 "incoming_relations": len(self.incoming_relations),
             },
+        }
+
+
+@dataclass
+class EntityCardSearchResult:
+    """Ranked entity-card search hit with lightweight match metadata."""
+
+    card: EntityCardResult
+    score: float
+    matched_fields: list[str]
+    matched_predicates: list[str]
+    match_reasons: list[str]
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "entity": self.card.entity.to_dict(),
+            "score": round(self.score, 3),
+            "matched_fields": list(self.matched_fields),
+            "matched_predicates": list(self.matched_predicates),
+            "match_reasons": list(self.match_reasons),
+            "counts": self.card.to_dict()["counts"],
         }
 
 
@@ -1214,6 +1236,73 @@ class KnowledgeBackend:
             limit=max(item_limit or max(limit * 20, 200), 1),
         )
         return self._entity_cards_from_items(entities, items)
+
+    def search_entity_cards(
+        self,
+        *,
+        query: str,
+        entity_types: list[str] | None = None,
+        predicates: list[str] | None = None,
+        request_user_id: str = DEFAULT_USER,
+        namespace_ids: list[str] | None = None,
+        include_sensitive: bool = False,
+        limit: int = 10,
+        candidate_limit: int | None = None,
+        item_limit: int | None = None,
+    ) -> list[EntityCardSearchResult]:
+        """Rank lightweight candidates, then hydrate only the top entity cards."""
+        namespaces = namespace_ids or self._visible_item_namespaces(request_user_id)
+        candidate_limit = max(candidate_limit or max(limit * 5, 20), 1)
+        engine = KnowledgeSearchEngine(
+            self._store,
+            predicate_records=self.list_predicates(include_learned=True, limit=500),
+        )
+        candidates = engine.search(
+            query=query,
+            entity_types=entity_types,
+            namespace_ids=namespaces,
+            predicates=predicates,
+            include_sensitive=include_sensitive,
+            limit=max(limit, 1),
+            candidate_limit=candidate_limit,
+        )
+        if not candidates:
+            return []
+
+        entities = [
+            entity for entity in (
+                self._store.get_entity(candidate.entity_id)
+                for candidate in candidates[:candidate_limit]
+            )
+            if entity is not None and entity.status == STATUS_ACTIVE
+        ]
+        if not entities:
+            return []
+
+        items = self._store.search_items(
+            namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
+            include_sensitive=include_sensitive,
+            limit=max(item_limit or max(len(entities) * 20, 200), 1),
+        )
+        cards = self._entity_cards_from_items(entities, items)
+        card_by_id = {card.entity.entity_id: card for card in cards}
+        results: list[EntityCardSearchResult] = []
+        for candidate in candidates:
+            card = card_by_id.get(candidate.entity_id)
+            if card is None:
+                continue
+            results.append(
+                EntityCardSearchResult(
+                    card=card,
+                    score=candidate.score,
+                    matched_fields=sorted(candidate.matched_fields),
+                    matched_predicates=sorted(candidate.matched_predicates),
+                    match_reasons=list(candidate.match_reasons[:8]),
+                )
+            )
+            if len(results) >= limit:
+                break
+        return results
 
     def get_entity_card(
         self,

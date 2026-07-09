@@ -879,6 +879,71 @@ def test_backend_projects_current_entity_cards(tmp_path):
         store.close()
 
 
+def test_backend_search_entity_cards_matches_summary(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        _remember_graph(
+            backend,
+            entities=[
+                {"ref": "child", "type": "person", "name": "Baby Example"},
+            ],
+            properties=[
+                {
+                    "entity_ref": "child",
+                    "key": "profile.gender",
+                    "predicate_source": "existing",
+                    "value": "male",
+                },
+            ],
+        )
+        child = store.search_entities(text="Baby Example")[0]
+        child.summary = "Baby Example has a favorite blue cup."
+        store.upsert_entity(child)
+
+        results = backend.search_entity_cards(query="blue cup")
+
+        assert len(results) == 1
+        assert results[0].card.entity.canonical_name == "Baby Example"
+        assert "entity_summary" in results[0].matched_fields
+        assert any("summary" in reason for reason in results[0].match_reasons)
+    finally:
+        store.close()
+
+
+def test_backend_search_entity_cards_matches_private_relation_alias_when_allowed(
+    tmp_path,
+):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        _remember_graph(
+            backend,
+            entities=[
+                {"ref": "child", "type": "person", "name": "Baby Example"},
+                {"ref": "doctor", "type": "person", "name": "Dr. Jordan Example"},
+            ],
+            relations=[
+                {
+                    "subject_ref": "child",
+                    "relation_type": "healthcare.pediatrician",
+                    "predicate_source": "existing",
+                    "object_ref": "doctor",
+                }
+            ],
+        )
+
+        hidden = backend.search_entity_cards(query="儿医")
+        visible = backend.search_entity_cards(query="儿医", include_sensitive=True)
+
+        assert hidden == []
+        assert visible[0].card.entity.canonical_name == "Baby Example"
+        assert visible[0].matched_predicates == ["healthcare.pediatrician"]
+        assert "predicate" in visible[0].matched_fields
+    finally:
+        store.close()
+
+
 def test_backend_get_entity_card_by_id_respects_sensitivity(tmp_path):
     store = KnowledgeStore(tmp_path / "knowledge.db")
     try:

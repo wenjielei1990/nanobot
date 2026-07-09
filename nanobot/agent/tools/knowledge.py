@@ -758,22 +758,7 @@ class SearchKnowledgeTool(Tool):
                 "message": "Provide query, subject_entity_id, or predicates.",
             })
 
-        entities = []
-        if query:
-            entities = self._backend.search_entities(
-                query=query,
-                entity_types=[entity_type] if entity_type else None,
-                request_user_id=request_user_id,
-                limit=limit,
-            )
-
-        card_subject_id = subject_entity_id
-        if card_subject_id is None and len(entities) == 1:
-            card_subject_id = entities[0].entity_id
-
-        if not include_sensitive and canonical_predicates and (
-            card_subject_id is not None or not query
-        ):
+        if not include_sensitive and canonical_predicates:
             predicate_sensitivity = {
                 record.predicate: record.default_sensitivity
                 for record in self._backend.list_predicates(include_learned=True, limit=500)
@@ -783,17 +768,38 @@ class SearchKnowledgeTool(Tool):
                 for predicate in canonical_predicates
             )
 
+        entities = []
+        search_results = []
+        active_card = None
+        if query:
+            search_results = self._backend.search_entity_cards(
+                query=query,
+                entity_types=[entity_type] if entity_type else None,
+                predicates=canonical_predicates,
+                request_user_id=request_user_id,
+                include_sensitive=include_sensitive,
+                limit=limit,
+            )
+            entities = [result.card.entity for result in search_results]
+
+        card_subject_id = subject_entity_id
+        if card_subject_id is None and len(entities) == 1:
+            card_subject_id = entities[0].entity_id
+            active_card = search_results[0].card if search_results else None
+
         should_list_items = card_subject_id is not None or (
             not query and bool(canonical_predicates)
         )
         properties = []
         relations = []
         if should_list_items and card_subject_id is not None:
-            card = self._backend.get_entity_card(
-                entity_id=card_subject_id,
-                request_user_id=request_user_id,
-                include_sensitive=include_sensitive,
-            )
+            card = active_card
+            if card is None:
+                card = self._backend.get_entity_card(
+                    entity_id=card_subject_id,
+                    request_user_id=request_user_id,
+                    include_sensitive=include_sensitive,
+                )
             properties, relations = _filter_card_items(
                 card,
                 predicates=canonical_predicates,
@@ -852,6 +858,8 @@ class SearchKnowledgeTool(Tool):
             "properties": [item.to_dict() for item in properties],
             "relations": [item.to_dict() for item in relations],
         }
+        if search_results:
+            payload["search_results"] = [result.to_dict() for result in search_results]
         if canonical_predicates:
             payload["requested_predicates"] = predicates
             payload["resolved_predicates"] = canonical_predicates

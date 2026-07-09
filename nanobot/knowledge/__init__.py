@@ -8,6 +8,7 @@ SQLite-backed store.
 
 from nanobot.knowledge.backend import (
     EntityCardResult,
+    EntityCardSearchResult,
     EntityPropertyResult,
     EntityRelationResult,
     EntityResult,
@@ -39,6 +40,7 @@ from nanobot.knowledge.predicates import (
     resolve_predicate,
 )
 from nanobot.knowledge.resolver import EntityResolver
+from nanobot.knowledge.search import KnowledgeSearchCandidate, KnowledgeSearchEngine
 from nanobot.knowledge.store import KnowledgeStore
 from nanobot.knowledge.writer import KnowledgeWriter, WriteResult
 
@@ -50,6 +52,7 @@ __all__ = [
     "EntityCardResult",
     "EntityCardGenerationResult",
     "EntityCardGenerator",
+    "EntityCardSearchResult",
     "EntityPropertyResult",
     "EntityRelationResult",
     "EntityResolver",
@@ -62,6 +65,8 @@ __all__ = [
     "KnowledgeBackend",
     "KnowledgeChange",
     "KnowledgeStore",
+    "KnowledgeSearchCandidate",
+    "KnowledgeSearchEngine",
     "KnowledgeWriter",
     "PredicateSpec",
     "PredicateRecord",
