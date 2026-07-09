@@ -63,8 +63,6 @@ class Entity:
     summary_updated_at: str | None = None
     summary_source_change_id: str | None = None
     properties: dict[str, dict[str, Any]] = field(default_factory=dict)
-    notes: list[dict[str, Any]] = field(default_factory=list)
-    narrative_links: list[dict[str, Any]] = field(default_factory=list)
     tags: list[str] = field(default_factory=list)
     status: str = STATUS_ACTIVE  # active | archived
     # Two orthogonal multi-user columns (reserved but defaulted in V1, brief §0):

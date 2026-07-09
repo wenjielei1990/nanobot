@@ -227,11 +227,6 @@ class RememberGraphTool(Tool):
             raise ValueError("graph_json.set must be an object")
         if not isinstance(delete_patch, dict):
             raise ValueError("graph_json.delete must be an object")
-        if any(set_patch.get(key) for key in ("notes", "narrative_links")):
-            raise ValueError(
-                "graph_json.set.notes and set.narrative_links are not supported yet"
-            )
-
         declared = cls._declared_predicates(predicates)
         writes: list[dict[str, Any]] = []
         properties = set_patch.get("properties", [])
@@ -314,11 +309,6 @@ class RememberGraphTool(Tool):
             delete_patch = {}
         if not isinstance(delete_patch, dict):
             raise ValueError("graph_json.delete must be an object")
-        if any(delete_patch.get(key) for key in ("notes", "narrative_links")):
-            raise ValueError(
-                "graph_json.delete.notes and delete.narrative_links are not supported yet"
-            )
-
         deletes: list[dict[str, Any]] = []
         properties = delete_patch.get("properties", [])
         relations = delete_patch.get("relations", [])

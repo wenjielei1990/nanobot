@@ -1048,6 +1048,7 @@ class KnowledgeBackend:
         description = str(item.get("description") or "").strip()
         if description:
             entity.description = description
+            entity.metadata["description_source"] = "provided"
         tags = list(entity.tags)
         for tag in self._graph_string_list(item.get("tags")):
             if not any(existing.lower() == tag.lower() for existing in tags):

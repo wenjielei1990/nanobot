@@ -62,8 +62,6 @@ CREATE TABLE IF NOT EXISTS knowledge_entities (
   summary_updated_at TEXT,
   summary_source_change_id TEXT,
   properties_json TEXT,
-  notes_json TEXT,
-  narrative_links_json TEXT,
   tags TEXT,
   status TEXT NOT NULL,
   source_turn_id TEXT,
@@ -144,8 +142,8 @@ CREATE INDEX IF NOT EXISTS ix_changes_target
 
 _ENTITY_COLUMNS = (
     "id owner_user_id namespace_id entity_type canonical_name aliases description "
-    "summary summary_updated_at summary_source_change_id properties_json notes_json "
-    "narrative_links_json tags status source_turn_id source_item_id metadata "
+    "summary summary_updated_at summary_source_change_id properties_json "
+    "tags status source_turn_id source_item_id metadata "
     "created_at updated_at"
 ).split()
 
@@ -341,10 +339,8 @@ class KnowledgeStore:
         if existing is not None:
             if not entity.properties and existing.properties:
                 entity.properties = dict(existing.properties)
-            if not entity.notes and existing.notes:
-                entity.notes = list(existing.notes)
-            if not entity.narrative_links and existing.narrative_links:
-                entity.narrative_links = list(existing.narrative_links)
+            if not entity.description and existing.description:
+                entity.description = existing.description
             entity.summary = entity.summary or existing.summary
             entity.summary_updated_at = (
                 entity.summary_updated_at or existing.summary_updated_at
@@ -352,6 +348,10 @@ class KnowledgeStore:
             entity.summary_source_change_id = (
                 entity.summary_source_change_id or existing.summary_source_change_id
             )
+            metadata = dict(existing.metadata)
+            metadata.update(entity.metadata)
+            entity.metadata = metadata
+        self._set_auto_description(entity)
         self._conn.execute(
             f"INSERT OR REPLACE INTO knowledge_entities "
             f"({','.join(_ENTITY_COLUMNS)}) "
@@ -462,6 +462,7 @@ class KnowledgeStore:
             before = dict(prior) if isinstance(prior, dict) else None
             properties[fact.slot_key] = record
             entity.properties = properties
+            self._set_auto_description(entity)
             self._update_entity_current_view(entity, now=now)
             change = self._insert_change(
                 KnowledgeChange(
@@ -482,6 +483,7 @@ class KnowledgeStore:
             )
             record["last_change_id"] = change.id
             entity.properties = properties
+            self._set_auto_description(entity)
             self._update_entity_current_view(entity, now=now)
         return self._property_to_item(fact.subject_entity_id, fact.slot_key, record)
 
@@ -535,6 +537,9 @@ class KnowledgeStore:
                     created_at=now,
                 )
             )
+            self._refresh_auto_description(fact.subject_entity_id, now=now)
+            if fact.object_entity_id:
+                self._refresh_auto_description(fact.object_entity_id, now=now)
         return fact
 
     def get_item(
@@ -620,6 +625,7 @@ class KnowledgeStore:
             properties = dict(entity.properties)
             properties.pop(slot_key, None)
             entity.properties = properties
+            self._set_auto_description(entity)
             self._update_entity_current_view(entity, now=now)
             deleted = dict(record)
             deleted["status"] = STATUS_DELETED
@@ -678,6 +684,9 @@ class KnowledgeStore:
                     created_at=now,
                 )
             )
+            self._refresh_auto_description(prior_fact.subject_entity_id, now=now)
+            if prior_fact.object_entity_id:
+                self._refresh_auto_description(prior_fact.object_entity_id, now=now)
         return True
 
     def hard_delete_item(self, item_id: str) -> bool:
@@ -704,6 +713,7 @@ class KnowledgeStore:
             properties = dict(entity.properties)
             properties.pop(slot_key, None)
             entity.properties = properties
+            self._set_auto_description(entity)
             self._update_entity_current_view(entity, now=utcnow())
             self._conn.execute(
                 "DELETE FROM knowledge_changes WHERE target_type = ? "
@@ -820,6 +830,113 @@ class KnowledgeStore:
             f"VALUES ({','.join('?' for _ in _ENTITY_COLUMNS)})",
             self._entity_row(entity),
         )
+
+    def _refresh_auto_description(self, entity_id: str, *, now: str) -> None:
+        entity = self.get_entity(entity_id)
+        if entity is None:
+            return
+        before = entity.description
+        self._set_auto_description(entity)
+        if entity.description != before:
+            self._update_entity_current_view(entity, now=now)
+
+    def _set_auto_description(self, entity: Entity) -> None:
+        source = entity.metadata.get("description_source")
+        if source not in {None, "", "auto"}:
+            return
+        if source in {None, ""} and entity.description:
+            entity.metadata["description_source"] = "provided"
+            return
+        entity.description = self._build_auto_description(entity)
+        entity.metadata["description_source"] = "auto"
+
+    def _build_auto_description(self, entity: Entity) -> str:
+        name = entity.canonical_name or (entity.aliases[0] if entity.aliases else entity.id)
+        role = self._entity_role(entity)
+        return f"{name}, {role}."
+
+    def _entity_role(self, entity: Entity) -> str:
+        if entity.entity_type == "person":
+            if self._has_active_relation(
+                subject_entity_id=entity.id,
+                relation_type="family.parent",
+            ) or self._has_active_relation(
+                object_entity_id=entity.id,
+                relation_type="family.child",
+            ):
+                return "family child"
+            if self._has_active_relation(
+                subject_entity_id=entity.id,
+                relation_type="family.child",
+            ) or self._has_active_relation(
+                object_entity_id=entity.id,
+                relation_type="family.parent",
+            ):
+                return "family parent"
+            if self._has_active_relation(
+                subject_entity_id=entity.id,
+                relation_type="family.spouse",
+            ) or self._has_active_relation(
+                object_entity_id=entity.id,
+                relation_type="family.spouse",
+            ):
+                return "family spouse"
+            if self._has_active_relation(
+                object_entity_id=entity.id,
+                relation_prefix="healthcare.",
+            ):
+                return "healthcare provider"
+            return "person"
+        if entity.entity_type == "place":
+            if self._has_active_relation(
+                object_entity_id=entity.id,
+                relation_type="residence.place",
+            ):
+                return "residence place"
+            if self._has_active_relation(
+                object_entity_id=entity.id,
+                relation_type="work.place",
+            ):
+                return "workplace"
+            if self._has_active_relation(
+                object_entity_id=entity.id,
+                relation_type="healthcare.pharmacy",
+            ):
+                return "pharmacy"
+            return "place"
+        if entity.entity_type == "organization":
+            if self._has_active_relation(
+                object_entity_id=entity.id,
+                relation_type="work.organization",
+            ):
+                return "work organization"
+            return "organization"
+        return entity.entity_type or "entity"
+
+    def _has_active_relation(
+        self,
+        *,
+        subject_entity_id: str | None = None,
+        object_entity_id: str | None = None,
+        relation_type: str | None = None,
+        relation_prefix: str | None = None,
+    ) -> bool:
+        sql = ["SELECT 1 FROM knowledge_relations WHERE status = ?"]
+        params: list[Any] = [STATUS_ACTIVE]
+        if subject_entity_id is not None:
+            sql.append("AND subject_entity_id = ?")
+            params.append(subject_entity_id)
+        if object_entity_id is not None:
+            sql.append("AND object_entity_id = ?")
+            params.append(object_entity_id)
+        if relation_type is not None:
+            sql.append("AND relation_type = ?")
+            params.append(relation_type)
+        if relation_prefix is not None:
+            sql.append("AND relation_type LIKE ?")
+            params.append(f"{relation_prefix}%")
+        sql.append("LIMIT 1")
+        return self._conn.execute(" ".join(sql), params).fetchone() is not None
 
     def _iter_property_items(
         self,
@@ -1000,8 +1117,6 @@ class KnowledgeStore:
             e.summary_updated_at,
             e.summary_source_change_id,
             json.dumps(e.properties, ensure_ascii=False),
-            json.dumps(e.notes, ensure_ascii=False),
-            json.dumps(e.narrative_links, ensure_ascii=False),
             json.dumps(e.tags, ensure_ascii=False),
             e.status,
             e.source_turn_id,
@@ -1023,8 +1138,6 @@ class KnowledgeStore:
             summary_updated_at=r["summary_updated_at"],
             summary_source_change_id=r["summary_source_change_id"],
             properties=json.loads(r["properties_json"] or "{}"),
-            notes=json.loads(r["notes_json"] or "[]"),
-            narrative_links=json.loads(r["narrative_links_json"] or "[]"),
             tags=json.loads(r["tags"] or "[]"),
             status=r["status"],
             owner_user_id=r["owner_user_id"],

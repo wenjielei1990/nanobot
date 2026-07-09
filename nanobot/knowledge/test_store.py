@@ -45,6 +45,11 @@ def _table_names(store: KnowledgeStore) -> set[str]:
     return {row["name"] for row in rows}
 
 
+def _table_columns(store: KnowledgeStore, table: str) -> set[str]:
+    rows = store._conn.execute(f"PRAGMA table_info({table})").fetchall()
+    return {row["name"] for row in rows}
+
+
 # --- entities ---------------------------------------------------------------
 
 
@@ -56,6 +61,54 @@ def test_upsert_generates_id_and_get_roundtrips(store):
     got = store.get_entity(e.id)
     assert got.canonical_name == "Home"
     assert "家" in got.aliases
+    assert got.description == "Home, place."
+    assert got.metadata["description_source"] == "auto"
+
+
+def test_entity_schema_omits_deferred_note_fields(store):
+    columns = _table_columns(store, "knowledge_entities")
+    assert "notes_json" not in columns
+    assert "narrative_links_json" not in columns
+
+
+def test_relation_writes_refresh_auto_descriptions(store):
+    _upsert_item(
+        store,
+        "person:parent",
+        "family.child",
+        value_type="entity_ref",
+        object_entity_id="person:child",
+    )
+
+    parent = store.get_entity("person:parent")
+    child = store.get_entity("person:child")
+    assert parent.description == "person:parent, family parent."
+    assert child.description == "person:child, family child."
+
+
+def test_provided_description_is_preserved(store):
+    first = store.upsert_entity(
+        Entity(
+            id="person:p1",
+            entity_type="person",
+            canonical_name="Example Person",
+            description="Manually provided description.",
+        )
+    )
+    assert first.description == "Manually provided description."
+    assert first.metadata["description_source"] == "provided"
+
+    store.upsert_entity(
+        Entity(
+            id="person:p1",
+            entity_type="person",
+            canonical_name="Example Person",
+            aliases=["Example"],
+        )
+    )
+    updated = store.get_entity("person:p1")
+    assert updated.description == "Manually provided description."
+    assert updated.metadata["description_source"] == "provided"
 
 
 def test_search_entities_by_type_and_alias(store):
