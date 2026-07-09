@@ -948,6 +948,94 @@ def knowledge_refresh_cards(
     console.print(table)
 
 
+@knowledge_app.command("doctor")
+def knowledge_doctor(
+    config: str | None = typer.Option(None, "--config", "-c", help="Config file path"),
+    db_path: str | None = typer.Option(
+        None,
+        "--db",
+        help="Knowledge DB path. Defaults to config.knowledge.dbPath.",
+    ),
+    kind: list[str] | None = typer.Option(
+        None,
+        "--kind",
+        help="Only show one issue kind. Can be passed multiple times.",
+    ),
+    include_info: bool = typer.Option(
+        False,
+        "--include-info",
+        help="Include informational checks such as missing generated summaries.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print machine-readable JSON.",
+    ),
+):
+    """Run read-only knowledge store health checks."""
+    import json
+
+    from rich.table import Table
+
+    from nanobot.config.loader import load_config
+    from nanobot.knowledge.doctor import KnowledgeDoctor
+    from nanobot.knowledge.store import KnowledgeStore
+
+    cfg = load_config(Path(config).expanduser() if config else None)
+    if not cfg.knowledge.enabled and db_path is None:
+        console.print("[yellow]Knowledge store is disabled in config.[/yellow]")
+        raise typer.Exit(1)
+
+    path = Path(db_path or cfg.knowledge.db_path).expanduser()
+    if not path.exists():
+        console.print(f"[yellow]Knowledge DB does not exist: {path}[/yellow]")
+        raise typer.Exit(1)
+
+    store = KnowledgeStore(path)
+    try:
+        report = KnowledgeDoctor(store).run(
+            include_info=include_info,
+            kinds=set(kind or []),
+        )
+    finally:
+        store.close()
+
+    if json_output:
+        console.print(json.dumps(report.to_dict(), ensure_ascii=False, indent=2))
+        return
+
+    summary = report.summary
+    console.print(
+        "[cyan]Knowledge Doctor[/cyan]: "
+        f"{summary['total']} issue(s), "
+        f"{summary['error']} error, "
+        f"{summary['warning']} warning, "
+        f"{summary['info']} info"
+    )
+    if not report.issues:
+        console.print("[green]No knowledge health issues found.[/green]")
+        return
+
+    table = Table(show_header=True, header_style="bold cyan")
+    table.add_column("Severity")
+    table.add_column("Kind")
+    table.add_column("Summary")
+    table.add_column("Entities")
+    table.add_column("Facts")
+    table.add_column("Suggestion")
+    for issue in report.issues:
+        suggestion = issue.suggestions[0].summary if issue.suggestions else ""
+        table.add_row(
+            issue.severity,
+            issue.kind,
+            _preview_text(issue.summary, 120),
+            "\n".join(issue.entity_ids[:4]),
+            "\n".join(issue.fact_ids[:4]),
+            _preview_text(suggestion, 100),
+        )
+    console.print(table)
+
+
 _LOGIN_HANDLERS: dict[str, callable] = {}
 
 

@@ -22,6 +22,12 @@ from nanobot.knowledge.card_generator import (
     EntityCardGenerationResult,
     EntityCardGenerator,
 )
+from nanobot.knowledge.doctor import (
+    DoctorIssue,
+    DoctorReport,
+    DoctorSuggestion,
+    KnowledgeDoctor,
+)
 from nanobot.knowledge.models import (
     DEFAULT_NAMESPACE,
     DEFAULT_USER,
@@ -48,6 +54,9 @@ __all__ = [
     "CURATED_PREDICATES",
     "DEFAULT_NAMESPACE",
     "DEFAULT_USER",
+    "DoctorIssue",
+    "DoctorReport",
+    "DoctorSuggestion",
     "Entity",
     "EntityCardResult",
     "EntityCardGenerationResult",
@@ -64,6 +73,7 @@ __all__ = [
     "GraphWriteResult",
     "KnowledgeBackend",
     "KnowledgeChange",
+    "KnowledgeDoctor",
     "KnowledgeStore",
     "KnowledgeSearchCandidate",
     "KnowledgeSearchEngine",
