@@ -45,6 +45,7 @@ class EntityResult:
     canonical_name: str
     aliases: list[str]
     description: str
+    summary: str
     tags: list[str]
     namespace_id: str
     owner_user_id: str
@@ -1292,6 +1293,7 @@ class KnowledgeBackend:
             canonical_name=entity.canonical_name,
             aliases=list(entity.aliases),
             description=entity.description,
+            summary=entity.summary,
             tags=list(entity.tags),
             namespace_id=entity.namespace_id,
             owner_user_id=entity.owner_user_id,

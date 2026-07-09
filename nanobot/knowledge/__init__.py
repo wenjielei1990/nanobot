@@ -17,6 +17,10 @@ from nanobot.knowledge.backend import (
     KnowledgeBackend,
     KnowledgeItemResult,
 )
+from nanobot.knowledge.card_generator import (
+    EntityCardGenerationResult,
+    EntityCardGenerator,
+)
 from nanobot.knowledge.models import (
     DEFAULT_NAMESPACE,
     DEFAULT_USER,
@@ -44,6 +48,8 @@ __all__ = [
     "DEFAULT_USER",
     "Entity",
     "EntityCardResult",
+    "EntityCardGenerationResult",
+    "EntityCardGenerator",
     "EntityPropertyResult",
     "EntityRelationResult",
     "EntityResolver",

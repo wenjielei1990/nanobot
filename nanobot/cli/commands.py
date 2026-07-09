@@ -140,6 +140,14 @@ def _print_agent_response(response: str, render_markdown: bool) -> None:
     console.print()
 
 
+def _preview_text(text: str, limit: int = 120) -> str:
+    """Return a compact one-line preview for CLI tables."""
+    compact = " ".join((text or "").split())
+    if len(compact) <= limit:
+        return compact
+    return compact[: max(limit - 1, 1)].rstrip() + "…"
+
+
 def _is_exit_command(command: str) -> bool:
     """Return True when input should end interactive chat."""
     return command.lower() in EXIT_COMMANDS
@@ -855,6 +863,89 @@ def status():
 
 provider_app = typer.Typer(help="Manage providers")
 app.add_typer(provider_app, name="provider")
+
+knowledge_app = typer.Typer(help="Manage knowledge store")
+app.add_typer(knowledge_app, name="knowledge")
+
+
+@knowledge_app.command("refresh-cards")
+def knowledge_refresh_cards(
+    config: str | None = typer.Option(None, "--config", "-c", help="Config file path"),
+    db_path: str | None = typer.Option(
+        None,
+        "--db",
+        help="Knowledge DB path. Defaults to config.knowledge.dbPath.",
+    ),
+    entity_id: str | None = typer.Option(
+        None,
+        "--entity-id",
+        help="Refresh one entity instead of scanning all active entities.",
+    ),
+    limit: int = typer.Option(200, "--limit", help="Maximum entities to scan."),
+    summary_max_chars: int = typer.Option(
+        800,
+        "--summary-max-chars",
+        help="Maximum generated summary length.",
+    ),
+    write: bool = typer.Option(
+        False,
+        "--write",
+        help="Persist generated descriptions and summaries. Default is dry-run.",
+    ),
+):
+    """Refresh generated entity descriptions and summaries."""
+    from rich.table import Table
+
+    from nanobot.config.loader import load_config
+    from nanobot.knowledge.card_generator import EntityCardGenerator
+    from nanobot.knowledge.store import KnowledgeStore
+
+    cfg = load_config(Path(config).expanduser() if config else None)
+    if not cfg.knowledge.enabled and db_path is None:
+        console.print("[yellow]Knowledge store is disabled in config.[/yellow]")
+        raise typer.Exit(1)
+
+    path = Path(db_path or cfg.knowledge.db_path).expanduser()
+    if not path.exists():
+        console.print(f"[yellow]Knowledge DB does not exist: {path}[/yellow]")
+        raise typer.Exit(1)
+
+    store = KnowledgeStore(path)
+    try:
+        generator = EntityCardGenerator(
+            store,
+            summary_max_chars=summary_max_chars,
+        )
+        results = generator.refresh_all(
+            write=write,
+            entity_id=entity_id,
+            limit=limit,
+        )
+    finally:
+        store.close()
+
+    changed = [result for result in results if result.changed]
+    mode = "write" if write else "dry-run"
+    console.print(
+        f"[cyan]Knowledge card refresh[/cyan] ({mode}): "
+        f"scanned {len(results)}, changed {len(changed)}"
+    )
+    if not changed:
+        return
+
+    table = Table(show_header=True, header_style="bold cyan")
+    table.add_column("Entity")
+    table.add_column("Description")
+    table.add_column("Summary")
+    table.add_column("Status")
+    for result in changed:
+        table.add_row(
+            result.canonical_name or result.entity_id,
+            result.description_after,
+            _preview_text(result.summary_after, 120),
+            "written" if result.written else "pending",
+        )
+    console.print(table)
 
 
 _LOGIN_HANDLERS: dict[str, callable] = {}

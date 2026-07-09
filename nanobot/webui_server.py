@@ -184,6 +184,7 @@ def _serialize_knowledge_entity(entity) -> dict[str, object]:
         "canonical_name": entity.canonical_name,
         "aliases": list(entity.aliases),
         "description": entity.description,
+        "summary": entity.summary,
         "tags": list(entity.tags),
         "status": entity.status,
         "namespace_id": entity.namespace_id,

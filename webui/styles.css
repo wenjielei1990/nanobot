@@ -642,6 +642,41 @@ body {
   white-space: nowrap;
 }
 
+.knowledge-long-text-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 10px;
+}
+
+.knowledge-long-text-block {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px 13px;
+  border: 1px solid rgba(62, 48, 31, 0.1);
+  border-radius: 8px;
+  background: rgba(255, 255, 255, 0.58);
+}
+
+.knowledge-long-text-block h4 {
+  margin: 0;
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.72rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.knowledge-long-text-block p {
+  margin: 0;
+  color: var(--ink);
+  font-size: 0.9rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
 .knowledge-card-section {
   display: flex;
   flex-direction: column;
@@ -742,21 +777,6 @@ body {
 }
 
 .knowledge-card-raw .debug-object {
-  margin-top: 10px;
-}
-
-.knowledge-card-raw-content {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  margin-top: 10px;
-}
-
-.knowledge-card-raw-json {
-  padding-top: 2px;
-}
-
-.knowledge-card-raw-json .debug-object {
   margin-top: 10px;
 }
 
