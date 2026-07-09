@@ -123,8 +123,14 @@ const debugSectionDescriptions = {
 };
 const settingsSectionViewModes = {
   Runtime: "rendered",
+  Doctor: "rendered",
   Config: "rendered",
   "Bootstrap Files": "rendered",
+};
+const settingsSectionOpenStates = {
+  Doctor: false,
+  Predicates: false,
+  Changes: false,
 };
 
 function clampDebugPanelWidth(width) {
@@ -207,6 +213,7 @@ function loadState() {
           activeTraceId: null,
           settingsData: null,
           knowledgeData: null,
+          knowledgeDoctorData: null,
           knowledgeSelection: {
             entityId: null,
             propertyId: null,
@@ -243,6 +250,7 @@ function loadState() {
     activeTraceId: null,
     settingsData: null,
     knowledgeData: null,
+    knowledgeDoctorData: null,
     knowledgeSelection: {
       entityId: null,
       propertyId: null,
@@ -2235,6 +2243,10 @@ function createDebugModeToggle(title) {
 
 function setSettingsSectionViewMode(title, mode) {
   settingsSectionViewModes[title] = mode;
+  if (state.currentView === "inspector" && state.inspectorSection === "knowledge") {
+    renderKnowledgeView();
+    return;
+  }
   renderSettingsView();
 }
 
@@ -2259,16 +2271,22 @@ function createSettingsModeToggle(title) {
   return group;
 }
 
-function createSettingsSection(title, payload, renderedNode) {
+function createSettingsSection(title, payload, renderedNode, { summaryNode = null } = {}) {
   const section = document.createElement("section");
   section.className = "panel settings-panel";
 
   const header = document.createElement("div");
   header.className = "panel-header";
 
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "knowledge-section-title";
   const heading = document.createElement("h2");
   heading.textContent = title;
-  header.appendChild(heading);
+  titleWrap.appendChild(heading);
+  if (summaryNode) {
+    titleWrap.appendChild(summaryNode);
+  }
+  header.appendChild(titleWrap);
   header.appendChild(createSettingsModeToggle(title));
 
   section.appendChild(header);
@@ -2278,6 +2296,57 @@ function createSettingsSection(title, payload, renderedNode) {
     section.appendChild(renderedNode);
   }
   return section;
+}
+
+function stopFoldSummaryToggle(node) {
+  node.addEventListener("pointerdown", (event) => {
+    event.stopPropagation();
+  });
+  node.addEventListener("click", (event) => {
+    event.stopPropagation();
+  });
+}
+
+function createFoldableSettingsSection(
+  title,
+  payload,
+  renderedNode,
+  { className = "", summaryNode = null, actionsNode = null } = {},
+) {
+  const details = document.createElement("details");
+  details.className = `panel settings-panel knowledge-fold-section ${className}`.trim();
+  details.open = Boolean(settingsSectionOpenStates[title]);
+  details.addEventListener("toggle", () => {
+    settingsSectionOpenStates[title] = details.open;
+  });
+
+  const summary = document.createElement("summary");
+  summary.className = "knowledge-fold-summary";
+
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "knowledge-fold-title";
+  const heading = document.createElement("h2");
+  heading.textContent = title;
+  titleWrap.appendChild(heading);
+  if (summaryNode) {
+    titleWrap.appendChild(summaryNode);
+  }
+  summary.appendChild(titleWrap);
+
+  const actions = actionsNode || createSettingsModeToggle(title);
+  const actionWrap = document.createElement("div");
+  actionWrap.className = "knowledge-fold-actions";
+  actionWrap.appendChild(actions);
+  stopFoldSummaryToggle(actionWrap);
+  summary.appendChild(actionWrap);
+  details.appendChild(summary);
+
+  if (settingsSectionViewModes[title] === "raw") {
+    details.appendChild(createDebugJsonBlock(payload));
+  } else {
+    details.appendChild(renderedNode);
+  }
+  return details;
 }
 
 function renderDebugPanel() {
@@ -2457,9 +2526,17 @@ function createKnowledgeTable(columns, rows, emptyText, options = {}) {
   }
 
   const wrap = document.createElement("div");
-  wrap.className = "knowledge-table-wrap";
+  wrap.className = [
+    "knowledge-table-wrap",
+    options.wrapClassName || "",
+    options.stickyFirstColumn ? "knowledge-table-wrap-sticky-first" : "",
+  ].filter(Boolean).join(" ");
   const table = document.createElement("table");
-  table.className = "knowledge-table";
+  table.className = [
+    "knowledge-table",
+    options.tableClassName || "",
+    options.stickyFirstColumn ? "knowledge-table-sticky-first" : "",
+  ].filter(Boolean).join(" ");
 
   const thead = document.createElement("thead");
   const headerRow = document.createElement("tr");
@@ -3012,9 +3089,11 @@ function createKnowledgeRuntimeSection(payload) {
   const summary = document.createElement("summary");
   summary.className = "knowledge-runtime-summary";
 
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "knowledge-section-title knowledge-runtime-title";
   const heading = document.createElement("h2");
   heading.textContent = "Runtime";
-  summary.appendChild(heading);
+  titleWrap.appendChild(heading);
 
   const badges = document.createElement("div");
   badges.className = "knowledge-runtime-badges";
@@ -3023,6 +3102,7 @@ function createKnowledgeRuntimeSection(payload) {
     ["properties", counts.properties ?? 0],
     ["relations", counts.relations ?? 0],
     ["cards", counts.entity_cards ?? 0],
+    ["predicates", counts.predicates ?? 0],
     ["changes", counts.changes ?? 0],
   ]) {
     const badge = document.createElement("span");
@@ -3030,7 +3110,8 @@ function createKnowledgeRuntimeSection(payload) {
     badge.textContent = `${label} ${value}`;
     badges.appendChild(badge);
   }
-  summary.appendChild(badges);
+  titleWrap.appendChild(badges);
+  summary.appendChild(titleWrap);
   details.appendChild(summary);
 
   const runtimePayload = {
@@ -3045,6 +3126,199 @@ function createKnowledgeRuntimeSection(payload) {
   details.appendChild(body);
 
   return details;
+}
+
+function createKnowledgeBadge(label, value, className = "") {
+  const badge = document.createElement("span");
+  badge.className = `knowledge-runtime-badge knowledge-doctor-badge ${className}`.trim();
+  badge.textContent = `${label} ${value ?? 0}`;
+  return badge;
+}
+
+function createKnowledgeDoctorSummaryBadges(payload) {
+  if (!payload?.report_exists || !payload.report) {
+    return null;
+  }
+  const summary = payload?.report?.summary || {};
+  const badges = document.createElement("div");
+  badges.className = "knowledge-runtime-badges knowledge-doctor-summary-badges";
+  badges.appendChild(createKnowledgeBadge("total", summary.total, "total"));
+  badges.appendChild(createKnowledgeBadge("errors", summary.error, "error"));
+  badges.appendChild(createKnowledgeBadge("warnings", summary.warning, "warning"));
+  badges.appendChild(createKnowledgeBadge("info", summary.info, "info"));
+  return badges;
+}
+
+function createKnowledgeDoctorControls(reportPayload) {
+  const controls = document.createElement("div");
+  controls.className = "knowledge-doctor-controls";
+
+  const includeInfoLabel = document.createElement("label");
+  includeInfoLabel.className = "pref-inline";
+  const includeInfo = document.createElement("input");
+  includeInfo.type = "checkbox";
+  includeInfo.checked = Boolean(reportPayload?.report?.include_info);
+  includeInfoLabel.appendChild(includeInfo);
+  const includeInfoText = document.createElement("span");
+  includeInfoText.textContent = "Include info checks";
+  includeInfoLabel.appendChild(includeInfoText);
+  controls.appendChild(includeInfoLabel);
+
+  const runButton = document.createElement("button");
+  runButton.type = "button";
+  runButton.className = "button button-primary";
+  runButton.textContent = "Run Doctor";
+  runButton.addEventListener("click", () => {
+    runKnowledgeDoctor({ includeInfo: includeInfo.checked }).catch((error) => {
+      setKnowledgeStatus("disconnected", error.message || "Failed to run doctor.");
+    });
+  });
+  controls.appendChild(runButton);
+
+  return controls;
+}
+
+function createKnowledgeDoctorIssue(issue) {
+  const severity = issue?.severity || "info";
+  const details = document.createElement("details");
+  details.className = `knowledge-doctor-issue ${severity}`;
+
+  const summary = document.createElement("summary");
+  summary.className = "knowledge-doctor-issue-summary";
+
+  const titleWrap = document.createElement("div");
+  titleWrap.className = "knowledge-doctor-issue-title";
+  const titleLine = document.createElement("div");
+  titleLine.className = "knowledge-doctor-issue-title-line";
+  const severityBadge = document.createElement("span");
+  severityBadge.className = `knowledge-doctor-severity ${severity}`;
+  severityBadge.textContent = severity;
+  titleLine.appendChild(severityBadge);
+  const title = document.createElement("strong");
+  title.textContent = issue?.title || issue?.kind || "Knowledge issue";
+  titleLine.appendChild(title);
+  titleWrap.appendChild(titleLine);
+
+  const description = document.createElement("p");
+  description.textContent = issue?.summary || "";
+  titleWrap.appendChild(description);
+  summary.appendChild(titleWrap);
+
+  const meta = document.createElement("div");
+  meta.className = "knowledge-doctor-issue-meta";
+  for (const [label, values] of [
+    ["kind", issue?.kind],
+    ["entities", Array.isArray(issue?.entity_ids) ? issue.entity_ids.length : 0],
+    ["facts", Array.isArray(issue?.fact_ids) ? issue.fact_ids.length : 0],
+  ]) {
+    const item = document.createElement("span");
+    item.textContent = `${label}: ${values ?? "-"}`;
+    meta.appendChild(item);
+  }
+  summary.appendChild(meta);
+  details.appendChild(summary);
+
+  const body = document.createElement("div");
+  body.className = "knowledge-doctor-issue-body";
+  body.appendChild(renderDebugObject(
+    {
+      issue_id: issue?.issue_id || "",
+      kind: issue?.kind || "",
+      entity_ids: issue?.entity_ids || [],
+      fact_ids: issue?.fact_ids || [],
+      evidence: issue?.evidence || {},
+      suggestions: issue?.suggestions || [],
+    },
+    0,
+    { collapsibleTopLevelFields: true },
+  ));
+  details.appendChild(body);
+
+  return details;
+}
+
+function createKnowledgeDoctorBody(payload) {
+  const body = document.createElement("div");
+  body.className = "knowledge-doctor-body";
+
+  if (!payload) {
+    const empty = document.createElement("p");
+    empty.className = "settings-empty";
+    empty.textContent = "Doctor report not loaded yet.";
+    body.appendChild(empty);
+    return body;
+  }
+
+  if (payload.error) {
+    const empty = document.createElement("p");
+    empty.className = "settings-empty";
+    empty.textContent = payload.error;
+    body.appendChild(empty);
+    return body;
+  }
+
+  if (!payload.enabled) {
+    const empty = document.createElement("p");
+    empty.className = "settings-empty";
+    empty.textContent = "Knowledge store is disabled in config.";
+    body.appendChild(empty);
+    return body;
+  }
+
+  const report = payload.report;
+  if (!payload.report_exists || !report) {
+    const empty = document.createElement("p");
+    empty.className = "settings-empty";
+    empty.textContent = "No persisted doctor report yet. Run Doctor to generate one.";
+    body.appendChild(empty);
+    return body;
+  }
+
+  const meta = document.createElement("div");
+  meta.className = "knowledge-doctor-report-meta";
+  const generated = document.createElement("p");
+  generated.textContent = `Generated: ${report.generated_at || "-"}`;
+  meta.appendChild(generated);
+  const reportPath = document.createElement("p");
+  reportPath.textContent = `Report: ${report.report_path || payload.latest_path || "-"}`;
+  meta.appendChild(reportPath);
+  body.appendChild(meta);
+
+  const issues = Array.isArray(report.issues) ? report.issues : [];
+  if (!issues.length) {
+    const empty = document.createElement("p");
+    empty.className = "settings-empty";
+    empty.textContent = "No doctor issues in the latest report.";
+    body.appendChild(empty);
+    return body;
+  }
+
+  const list = document.createElement("div");
+  list.className = "knowledge-doctor-issue-list";
+  for (const issue of issues) {
+    list.appendChild(createKnowledgeDoctorIssue(issue));
+  }
+  body.appendChild(list);
+  return body;
+}
+
+function createKnowledgeDoctorSection(payload) {
+  const badges = createKnowledgeDoctorSummaryBadges(payload);
+
+  const actions = document.createElement("div");
+  actions.className = "knowledge-doctor-header-actions";
+  actions.appendChild(createKnowledgeDoctorControls(payload));
+  actions.appendChild(createSettingsModeToggle("Doctor"));
+  return createFoldableSettingsSection(
+    "Doctor",
+    payload || {},
+    createKnowledgeDoctorBody(payload),
+    {
+      className: "knowledge-doctor-section",
+      summaryNode: badges,
+      actionsNode: actions,
+    },
+  );
 }
 
 function renderInspectorTabs() {
@@ -3093,6 +3367,7 @@ function renderKnowledgeView() {
 
   const relations = Array.isArray(payload.relations) ? payload.relations : [];
   const entityCards = Array.isArray(payload.entity_cards) ? payload.entity_cards : [];
+  const predicates = Array.isArray(payload.predicates) ? payload.predicates : [];
   const changes = Array.isArray(payload.changes) ? payload.changes : [];
   let selectedRelation = findSelectedKnowledgeItem("relation", relations);
   let selectedCard = findSelectedKnowledgeItem("card", entityCards);
@@ -3111,6 +3386,9 @@ function renderKnowledgeView() {
   }
 
   elements.knowledgeContent.appendChild(createKnowledgeRuntimeSection(payload));
+  elements.knowledgeContent.appendChild(
+    createKnowledgeDoctorSection(state.knowledgeDoctorData),
+  );
 
   const entityCardColumns = [
     {
@@ -3154,6 +3432,11 @@ function renderKnowledgeView() {
       render: (row) => row.counts?.incoming_relations ?? 0,
     },
   ];
+  const entityCardsBadge = document.createElement("div");
+  entityCardsBadge.className = "knowledge-runtime-badges";
+  entityCardsBadge.appendChild(
+    createKnowledgeBadge("entities", entityCards.length, "total"),
+  );
   elements.knowledgeContent.appendChild(
     createSettingsSection(
       "Entity Cards",
@@ -3171,6 +3454,7 @@ function renderKnowledgeView() {
           },
         ),
       ),
+      { summaryNode: entityCardsBadge },
     ),
   );
 
@@ -3194,6 +3478,11 @@ function renderKnowledgeView() {
     { key: "source_turn_id", label: "Source Turn" },
     { key: "updated_at", label: "Updated" },
   ];
+  const relationsBadge = document.createElement("div");
+  relationsBadge.className = "knowledge-runtime-badges";
+  relationsBadge.appendChild(
+    createKnowledgeBadge("relations", relations.length, "total"),
+  );
   elements.knowledgeContent.appendChild(
     createSettingsSection(
       "Relations",
@@ -3211,6 +3500,55 @@ function renderKnowledgeView() {
           },
         ),
       ),
+      { summaryNode: relationsBadge },
+    ),
+  );
+
+  const predicateColumns = [
+    { key: "predicate", label: "Predicate" },
+    { key: "tier", label: "Tier" },
+    { key: "value_type", label: "Value Type" },
+    { key: "cardinality", label: "Cardinality" },
+    { key: "default_sensitivity", label: "Sensitivity" },
+    {
+      key: "subject_types",
+      label: "Subject Types",
+      render: (row) => (Array.isArray(row.subject_types) ? row.subject_types.join(", ") : ""),
+    },
+    { key: "object_type", label: "Object Type" },
+    { key: "inverse_predicate", label: "Inverse" },
+    {
+      key: "auto_inverse",
+      label: "Auto Inverse",
+      render: (row) => (row.auto_inverse ? "true" : "false"),
+    },
+    {
+      key: "aliases",
+      label: "Aliases",
+      render: (row) => (Array.isArray(row.aliases) ? row.aliases.join(", ") : ""),
+    },
+    { key: "description", label: "Description" },
+  ];
+  const predicatesBadge = document.createElement("div");
+  predicatesBadge.className = "knowledge-runtime-badges";
+  predicatesBadge.appendChild(
+    createKnowledgeBadge("predicates", predicates.length, "total"),
+  );
+  elements.knowledgeContent.appendChild(
+    createFoldableSettingsSection(
+      "Predicates",
+      predicates,
+      createKnowledgeTable(
+        predicateColumns,
+        predicates,
+        "No predicates found.",
+        {
+          wrapClassName: "knowledge-table-wrap-predicates",
+          tableClassName: "knowledge-table-predicates",
+          stickyFirstColumn: true,
+        },
+      ),
+      { summaryNode: predicatesBadge },
     ),
   );
 
@@ -3224,8 +3562,11 @@ function renderKnowledgeView() {
     { key: "source_turn_id", label: "Source Turn" },
     { key: "created_at", label: "Created" },
   ];
+  const changesBadge = document.createElement("div");
+  changesBadge.className = "knowledge-runtime-badges";
+  changesBadge.appendChild(createKnowledgeBadge("changes", changes.length, "total"));
   elements.knowledgeContent.appendChild(
-    createSettingsSection(
+    createFoldableSettingsSection(
       "Changes",
       changes,
       createKnowledgeSectionBody(
@@ -3236,6 +3577,7 @@ function renderKnowledgeView() {
           onSelect: (row) => setKnowledgeSelection("change", row.change_id),
         }),
       ),
+      { summaryNode: changesBadge },
     ),
   );
 }
@@ -3278,13 +3620,48 @@ async function loadKnowledge() {
       throw new Error(`Failed to load knowledge (${response.status})`);
     }
     state.knowledgeData = await response.json();
+    try {
+      const doctorResponse = await fetch("/debug/knowledge/doctor/report", {
+        method: "GET",
+        headers: { Accept: "application/json" },
+        cache: "no-store",
+      });
+      if (!doctorResponse.ok) {
+        throw new Error(`Failed to load doctor report (${doctorResponse.status})`);
+      }
+      state.knowledgeDoctorData = await doctorResponse.json();
+    } catch (doctorError) {
+      state.knowledgeDoctorData = {
+        error: doctorError.message || "Failed to load doctor report.",
+      };
+    }
     setKnowledgeStatus("connected", "Loaded");
     renderKnowledgeView();
   } catch (error) {
     state.knowledgeData = null;
+    state.knowledgeDoctorData = null;
     setKnowledgeStatus("disconnected", error.message || "Failed to load knowledge.");
     renderKnowledgeView();
   }
+}
+
+async function runKnowledgeDoctor({ includeInfo = false } = {}) {
+  setKnowledgeStatus("connecting", "Running doctor...");
+  const response = await fetch("/debug/knowledge/doctor/run", {
+    method: "POST",
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json",
+    },
+    cache: "no-store",
+    body: JSON.stringify({ include_info: includeInfo }),
+  });
+  if (!response.ok) {
+    throw new Error(`Failed to run doctor (${response.status})`);
+  }
+  state.knowledgeDoctorData = await response.json();
+  setKnowledgeStatus("connected", "Doctor report generated");
+  renderKnowledgeView();
 }
 
 async function openSettingsView() {

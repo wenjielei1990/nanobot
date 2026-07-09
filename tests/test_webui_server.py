@@ -11,6 +11,7 @@ from nanobot.core.turn_compression_trace import TurnCompressionTrace
 from nanobot.core.turn_compression_trace_store import TurnCompressionTraceStore
 from nanobot.core.turn_trace import TurnTrace
 from nanobot.knowledge.backend import KnowledgeBackend
+from nanobot.knowledge.models import Entity
 from nanobot.knowledge.store import KnowledgeStore
 from nanobot.webui_server import (
     MAX_UPLOAD_BYTES,
@@ -19,11 +20,13 @@ from nanobot.webui_server import (
     hard_delete_knowledge_item_payload,
     load_compression_trace_detail_payload,
     load_compression_traces_payload,
+    load_knowledge_doctor_report_payload,
     load_knowledge_payload,
     load_session_payload,
     load_sessions_payload,
     load_settings_payload,
     load_traces_payload,
+    run_knowledge_doctor_payload,
     stage_upload,
 )
 
@@ -198,6 +201,7 @@ def test_load_knowledge_payload_returns_entities_and_public_properties(tmp_path:
     store = KnowledgeStore(db_path)
     try:
         backend = KnowledgeBackend(store)
+        store.ensure_learned_predicate("favorite_snack")
         result = backend.remember_graph(
             entities=[{"ref": "home", "type": "place", "name": "Home"}],
             properties=[
@@ -215,8 +219,14 @@ def test_load_knowledge_payload_returns_entities_and_public_properties(tmp_path:
     assert payload["db_path"] == str(db_path)
     assert payload["counts"]["entities"] == 1
     assert payload["counts"]["entity_cards"] == 1
+    assert payload["counts"]["predicates"] > 0
     assert payload["counts"]["changes"] == 2
     assert payload["entities"][0]["canonical_name"] == "Home"
+    predicates = {item["predicate"]: item for item in payload["predicates"]}
+    assert predicates["address.city"]["tier"] == "curated"
+    assert predicates["address.city"]["value_type"] == "address"
+    assert predicates["address.city"]["default_sensitivity"] == "normal"
+    assert predicates["favorite_snack"]["tier"] == "learned"
     assert [item["key"] for item in payload["properties"]] == ["address.city"]
     assert [
         item["key"] for item in payload["entity_cards"][0]["properties"]
@@ -386,11 +396,92 @@ def test_load_knowledge_payload_does_not_create_missing_database(
         "properties": 0,
         "relations": 0,
         "entity_cards": 0,
+        "predicates": 0,
         "changes": 0,
     }
     assert payload["entity_cards"] == []
     assert payload["changes"] == []
     assert not db_path.exists()
+
+
+def test_load_knowledge_doctor_report_payload_does_not_run_doctor(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "config.json"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db_path = tmp_path / "missing-knowledge.db"
+    config_path.write_text(
+        json.dumps(
+            {
+                "agents": {"defaults": {"workspace": str(workspace)}},
+                "knowledge": {"enabled": True, "dbPath": str(db_path)},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    payload = load_knowledge_doctor_report_payload(config_path=config_path)
+
+    assert payload["enabled"] is True
+    assert payload["db_exists"] is False
+    assert payload["report_exists"] is False
+    assert payload["report"] is None
+    assert not db_path.exists()
+
+
+def test_run_knowledge_doctor_payload_persists_latest_report(tmp_path: Path) -> None:
+    config_path = tmp_path / "config.json"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db_path = tmp_path / "knowledge.db"
+    config_path.write_text(
+        json.dumps(
+            {
+                "agents": {"defaults": {"workspace": str(workspace)}},
+                "knowledge": {"enabled": True, "dbPath": str(db_path)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = KnowledgeStore(db_path)
+    try:
+        store.upsert_entity(
+            Entity(
+                id="person:one",
+                entity_type="person",
+                canonical_name="Example Person",
+                aliases=["Example Person"],
+            )
+        )
+        store.upsert_entity(
+            Entity(
+                id="person:two",
+                entity_type="person",
+                canonical_name="Example Person",
+                aliases=["Example Person"],
+            )
+        )
+    finally:
+        store.close()
+
+    payload = run_knowledge_doctor_payload(
+        config_path=config_path,
+        include_info=True,
+    )
+    report_payload = load_knowledge_doctor_report_payload(config_path=config_path)
+
+    assert payload["report_exists"] is True
+    assert payload["report"]["summary"]["warning"] >= 1
+    assert payload["report"]["include_info"] is True
+    assert any(
+        issue["kind"] == "duplicate_entity_candidate"
+        for issue in payload["report"]["issues"]
+    )
+    assert Path(payload["latest_path"]).exists()
+    assert Path(payload["report"]["report_path"]).exists()
+    assert report_payload["report_exists"] is True
+    assert report_payload["report"]["generated_at"] == payload["report"]["generated_at"]
 
 
 def test_hard_delete_knowledge_entity_payload_cascades_attached_items(
@@ -443,6 +534,7 @@ def test_hard_delete_knowledge_entity_payload_cascades_attached_items(
     assert payload["counts"]["properties"] == 1
     assert payload["counts"]["relations"] == 0
     assert payload["counts"]["entity_cards"] == 1
+    assert payload["counts"]["predicates"] > 0
     assert payload["counts"]["changes"] >= 1
     assert [item["key"] for item in payload["properties"]] == ["account.user_id"]
 
@@ -484,13 +576,12 @@ def test_hard_delete_knowledge_item_payload_removes_one_property(
     payload = load_knowledge_payload(config_path=config_path, include_sensitive=True)
 
     assert result["deleted"] is True
-    assert payload["counts"] == {
-        "entities": 1,
-        "properties": 0,
-        "relations": 0,
-        "entity_cards": 1,
-        "changes": 0,
-    }
+    assert payload["counts"]["entities"] == 1
+    assert payload["counts"]["properties"] == 0
+    assert payload["counts"]["relations"] == 0
+    assert payload["counts"]["entity_cards"] == 1
+    assert payload["counts"]["predicates"] > 0
+    assert payload["counts"]["changes"] == 0
 
 
 def test_load_sessions_payload_lists_sessions(tmp_path: Path) -> None:

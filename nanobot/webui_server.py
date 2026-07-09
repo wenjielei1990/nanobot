@@ -260,6 +260,28 @@ def _serialize_knowledge_relation(item, entity_by_id: dict[str, object]) -> dict
     }
 
 
+def _serialize_knowledge_predicate(predicate) -> dict[str, object]:
+    """Render a predicate registry row for the local debug UI."""
+    return {
+        "predicate": predicate.predicate,
+        "namespace_id": predicate.namespace_id,
+        "tier": predicate.tier,
+        "owner_user_id": predicate.owner_user_id,
+        "value_type": predicate.value_type,
+        "cardinality": predicate.cardinality,
+        "default_sensitivity": predicate.default_sensitivity,
+        "object_type": predicate.object_type,
+        "subject_types": list(predicate.subject_types),
+        "values": list(predicate.values),
+        "aliases": list(predicate.aliases),
+        "description": predicate.description,
+        "inverse_predicate": predicate.inverse_predicate,
+        "auto_inverse": predicate.auto_inverse,
+        "created_at": predicate.created_at,
+        "source_turn_id": predicate.source_turn_id,
+    }
+
+
 def _knowledge_change_snapshot(snapshot, *, include_sensitive: bool) -> object:
     """Render a changelog snapshot, redacting sensitive values by default."""
     if not isinstance(snapshot, dict):
@@ -308,6 +330,140 @@ def _knowledge_debug_time_key(item) -> tuple[str, str, str]:
     )
 
 
+def _knowledge_doctor_dir(workspace: Path) -> Path:
+    return workspace / "knowledge-doctor"
+
+
+def _knowledge_doctor_latest_path(workspace: Path) -> Path:
+    return _knowledge_doctor_dir(workspace) / "latest.json"
+
+
+def _knowledge_doctor_report_path(workspace: Path, generated_at: str) -> Path:
+    safe_timestamp = (
+        generated_at.replace(":", "").replace("+", "-").replace(".", "-")
+    )
+    return _knowledge_doctor_dir(workspace) / "reports" / f"{safe_timestamp}.json"
+
+
+def _write_json_atomic(path: Path, payload: dict[str, object]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp_path = path.with_suffix(f"{path.suffix}.tmp")
+    tmp_path.write_text(
+        json.dumps(payload, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    tmp_path.replace(path)
+
+
+def _load_json_object(path: Path) -> dict[str, object] | None:
+    if not path.exists():
+        return None
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
+
+
+def load_knowledge_doctor_report_payload(
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+) -> dict[str, object]:
+    """Load the latest persisted Knowledge Doctor report without running checks."""
+    resolved_config_path = (config_path or get_config_path()).expanduser().resolve()
+    config = load_config(resolved_config_path)
+    workspace = (workspace_path or config.workspace_path).expanduser().resolve()
+    knowledge_config = config.knowledge
+    db_path = Path(knowledge_config.db_path).expanduser()
+    latest_path = _knowledge_doctor_latest_path(workspace)
+    report = _load_json_object(latest_path)
+
+    return {
+        "enabled": knowledge_config.enabled,
+        "db_path": str(db_path),
+        "db_exists": db_path.exists(),
+        "workspace_path": str(workspace),
+        "latest_path": str(latest_path),
+        "report_exists": report is not None,
+        "report": report,
+    }
+
+
+def run_knowledge_doctor_payload(
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+    include_info: bool = False,
+    kinds: list[str] | None = None,
+) -> dict[str, object]:
+    """Run Knowledge Doctor, persist a report artifact, and return it."""
+    resolved_config_path = (config_path or get_config_path()).expanduser().resolve()
+    config = load_config(resolved_config_path)
+    workspace = (workspace_path or config.workspace_path).expanduser().resolve()
+    knowledge_config = config.knowledge
+    db_path = Path(knowledge_config.db_path).expanduser()
+    latest_path = _knowledge_doctor_latest_path(workspace)
+
+    if not knowledge_config.enabled:
+        return {
+            "enabled": False,
+            "db_path": str(db_path),
+            "db_exists": db_path.exists(),
+            "workspace_path": str(workspace),
+            "latest_path": str(latest_path),
+            "report_exists": False,
+            "report": None,
+        }
+    if not db_path.exists():
+        return {
+            "enabled": True,
+            "db_path": str(db_path),
+            "db_exists": False,
+            "workspace_path": str(workspace),
+            "latest_path": str(latest_path),
+            "report_exists": False,
+            "report": None,
+        }
+
+    from nanobot.knowledge.doctor import KnowledgeDoctor
+    from nanobot.knowledge.store import KnowledgeStore
+
+    kind_filter = [str(kind).strip() for kind in (kinds or []) if str(kind).strip()]
+    store = KnowledgeStore(db_path)
+    try:
+        report = KnowledgeDoctor(store).run(
+            include_info=include_info,
+            kinds=set(kind_filter),
+        )
+    finally:
+        store.close()
+
+    generated_at = datetime.now().astimezone().isoformat()
+    report_payload: dict[str, object] = {
+        "generated_at": generated_at,
+        "db_path": str(db_path),
+        "include_info": include_info,
+        "kinds": kind_filter,
+        "summary": report.summary,
+        "issues": [issue.to_dict() for issue in report.issues],
+    }
+    report_path = _knowledge_doctor_report_path(workspace, generated_at)
+    report_payload["report_path"] = str(report_path)
+    _write_json_atomic(report_path, report_payload)
+    _write_json_atomic(latest_path, report_payload)
+
+    return {
+        "enabled": True,
+        "db_path": str(db_path),
+        "db_exists": True,
+        "workspace_path": str(workspace),
+        "latest_path": str(latest_path),
+        "report_exists": True,
+        "report": report_payload,
+    }
+
+
 def load_knowledge_payload(
     *,
     config_path: Path | None = None,
@@ -333,12 +489,14 @@ def load_knowledge_payload(
             "properties": [],
             "relations": [],
             "entity_cards": [],
+            "predicates": [],
             "changes": [],
             "counts": {
                 "entities": 0,
                 "properties": 0,
                 "relations": 0,
                 "entity_cards": 0,
+                "predicates": 0,
                 "changes": 0,
             },
         }
@@ -358,12 +516,14 @@ def load_knowledge_payload(
             "properties": [],
             "relations": [],
             "entity_cards": [],
+            "predicates": [],
             "changes": [],
             "counts": {
                 "entities": 0,
                 "properties": 0,
                 "relations": 0,
                 "entity_cards": 0,
+                "predicates": 0,
                 "changes": 0,
             },
         }
@@ -397,6 +557,10 @@ def load_knowledge_payload(
             include_sensitive=include_sensitive,
             limit=max(limit, 1),
         )
+        predicates = store.list_predicates(
+            include_learned=True,
+            limit=max(limit, 1),
+        )
         changes = store.list_changes(limit=max(limit, 1))
         return {
             "enabled": True,
@@ -414,6 +578,10 @@ def load_knowledge_payload(
                 for item in relations
             ],
             "entity_cards": [card.to_dict() for card in entity_cards],
+            "predicates": [
+                _serialize_knowledge_predicate(predicate)
+                for predicate in predicates
+            ],
             "changes": [
                 _serialize_knowledge_change(
                     change,
@@ -426,6 +594,7 @@ def load_knowledge_payload(
                 "properties": len(properties),
                 "relations": len(relations),
                 "entity_cards": len(entity_cards),
+                "predicates": len(predicates),
                 "changes": len(changes),
             },
         }
@@ -966,6 +1135,20 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
             return
         self._send_json(HTTPStatus.OK, result)
 
+    def _handle_run_knowledge_doctor(self) -> None:
+        payload = self._read_json_body()
+        if payload is None:
+            return
+        kinds = payload.get("kinds")
+        if kinds is not None and not isinstance(kinds, list):
+            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "kinds must be a list"})
+            return
+        result = run_knowledge_doctor_payload(
+            include_info=bool(payload.get("include_info")),
+            kinds=[str(item) for item in kinds] if isinstance(kinds, list) else None,
+        )
+        self._send_json(HTTPStatus.OK, result)
+
     def do_POST(self) -> None:  # noqa: N802
         parsed = urlparse(self.path)
         if parsed.path == "/voice/transcribe":
@@ -979,6 +1162,9 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/debug/knowledge/delete_item":
             self._handle_delete_knowledge_item()
+            return
+        if parsed.path == "/debug/knowledge/doctor/run":
+            self._handle_run_knowledge_doctor()
             return
         if parsed.path != "/debug/upload":
             self.send_error(HTTPStatus.NOT_FOUND, "Unknown endpoint")
@@ -1095,6 +1281,9 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
                 HTTPStatus.OK,
                 load_knowledge_payload(include_sensitive=include_sensitive),
             )
+            return
+        if parsed.path == "/debug/knowledge/doctor/report":
+            self._send_json(HTTPStatus.OK, load_knowledge_doctor_report_payload())
             return
         if parsed.path == "/debug/turn_traces":
             query = parse_qs(parsed.query)
