@@ -21,8 +21,8 @@ if TYPE_CHECKING:
     from nanobot.agent.memstore_memory_backend import ChatTurnEntry
 
 _COMPRESS_SYSTEM_PROMPT = """\
-You are a memory extraction agent. Extract concise facts worth remembering \
-long-term from the [Target conversation] section below.
+You are a memory extraction agent. Extract concise diary-style memories worth \
+remembering long-term from the [Target conversation] section below.
 
 Rules:
 - Only extract from [Target conversation]; all other sections are context only.
@@ -30,19 +30,26 @@ Rules:
 - Temporal order: context sections occurred before [Target conversation]; \
 [Previous turns] strictly precede it with no overlap. \
 Within each section, items are in chronological order (earliest first).
-- Each fact must be a standalone sentence or two — no pronouns without referents.
-- Focus on decisions, preferences, facts, and important context.
+- Each memory must be a standalone sentence or two — no pronouns without referents.
+- Treat memory as a diary/work log: focus on what happened, what was decided, \
+why it happened, open threads, and soft context that helps future continuity.
+- Structured personal/household facts belong in Knowledge Store, not memory. \
+If a tool summary says `remember_graph` wrote those facts, do not repeat the \
+specific fact values as memory; Knowledge Store is the source of truth. A small \
+high-level diary note is fine only when it adds context beyond the stored facts.
 - Skip small talk and transient details.
 - Do not extract current-state facts that quickly become stale, such as:
   current weather, current temperature, current traffic, current time/date, or
   "the user asked about the weather/time".
 - Do not extract tool/process notes such as "the assistant can use the weather
   skill" or "the assistant called a tool".
-- Good examples to keep: user preferences, durable personal facts, decisions,
-  project plans, recurring routines, and stable requirements.
+- Good examples to keep: decisions and rationale, active project plans, recurring
+  routines that are not cleanly structured facts, unresolved follow-up threads,
+  and soft interaction context.
 - Bad examples to skip: "Example City is currently sunny and 66°F", "It is now
   2:50 PM", "The user requested the weather for Example City", "The assistant
-  can use the weather skill".
+  can use the weather skill", "The user's child was born on 2026-09-18" when a
+  `remember_graph` summary shows that birth date was written to Knowledge Store.
 - USER (voice/STT) means the user's message was transcribed from speech and \
 may contain recognition errors; infer intent from context when extracting facts.
 - If [Subsequent turns] are present, check them before finalising each fact: \

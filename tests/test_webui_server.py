@@ -733,6 +733,8 @@ def test_load_memory_payload_returns_memory_lineage(tmp_path: Path) -> None:
     )
     compression = payload["compression_runs"][0]
     assert compression["compression_id"] == "cmp-memory"
+    assert compression["has_trace"] is True
+    assert compression["trace_status"] == "available"
     assert (
         compression["target_preview"]
         == "user: I prefer short morning briefings. / assistant: Got it."
@@ -740,6 +742,154 @@ def test_load_memory_payload_returns_memory_lineage(tmp_path: Path) -> None:
     assert compression["produced_preview"] == "item-0 / item-1"
     assert compression["filtered_item_count"] == 1
     assert compression["filtered_preview"] == "Current weather is sunny."
+    assert compression["prev_turns"][0]["source_item_id"] == "s0"
+    assert compression["target_turns"][0]["source_item_id"] == "s1"
+    assert compression["lookahead_turns"][0]["source_item_id"] == "s2"
+    assert compression["l2_context"][0]["text"] == "Previous memory"
+    assert compression["prompt_messages"][0]["content"] == "compress system prompt"
+    assert compression["raw_llm_output"] == '[{"text": "item-0"}]'
+
+
+def test_load_memory_payload_defaults_to_latest_session(tmp_path: Path) -> None:
+    store, config_path, workspace = _make_store(tmp_path)
+    old_session_id = _add_session(
+        store,
+        "ws:old",
+        [[{"role": "user", "content": "old session"}]],
+    )
+    old_source = store.list_source_items(
+        user_id="local",
+        session_id=old_session_id,
+        limit=1,
+        order="desc",
+    )[0]
+    store.add_memory_items(
+        items=[
+            StoreMemoryItem(
+                user_id="local",
+                session_id=old_session_id,
+                source_item_id=old_source.id,
+                memory_kind="conversation",
+                memory_level="L2",
+                text="Old session memory.",
+            )
+        ]
+    )
+
+    latest_session_id = _add_session(
+        store,
+        "ws:latest",
+        [[{"role": "user", "content": "latest session"}]],
+    )
+    latest_source = store.list_source_items(
+        user_id="local",
+        session_id=latest_session_id,
+        limit=1,
+        order="desc",
+    )[0]
+    store.add_memory_items(
+        items=[
+            StoreMemoryItem(
+                user_id="local",
+                session_id=latest_session_id,
+                source_item_id=latest_source.id,
+                memory_kind="conversation",
+                memory_level="L2",
+                text="Latest session memory.",
+            )
+        ]
+    )
+    store.add_memory_items(
+        items=[
+            StoreMemoryItem(
+                user_id="local",
+                session_id="ws:latest",
+                source_item_id=latest_source.id,
+                memory_kind="conversation",
+                memory_level="L2",
+                text="Legacy latest session-key memory.",
+            )
+        ]
+    )
+
+    payload = load_memory_payload(config_path=config_path, workspace_path=workspace)
+
+    assert payload["default_session_key"] == "ws:latest"
+    assert payload["selected_session_key"] == "ws:latest"
+    assert payload["session_scope"] == "session"
+    assert {item["text"] for item in payload["memory_items"]} == {
+        "Latest session memory.",
+        "Legacy latest session-key memory.",
+    }
+    assert [item["session_key"] for item in payload["source_items"]] == ["ws:latest"]
+
+
+def test_load_memory_payload_can_load_all_sessions(tmp_path: Path) -> None:
+    store, config_path, workspace = _make_store(tmp_path)
+    for session_key in ("ws:one", "ws:two"):
+        session_id = _add_session(
+            store,
+            session_key,
+            [[{"role": "user", "content": f"{session_key} source"}]],
+        )
+        source = store.list_source_items(
+            user_id="local",
+            session_id=session_id,
+            limit=1,
+            order="desc",
+        )[0]
+        store.add_memory_items(
+            items=[
+                StoreMemoryItem(
+                    user_id="local",
+                    session_id=session_id,
+                    source_item_id=source.id,
+                    memory_kind="conversation",
+                    memory_level="L2",
+                    text=f"{session_key} memory.",
+                )
+            ]
+        )
+
+    payload = load_memory_payload(
+        config_path=config_path,
+        workspace_path=workspace,
+        session_key="all",
+    )
+
+    assert payload["selected_session_key"] == "all"
+    assert payload["session_scope"] == "all"
+    assert {item["session_key"] for item in payload["memory_items"]} == {
+        "ws:one",
+        "ws:two",
+    }
+    assert {item["session_key"] for item in payload["source_items"]} == {
+        "ws:one",
+        "ws:two",
+    }
+
+
+def test_load_memory_payload_handles_missing_compression_trace_detail(
+    tmp_path: Path,
+) -> None:
+    store, config_path, workspace = _make_store(tmp_path)
+    _add_session(
+        store,
+        "ws:chat-memory",
+        [[{"role": "user", "content": "hello"}]],
+    )
+    _write_compression_trace(workspace, "ws:chat-memory", "cmp-missing")
+    for path in (workspace / "debug" / "memory_traces").rglob("cmp-missing.json"):
+        path.unlink()
+
+    payload = load_memory_payload(config_path=config_path, workspace_path=workspace)
+
+    compression = payload["compression_runs"][0]
+    assert compression["compression_id"] == "cmp-missing"
+    assert compression["has_trace"] is False
+    assert compression["trace_status"] == "missing"
+    assert compression["prompt_messages"] == []
+    assert compression["target_turns"] == []
 
 
 def test_load_memory_payload_handles_disabled_memstore(tmp_path: Path) -> None:
@@ -892,6 +1042,12 @@ def _write_compression_trace(
         session_key=session_key,
         compression_id=compression_id,
         model="test-model",
+        prev_turns=[
+            {
+                "source_item_id": "s0",
+                "messages": [{"role": "user", "content": "previous context"}],
+            }
+        ],
         target_turns=[
             {
                 "source_item_id": "s1",
@@ -901,6 +1057,18 @@ def _write_compression_trace(
                 ],
             }
         ],
+        lookahead_turns=[
+            {
+                "source_item_id": "s2",
+                "messages": [{"role": "user", "content": "future correction"}],
+            }
+        ],
+        l2_context=[{"id": "m0", "text": "Previous memory"}],
+        prompt_messages=[
+            {"role": "system", "content": "compress system prompt"},
+            {"role": "user", "content": "## Target conversation\n[C1] ..."},
+        ],
+        raw_llm_output='[{"text": "item-0"}]',
         produced_items=[{"text": f"item-{i}"} for i in range(produced_count)],
         filtered_items=[
             {"text": "Current weather is sunny.", "drop_reason": "volatile_weather"}

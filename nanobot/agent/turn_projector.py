@@ -179,6 +179,12 @@ class DeterministicTurnProjector:
         if tool_name == "search_knowledge":
             return self._summarize_search_knowledge(content_text, status=status)
 
+        if tool_name == "remember_graph":
+            return self._summarize_remember_graph(content_text, status=status)
+
+        if tool_name == "confirm_knowledge_write":
+            return self._summarize_confirm_knowledge_write(content_text, status=status)
+
         if status == "failed":
             return (
                 f"{tool_name} failed; "
@@ -313,6 +319,148 @@ class DeterministicTurnProjector:
         return DeterministicTurnProjector._format_predicate_inventory(
             sorted(by_predicate.values(), key=lambda item: item["predicate"])
         )
+
+    def _summarize_remember_graph(self, content_text: str, *, status: str) -> str:
+        try:
+            payload = json.loads(content_text)
+        except json.JSONDecodeError:
+            if status == "failed":
+                return (
+                    "remember_graph failed; "
+                    f"error_preview={self._error_preview(content_text)!r}."
+                )
+            return (
+                "remember_graph succeeded; knowledge write result omitted from "
+                "history. Re-run the tool if exact output is needed."
+            )
+        if not isinstance(payload, dict):
+            return (
+                "remember_graph succeeded; knowledge write result omitted from "
+                "history. Re-run the tool if exact output is needed."
+            )
+
+        result_status = str(payload.get("status") or status)
+        counts = self._format_counts(payload.get("summary"))
+        entities = self._format_graph_entity_inventory(payload.get("entities"))
+        writes = self._format_graph_write_inventory(
+            payload.get("results"), payload.get("delete_results")
+        )
+        details = [
+            f"remember_graph {result_status}",
+            f"summary={counts}" if counts else "",
+            f"entities={entities}" if entities else "",
+            f"predicates={writes}" if writes else "",
+        ]
+        text = "; ".join(part for part in details if part)
+        return (
+            f"{text}; fact values omitted from history because Knowledge Store "
+            "is the source of truth for structured facts."
+        )
+
+    def _summarize_confirm_knowledge_write(
+        self, content_text: str, *, status: str
+    ) -> str:
+        try:
+            payload = json.loads(content_text)
+        except json.JSONDecodeError:
+            if status == "failed":
+                return (
+                    "confirm_knowledge_write failed; "
+                    f"error_preview={self._error_preview(content_text)!r}."
+                )
+            return (
+                "confirm_knowledge_write succeeded; knowledge write result "
+                "omitted from history. Re-run the tool if exact output is needed."
+            )
+        if not isinstance(payload, dict):
+            return (
+                "confirm_knowledge_write succeeded; knowledge write result "
+                "omitted from history. Re-run the tool if exact output is needed."
+            )
+
+        result_status = str(payload.get("status") or status)
+        predicate = payload.get("predicate")
+        sensitivity = str(payload.get("sensitivity") or "normal")
+        value_type = (
+            "entity_ref" if payload.get("object_entity_id") else "literal"
+        )
+        predicate_text = (
+            f"{predicate}({value_type}, {sensitivity})"
+            if isinstance(predicate, str) and predicate
+            else "unknown"
+        )
+        return (
+            f"confirm_knowledge_write {result_status}; predicate={predicate_text}; "
+            "fact value omitted from history because Knowledge Store is the "
+            "source of truth for structured facts."
+        )
+
+    @staticmethod
+    def _format_counts(value: Any) -> str:
+        if not isinstance(value, dict):
+            return ""
+        parts = [
+            f"{key}={count}"
+            for key, count in sorted(value.items())
+            if isinstance(key, str) and isinstance(count, int)
+        ]
+        return "{" + ", ".join(parts) + "}" if parts else ""
+
+    @staticmethod
+    def _format_graph_entity_inventory(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        counts: dict[str, int] = {}
+        for item in value:
+            if not isinstance(item, dict):
+                continue
+            status = str(item.get("status") or "unknown")
+            entity = item.get("entity")
+            entity_type = "unknown"
+            if isinstance(entity, dict) and isinstance(entity.get("entity_type"), str):
+                entity_type = entity["entity_type"]
+            key = f"{entity_type}:{status}"
+            counts[key] = counts.get(key, 0) + 1
+        return [
+            f"{key} x{count}" if count > 1 else key
+            for key, count in sorted(counts.items())
+        ]
+
+    @staticmethod
+    def _format_graph_write_inventory(results: Any, delete_results: Any) -> list[str]:
+        entries: list[Any] = []
+        if isinstance(results, list):
+            entries.extend(results)
+        if isinstance(delete_results, list):
+            entries.extend(delete_results)
+
+        counts: dict[tuple[str, str, str, str], int] = {}
+        for item in entries:
+            if not isinstance(item, dict):
+                continue
+            predicate = item.get("predicate")
+            if not isinstance(predicate, str) or not predicate:
+                continue
+            status = str(item.get("status") or "unknown")
+            sensitivity = str(item.get("sensitivity") or "normal")
+            input_payload = item.get("input")
+            has_object_input = (
+                isinstance(input_payload, dict) and "object" in input_payload
+            )
+            value_type = (
+                "entity_ref"
+                if item.get("object_entity_id") or has_object_input
+                else "literal"
+            )
+            key = (predicate, value_type, sensitivity, status)
+            counts[key] = counts.get(key, 0) + 1
+
+        return [
+            f"{predicate}({value_type}, {sensitivity}, {status}, count={count})"
+            for (predicate, value_type, sensitivity, status), count in sorted(
+                counts.items()
+            )
+        ]
 
     def _skill_name_from_command(self, command: str) -> str | None:
         match = self._SKILL_SCRIPT_RE.search(command)

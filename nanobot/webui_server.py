@@ -747,6 +747,8 @@ def _serialize_compression_run(summary: dict[str, object], trace) -> dict[str, o
     if trace is None:
         return {
             **summary,
+            "has_trace": False,
+            "trace_status": "missing",
             "target_preview": "",
             "produced_item_count": summary.get("produced_item_count", 0),
             "filtered_item_count": 0,
@@ -755,6 +757,12 @@ def _serialize_compression_run(summary: dict[str, object], trace) -> dict[str, o
             "target_source_item_ids": [],
             "produced_items": [],
             "filtered_items": [],
+            "prev_turns": [],
+            "target_turns": [],
+            "lookahead_turns": [],
+            "l2_context": [],
+            "prompt_messages": [],
+            "raw_llm_output": "",
         }
 
     target_turns = trace.target_turns or []
@@ -778,6 +786,8 @@ def _serialize_compression_run(summary: dict[str, object], trace) -> dict[str, o
     ]
     return {
         **summary,
+        "has_trace": True,
+        "trace_status": "available",
         "finished_at": trace.finished_at,
         "model": trace.model,
         "latency_ms": trace.latency_ms,
@@ -792,13 +802,55 @@ def _serialize_compression_run(summary: dict[str, object], trace) -> dict[str, o
         "filtered_preview": _short_preview(" / ".join(filtered_texts), limit=220),
         "produced_items": _json_safe(produced_items),
         "filtered_items": _json_safe(filtered_items),
+        "prev_turns": _json_safe(trace.prev_turns or []),
+        "target_turns": _json_safe(target_turns),
+        "lookahead_turns": _json_safe(trace.lookahead_turns or []),
+        "l2_context": _json_safe(trace.l2_context or []),
+        "prompt_messages": _json_safe(trace.prompt_messages or []),
+        "raw_llm_output": trace.raw_llm_output or "",
     }
+
+
+def _list_memory_items_for_debug_session(
+    store: MemStore,
+    *,
+    user_id: str,
+    session,
+    limit: int,
+) -> list[object]:
+    """List memory items for a session, including legacy session-key rows.
+
+    Older memstore compression wrote memory_items.session_id as the human session
+    key (for example ``session-...``). Newer writes use the memstore UUID. The
+    debug UI should show both while the underlying data catches up.
+    """
+    session_ids = [
+        value
+        for value in (getattr(session, "session_id", None), getattr(session, "name", None))
+        if value
+    ]
+    seen: set[str] = set()
+    merged: list[object] = []
+    for session_id in dict.fromkeys(session_ids):
+        for item in store.list_memory_items(
+            user_id=user_id,
+            session_id=session_id,
+            limit=max(limit, 1),
+        ):
+            item_id = getattr(item, "id", None) or id(item)
+            key = str(item_id)
+            if key in seen:
+                continue
+            seen.add(key)
+            merged.append(item)
+    return merged
 
 
 def load_memory_payload(
     *,
     config_path: Path | None = None,
     workspace_path: Path | None = None,
+    session_key: str | None = None,
     limit: int = 500,
     compression_limit_per_session: int = 20,
 ) -> dict[str, object]:
@@ -825,6 +877,9 @@ def load_memory_payload(
             "source_items": [],
             "memory_items": [],
             "compression_runs": [],
+            "selected_session_key": "",
+            "default_session_key": "",
+            "session_scope": "none",
             "counts": empty_counts,
         }
 
@@ -839,15 +894,51 @@ def load_memory_payload(
             "source_items": [],
             "memory_items": [],
             "compression_runs": [],
+            "selected_session_key": "",
+            "default_session_key": "",
+            "session_scope": "none",
             "counts": empty_counts,
         }
 
     store = MemStore(db_path)
     try:
         sessions = store.list_sessions(user_id="local", limit=max(limit, 1))
+        session_lookup: dict[str, object] = {}
+        for session in sessions:
+            if session.session_id:
+                session_lookup[session.session_id] = session
+            if session.name:
+                session_lookup[session.name] = session
+        default_session = sessions[0] if sessions else None
+        default_session_key = (
+            (default_session.name or default_session.session_id)
+            if default_session is not None
+            else ""
+        )
+        requested_session = (session_key or "").strip()
+        load_all_sessions = requested_session.lower() == "all"
+        selected_session = (
+            None if load_all_sessions else session_lookup.get(requested_session)
+        )
+        if not requested_session and default_session is not None:
+            selected_session = default_session
+
+        if load_all_sessions:
+            sessions_to_load = sessions
+            selected_session_key = "all"
+            session_scope = "all"
+        elif selected_session is not None:
+            sessions_to_load = [selected_session]
+            selected_session_key = selected_session.name or selected_session.session_id
+            session_scope = "session"
+        else:
+            sessions_to_load = []
+            selected_session_key = requested_session
+            session_scope = "missing" if requested_session else "none"
+
         session_by_id = {session.session_id: session for session in sessions}
         source_rows: list[dict[str, object]] = []
-        for session in sessions:
+        for session in sessions_to_load:
             if not session.session_id:
                 continue
             source_items = store.list_source_items(
@@ -868,7 +959,15 @@ def load_memory_payload(
             for row in source_rows
             if row.get("source_item_id")
         }
-        memory_items = store.list_memory_items(user_id="local", limit=max(limit, 1))
+        if not load_all_sessions and selected_session is not None:
+            memory_items = _list_memory_items_for_debug_session(
+                store,
+                user_id="local",
+                session=selected_session,
+                limit=max(limit, 1),
+            )
+        else:
+            memory_items = store.list_memory_items(user_id="local", limit=max(limit, 1))
         memory_rows = [
             _serialize_memory_item(
                 item,
@@ -894,7 +993,7 @@ def load_memory_payload(
 
         compression_store = TurnCompressionTraceStore(workspace)
         compression_runs: list[dict[str, object]] = []
-        for session in sessions:
+        for session in sessions_to_load:
             session_key = session.name or session.session_id
             if not session_key:
                 continue
@@ -927,6 +1026,9 @@ def load_memory_payload(
             "source_items": source_rows,
             "memory_items": memory_rows,
             "compression_runs": compression_runs,
+            "selected_session_key": selected_session_key,
+            "default_session_key": default_session_key,
+            "session_scope": session_scope,
             "counts": {
                 "sessions": len(sessions),
                 "source_items": len(source_rows),
@@ -1624,7 +1726,9 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, load_knowledge_doctor_report_payload())
             return
         if parsed.path == "/debug/memory":
-            self._send_json(HTTPStatus.OK, load_memory_payload())
+            query = parse_qs(parsed.query)
+            session_key = (query.get("session_key") or [None])[0]
+            self._send_json(HTTPStatus.OK, load_memory_payload(session_key=session_key))
             return
         if parsed.path == "/debug/turn_traces":
             query = parse_qs(parsed.query)

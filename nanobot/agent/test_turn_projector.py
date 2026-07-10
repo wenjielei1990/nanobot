@@ -180,6 +180,144 @@ def test_search_knowledge_success_keeps_predicates_without_values() -> None:
         assert "Example Nickname Alt" not in text
 
 
+def test_remember_graph_projection_keeps_write_shape_without_values() -> None:
+    projector = DeterministicTurnProjector()
+    result = {
+        "status": "written",
+        "summary": {"written": 3},
+        "entities": [
+            {
+                "ref": "child",
+                "status": "resolved",
+                "entity": {
+                    "entity_id": "person_123",
+                    "entity_type": "person",
+                    "canonical_name": "Baby Example",
+                },
+            },
+            {
+                "ref": "doctor",
+                "status": "resolved",
+                "entity": {
+                    "entity_id": "person_456",
+                    "entity_type": "person",
+                    "canonical_name": "Dr. Jordan Example",
+                },
+            },
+        ],
+        "results": [
+            {
+                "status": "written",
+                "predicate": "profile.birth_date",
+                "value": "2026-09-18",
+                "subject_entity_id": "person_123",
+                "object_entity_id": None,
+                "sensitivity": "private",
+                "input": {
+                    "subject": "child",
+                    "predicate": "profile.birth_date",
+                    "value": "2026-09-18",
+                },
+            },
+            {
+                "status": "written",
+                "predicate": "healthcare.pediatrician",
+                "value": None,
+                "subject_entity_id": "person_123",
+                "object_entity_id": "person_456",
+                "sensitivity": "private",
+                "input": {
+                    "subject": "child",
+                    "predicate": "healthcare.pediatrician",
+                    "object": "doctor",
+                },
+            },
+        ],
+        "delete_results": [],
+    }
+    turn = [
+        {"role": "user", "content": "Please remember these family details."},
+        _assistant_tool_call(
+            "call-1",
+            "remember_graph",
+            {
+                "graph_json": json.dumps(
+                    {
+                        "entities": [
+                            {
+                                "ref": "child",
+                                "type": "person",
+                                "name": "Baby Example",
+                            }
+                        ],
+                        "set": {
+                            "properties": [
+                                {
+                                    "entity_ref": "child",
+                                    "key": "profile.birth_date",
+                                    "value": "2026-09-18",
+                                }
+                            ]
+                        },
+                    }
+                )
+            },
+        ),
+        _tool_result("call-1", "remember_graph", json.dumps(result)),
+        {"role": "assistant", "content": "Saved."},
+    ]
+
+    projection = projector.project(turn)
+    prompt_text = "\n".join(str(m.get("content", "")) for m in projection.prompt_messages)
+    compression_text = "\n".join(
+        str(m.get("content", "")) for m in projection.compression_messages
+    )
+
+    for text in (prompt_text, compression_text):
+        assert "remember_graph written" in text
+        assert "summary={written=3}" in text
+        assert "person:resolved x2" in text
+        assert "profile.birth_date(literal, private, written, count=1)" in text
+        assert "healthcare.pediatrician(entity_ref, private, written, count=1)" in text
+        assert "Knowledge Store is the source of truth" in text
+        assert "2026-09-18" not in text
+        assert "Baby Example" not in text
+        assert "Dr. Jordan Example" not in text
+
+
+def test_confirm_knowledge_write_projection_omits_value() -> None:
+    projector = DeterministicTurnProjector()
+    result = {
+        "status": "written",
+        "predicate": "contact.ssn",
+        "value": "123-45-6789",
+        "subject_entity_id": "person_123",
+        "object_entity_id": None,
+        "sensitivity": "secret",
+    }
+    turn = [
+        {"role": "user", "content": "Yes, confirm it."},
+        _assistant_tool_call(
+            "call-1",
+            "confirm_knowledge_write",
+            {"confirmation_id": "confirm-1"},
+        ),
+        _tool_result("call-1", "confirm_knowledge_write", json.dumps(result)),
+        {"role": "assistant", "content": "Confirmed."},
+    ]
+
+    projection = projector.project(turn)
+    prompt_text = "\n".join(str(m.get("content", "")) for m in projection.prompt_messages)
+    compression_text = "\n".join(
+        str(m.get("content", "")) for m in projection.compression_messages
+    )
+
+    for text in (prompt_text, compression_text):
+        assert "confirm_knowledge_write written" in text
+        assert "contact.ssn(literal, secret)" in text
+        assert "123-45-6789" not in text
+
+
 def test_failed_generic_tool_keeps_error_preview_in_history() -> None:
     projector = DeterministicTurnProjector()
     error = (

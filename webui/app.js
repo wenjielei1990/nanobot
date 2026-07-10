@@ -2705,6 +2705,57 @@ function createKnowledgeLongTextBlock(label, value) {
   return block;
 }
 
+function createMemoryPreTextBlock(label, value) {
+  const text = formatKnowledgeValue(value);
+  if (!text) {
+    return null;
+  }
+
+  const block = document.createElement("section");
+  block.className = "knowledge-long-text-block memory-pre-text-block";
+
+  const heading = document.createElement("h4");
+  heading.textContent = label;
+  block.appendChild(heading);
+
+  const body = document.createElement("pre");
+  body.textContent = text;
+  block.appendChild(body);
+
+  return block;
+}
+
+function hasMemoryDebugPayload(payload) {
+  if (payload === null || payload === undefined || payload === "") {
+    return false;
+  }
+  if (Array.isArray(payload)) {
+    return payload.length > 0;
+  }
+  if (typeof payload === "object") {
+    return Object.values(payload).some((value) => hasMemoryDebugPayload(value));
+  }
+  return true;
+}
+
+function createMemoryDebugDetails(label, payload, options = {}) {
+  if (!hasMemoryDebugPayload(payload)) {
+    return null;
+  }
+
+  const details = document.createElement("details");
+  details.className = "knowledge-card-raw memory-debug-details";
+  details.open = Boolean(options.open);
+
+  const summary = document.createElement("summary");
+  summary.textContent = label;
+  details.appendChild(summary);
+  details.appendChild(
+    renderDebugObject(payload, 0, { collapsibleTopLevelFields: true }),
+  );
+  return details;
+}
+
 function createKnowledgeMiniCard(title, rows, className = "") {
   const card = document.createElement("div");
   card.className = `knowledge-mini-card ${className}`.trim();
@@ -3756,6 +3807,35 @@ function setMemorySelection(type, id) {
   });
 }
 
+function formatCompressionPromptMessages(messages) {
+  if (!Array.isArray(messages) || !messages.length) {
+    return "";
+  }
+  return messages
+    .map((message, index) => {
+      if (!message || typeof message !== "object") {
+        return "";
+      }
+      const role = String(message.role || `message ${index + 1}`).toUpperCase();
+      const content = formatKnowledgeValue(message.content);
+      if (!content) {
+        return `[${index + 1}] ${role}`;
+      }
+      return `[${index + 1}] ${role}\n${content}`;
+    })
+    .filter(Boolean)
+    .join("\n\n---\n\n");
+}
+
+function buildCompressionSourcePayload(item) {
+  return {
+    prev_turns: Array.isArray(item.prev_turns) ? item.prev_turns : [],
+    target_turns: Array.isArray(item.target_turns) ? item.target_turns : [],
+    lookahead_turns: Array.isArray(item.lookahead_turns) ? item.lookahead_turns : [],
+    l2_context: Array.isArray(item.l2_context) ? item.l2_context : [],
+  };
+}
+
 function renderMemoryDetailCard(selected) {
   if (!selected) {
     return null;
@@ -3791,6 +3871,7 @@ function renderMemoryDetailCard(selected) {
         ["Filtered Items", item.filtered_item_count],
         ["Latency ms", item.latency_ms],
         ["Model", item.model],
+        ["Trace", item.trace_status || (item.has_trace ? "available" : "unknown")],
         ["Started", item.started_at],
         ["Finished", item.finished_at],
         ["Error", item.error],
@@ -3841,6 +3922,36 @@ function renderMemoryDetailCard(selected) {
     card.appendChild(longText);
   }
   if (isCompression) {
+    if (item.has_trace === false) {
+      const missing = createKnowledgeLongTextBlock(
+        "Compression Trace",
+        "Full compression trace detail is not available. This can happen when tracing was disabled, the trace file was deleted, or only an index summary exists. The memory inspector can still show summary fields safely.",
+      );
+      if (missing) {
+        card.appendChild(missing);
+      }
+    }
+
+    const sourcePayload = buildCompressionSourcePayload(item);
+    const sourceDetail = createMemoryDebugDetails(
+      "Raw Compression Source",
+      sourcePayload,
+    );
+    if (sourceDetail) {
+      card.appendChild(sourceDetail);
+    }
+
+    const promptText = formatCompressionPromptMessages(item.prompt_messages);
+    const promptBlock = createMemoryPreTextBlock("Final Compression Prompt", promptText);
+    if (promptBlock) {
+      card.appendChild(promptBlock);
+    }
+
+    const rawOutput = createMemoryPreTextBlock("Raw LLM Output", item.raw_llm_output);
+    if (rawOutput) {
+      card.appendChild(rawOutput);
+    }
+
     for (const [label, value] of [
       ["Produced Memories", item.produced_preview],
       ["Filtered Candidates", item.filtered_preview],
@@ -3849,6 +3960,14 @@ function renderMemoryDetailCard(selected) {
       if (block) {
         card.appendChild(block);
       }
+    }
+
+    const parsedDetail = createMemoryDebugDetails("Parsed Compression Items", {
+      produced_items: Array.isArray(item.produced_items) ? item.produced_items : [],
+      filtered_items: Array.isArray(item.filtered_items) ? item.filtered_items : [],
+    });
+    if (parsedDetail) {
+      card.appendChild(parsedDetail);
     }
   }
 
@@ -3901,7 +4020,7 @@ function getMemorySessionOptions(payload) {
 }
 
 function memoryRowMatchesSession(row, sessionKey) {
-  if (!sessionKey) {
+  if (!sessionKey || sessionKey === "__all__") {
     return true;
   }
   return row.session_key === sessionKey || row.session_id === sessionKey;
@@ -3922,7 +4041,7 @@ function createMemorySessionFilter(payload, options) {
   select.className = "memory-session-select";
 
   const all = document.createElement("option");
-  all.value = "";
+  all.value = "__all__";
   all.textContent = "All sessions";
   select.appendChild(all);
 
@@ -3937,7 +4056,7 @@ function createMemorySessionFilter(payload, options) {
   select.value = state.memorySessionFilter || "";
   select.addEventListener("change", () => {
     state.memorySessionFilter = select.value;
-    renderMemoryView();
+    loadMemory();
   });
   label.appendChild(select);
   wrapper.appendChild(label);
@@ -3945,7 +4064,7 @@ function createMemorySessionFilter(payload, options) {
   const counts = payload.counts || {};
   const summary = document.createElement("span");
   summary.className = "memory-filter-summary";
-  summary.textContent = state.memorySessionFilter
+  summary.textContent = state.memorySessionFilter && state.memorySessionFilter !== "__all__"
     ? `Filtered to ${state.memorySessionFilter}`
     : `${counts.memory_items ?? 0} memories across ${counts.sessions ?? 0} sessions`;
   wrapper.appendChild(summary);
@@ -3982,8 +4101,16 @@ function renderMemoryView() {
 
   const sessionOptions = getMemorySessionOptions(payload);
   const sessionValues = new Set(sessionOptions.map((option) => option.value));
+  sessionValues.add("__all__");
+  if (!state.memorySessionFilter && payload.selected_session_key) {
+    state.memorySessionFilter =
+      payload.selected_session_key === "all" ? "__all__" : payload.selected_session_key;
+  }
   if (state.memorySessionFilter && !sessionValues.has(state.memorySessionFilter)) {
-    state.memorySessionFilter = "";
+    state.memorySessionFilter =
+      payload.default_session_key && sessionValues.has(payload.default_session_key)
+        ? payload.default_session_key
+        : "";
   }
   elements.memoryContent.appendChild(
     createMemorySessionFilter(payload, sessionOptions),
@@ -4173,7 +4300,14 @@ async function loadKnowledge() {
 async function loadMemory() {
   setMemoryStatus("connecting", "Loading memory...");
   try {
-    const response = await fetch("/debug/memory", {
+    const endpoint = new URL("/debug/memory", window.location.origin);
+    if (state.memorySessionFilter) {
+      endpoint.searchParams.set(
+        "session_key",
+        state.memorySessionFilter === "__all__" ? "all" : state.memorySessionFilter,
+      );
+    }
+    const response = await fetch(endpoint.toString(), {
       method: "GET",
       headers: { Accept: "application/json" },
       cache: "no-store",

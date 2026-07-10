@@ -1006,6 +1006,18 @@ body {
   white-space: normal;
 }
 
+.memory-pre-text-block pre {
+  max-height: 520px;
+  margin: 0;
+  overflow: auto;
+  color: var(--ink);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.78rem;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+
 .knowledge-card-section {
   display: flex;
   flex-direction: column;
