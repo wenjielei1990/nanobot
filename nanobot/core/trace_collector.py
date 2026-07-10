@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import json
+import re
 from typing import TYPE_CHECKING, Any
 
 from nanobot.core.contracts import (
@@ -44,6 +45,104 @@ def _preview_value(value: Any, *, limit: int = 240) -> str:
 def _json_safe(value: Any) -> Any:
     """Return a JSON-friendly copy, stringifying unusual provider payload values."""
     return json.loads(json.dumps(value, ensure_ascii=False, default=str))
+
+
+_MEMORY_RESULT_COUNT_RE = re.compile(r"Found\s+(\d+)\s+memor(?:y|ies)", re.I)
+_RETRIEVAL_TOOL_STORES = {
+    "search_knowledge": "knowledge",
+    "search_memory": "memory",
+}
+
+
+def _json_object(value: Any) -> dict[str, Any] | None:
+    """Parse a tool result only when it is a JSON object."""
+    if isinstance(value, dict):
+        return value
+    if not isinstance(value, str):
+        return None
+    try:
+        parsed = json.loads(value)
+    except json.JSONDecodeError:
+        return None
+    return parsed if isinstance(parsed, dict) else None
+
+
+def _list_count(value: Any) -> int:
+    return len(value) if isinstance(value, list) else 0
+
+
+def _build_retrieval_trace_entry(
+    *,
+    iteration: int,
+    tool_call: ToolCallRequest,
+    duration_ms: float,
+    result: Any | None,
+    error: str | None,
+) -> dict[str, Any] | None:
+    """Build a compact retrieval trace record for the two agent search tools."""
+    store = _RETRIEVAL_TOOL_STORES.get(tool_call.name)
+    if store is None:
+        return None
+
+    entry: dict[str, Any] = {
+        "iteration": iteration,
+        "tool_call_id": tool_call.id,
+        "tool_name": tool_call.name,
+        "store": store,
+        "duration_ms": round(duration_ms, 2),
+        "ok": error is None,
+    }
+    query = tool_call.arguments.get("query")
+    if isinstance(query, str) and query:
+        entry["query"] = query
+
+    if tool_call.name == "search_knowledge":
+        for field in ("entity_type", "subject_entity_id"):
+            value = tool_call.arguments.get(field)
+            if isinstance(value, str) and value:
+                entry[field] = value
+        predicates = tool_call.arguments.get("predicates")
+        if isinstance(predicates, list):
+            entry["predicates"] = [
+                predicate for predicate in predicates if isinstance(predicate, str)
+            ]
+
+    if error is not None:
+        entry["status"] = "error"
+        entry["error"] = _preview_text(error)
+        return entry
+
+    if tool_call.name == "search_memory":
+        result_text = result if isinstance(result, str) else ""
+        if result_text.startswith("Error:"):
+            entry["status"] = "error"
+        elif result_text.startswith("No memories found."):
+            entry["status"] = "not_found"
+            entry["hit_count"] = 0
+        else:
+            match = _MEMORY_RESULT_COUNT_RE.search(result_text)
+            entry["status"] = "ok" if match is not None else "unknown"
+            if match is not None:
+                entry["hit_count"] = int(match.group(1))
+        return entry
+
+    payload = _json_object(result)
+    if payload is None:
+        entry["status"] = "error" if isinstance(result, str) and result.startswith("Error:") else "unknown"
+        return entry
+
+    entry["status"] = str(payload.get("status") or "unknown")
+    entity_count = _list_count(payload.get("entities"))
+    property_count = _list_count(payload.get("properties"))
+    relation_count = _list_count(payload.get("relations"))
+    search_result_count = _list_count(payload.get("search_results"))
+    entry["entity_count"] = entity_count
+    entry["property_count"] = property_count
+    entry["relation_count"] = relation_count
+    entry["hit_count"] = (
+        search_result_count if search_result_count else property_count + relation_count
+    )
+    return entry
 
 
 def _serialize_memory_retrieval_plan(
@@ -293,6 +392,15 @@ class TraceCollector:
                 "error": error or "",
             }
         )
+        retrieval = _build_retrieval_trace_entry(
+            iteration=iteration,
+            tool_call=tool_call,
+            duration_ms=duration_ms,
+            result=result,
+            error=error,
+        )
+        if retrieval is not None:
+            self._trace.retrieval.append(retrieval)
 
     def record_final_event(self, event: RuntimeEvent) -> None:
         """Record the final runtime event emitted for the turn."""
@@ -305,6 +413,10 @@ class TraceCollector:
             "turn_id": event.turn_id,
             "trace_id": event.trace_id,
             "transcription": event.transcription,
+        }
+        self._trace.retrieval_summary = {
+            "attempt_count": len(self._trace.retrieval),
+            "answer_after_retrieval": bool(self._trace.retrieval),
         }
         self._trace.completed = True
 

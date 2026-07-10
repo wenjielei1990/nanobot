@@ -53,6 +53,15 @@ def test_remember_graph_description_exposes_predicate_catalog(backend):
     assert "A -> B predicates are entity_ref relations" in description
 
 
+def test_search_knowledge_description_explains_retrieval_boundary(backend):
+    description = SearchKnowledgeTool(backend).description
+
+    assert "user-specific current fact" in description
+    assert "Knowledge is authoritative" in description
+    assert "use search_memory" in description
+    assert "refine the query" in description
+
+
 @pytest.mark.asyncio
 async def test_remember_graph_records_explicit_entities_and_edges(backend):
     tool = RememberGraphTool(backend)

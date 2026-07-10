@@ -31,6 +31,14 @@ def _make_store(results: list[_FakeResult]) -> Any:
     return store
 
 
+def test_description_explains_episodic_memory_boundary() -> None:
+    description = SearchMemoryTool(MagicMock()).description
+
+    assert "past events, decisions, discussion history" in description
+    assert "search_knowledge for those" in description
+    assert "refine the query" in description
+
+
 @pytest.mark.asyncio
 async def test_returns_formatted_results() -> None:
     results = [

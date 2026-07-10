@@ -685,17 +685,23 @@ class SearchKnowledgeTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Search structured personal/household knowledge. Use this when you "
-            "need known entities or durable properties/relations such as home/work locations, "
-            "family members, contacts, preferences, or addresses. This is not "
-            "for transient memories or current external facts like weather/time. "
+            "Search structured personal/household knowledge. Before answering, use "
+            "this when you need a user-specific current fact that is not reliably "
+            "present in the current message or context: known people, places, home/work "
+            "locations, family relationships, contacts, addresses, or durable preferences. "
+            "Knowledge is authoritative for current structured facts. This is not "
+            "for prior conversation history, decisions, reasons, or transient external "
+            "facts like current weather/time; use search_memory or an appropriate live "
+            "tool for those. Do not call this when the current message already supplies "
+            "what is needed. "
             "Results include entity_id; pass it into remember_graph when updating "
             "or adding properties/relations to a specific existing entity. When exactly one "
             "entity matches and you need to update it, call get_entity_card next "
             "to inspect its current card before writing. "
             "If the result status is predicate_not_found, inspect "
             "available_predicates and retry with a relevant predicate or without "
-            "a predicate filter."
+            "a predicate filter. If the entity is not found or ambiguous, refine the "
+            "query or ask one concise clarification instead of guessing."
         )
 
     @property

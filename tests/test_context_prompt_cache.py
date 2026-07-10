@@ -99,6 +99,17 @@ def test_system_prompt_has_audio_output_guidelines_without_ack_rule(tmp_path) ->
     assert "acknowledge briefly" not in system_prompt
 
 
+def test_system_prompt_has_personal_context_retrieval_policy(tmp_path) -> None:
+    workspace = _make_workspace(tmp_path)
+    system_prompt = DefaultContextAssembler(workspace).build_system_prompt()
+
+    assert "## Personal Context Retrieval" in system_prompt
+    assert "retrieve it before answering instead of guessing" in system_prompt
+    assert "Use `search_knowledge` for current structured facts" in system_prompt
+    assert "Use `search_memory` for prior events, decisions" in system_prompt
+    assert "Treat Knowledge as authoritative" in system_prompt
+
+
 def test_system_sections_put_stable_skills_before_dynamic_memory_and_reference(
     tmp_path, monkeypatch
 ) -> None:

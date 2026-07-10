@@ -219,6 +219,90 @@ def test_query_preflight_pipeline_records_turn_trace(tmp_path: Path) -> None:
     assert "message_id" not in trace.assembled_context["provider_messages"][-1]
 
 
+def test_trace_collector_records_structured_knowledge_and_memory_retrieval() -> None:
+    request = RuntimeRequest(
+        session_key="cli:direct",
+        channel="cli",
+        sender_id="user",
+        chat_id="direct",
+        message_id="message-1",
+        content="Where does my child go to the doctor?",
+        timestamp=datetime.now(timezone.utc),
+        debug_mode=True,
+        turn_id="turn-retrieval",
+        trace_id="trace-retrieval",
+    )
+    collector = TraceCollector(request, enabled=True)
+    collector.record_tool_step(
+        iteration=1,
+        tool_call=ToolCallRequest(
+            id="knowledge-1",
+            name="search_knowledge",
+            arguments={
+                "query": "my child",
+                "entity_type": "person",
+                "predicates": ["healthcare.pediatrician"],
+            },
+        ),
+        duration_ms=12.345,
+        result='{"status":"ok","entities":[{}],"properties":[],"relations":[{}],"search_results":[{}]}',
+    )
+    collector.record_tool_step(
+        iteration=2,
+        tool_call=ToolCallRequest(
+            id="memory-1",
+            name="search_memory",
+            arguments={"query": "last doctor visit"},
+        ),
+        duration_ms=8.765,
+        result="Found 2 memories:\n\n[1] doctor visit\n[2] follow-up",
+    )
+    collector.record_final_event(
+        RuntimeEvent(
+            event_type="assistant.final",
+            channel="cli",
+            chat_id="direct",
+            content="Your child sees the recorded pediatrician.",
+        )
+    )
+    trace = collector.build()
+
+    assert trace is not None
+    assert trace.retrieval == [
+        {
+            "iteration": 1,
+            "tool_call_id": "knowledge-1",
+            "tool_name": "search_knowledge",
+            "store": "knowledge",
+            "duration_ms": 12.35,
+            "ok": True,
+            "query": "my child",
+            "entity_type": "person",
+            "predicates": ["healthcare.pediatrician"],
+            "status": "ok",
+            "entity_count": 1,
+            "property_count": 0,
+            "relation_count": 1,
+            "hit_count": 1,
+        },
+        {
+            "iteration": 2,
+            "tool_call_id": "memory-1",
+            "tool_name": "search_memory",
+            "store": "memory",
+            "duration_ms": 8.77,
+            "ok": True,
+            "query": "last doctor visit",
+            "status": "ok",
+            "hit_count": 2,
+        },
+    ]
+    assert trace.retrieval_summary == {
+        "attempt_count": 2,
+        "answer_after_retrieval": True,
+    }
+
+
 @pytest.mark.asyncio
 async def test_runner_collects_recent_turn_trace_for_debug_requests() -> None:
     runner, bus = _make_runner()

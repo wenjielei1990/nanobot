@@ -93,6 +93,7 @@ const debugSectionViewModes = {
   "Assembled Context": "raw",
   "Provider Calls": "rendered",
   "Tool Steps": "raw",
+  Retrieval: "rendered",
   "Final Event": "raw",
   Errors: "raw",
 };
@@ -103,6 +104,7 @@ const debugSectionOpenStates = {
   "Assembled Context": false,
   "Provider Calls": false,
   "Tool Steps": false,
+  Retrieval: false,
   "Final Event": false,
   Errors: false,
 };
@@ -119,6 +121,8 @@ const debugSectionDescriptions = {
     "Each LLM round-trip within this single user turn. Rendered view folds each call together with its matching prompt budget.",
   "Tool Steps":
     "Each executed tool call in this turn, with argument preview, result preview, success state, and execution time.",
+  Retrieval:
+    "Structured Knowledge and Memory searches performed by the agent: query, match counts, status, and execution time.",
   "Final Event":
     "The final runtime event emitted for this turn after the loop completed and output selection finished.",
   Errors:
@@ -2215,12 +2219,103 @@ function renderRoutingDecision(payload) {
   return wrapper;
 }
 
+function renderRetrievalAttempts(payload) {
+  const attempts = Array.isArray(payload)
+    ? payload.filter(Boolean)
+    : Array.isArray(payload?.attempts)
+    ? payload.attempts.filter(Boolean)
+    : [];
+  const summary = payload && !Array.isArray(payload) ? payload.summary || {} : {};
+  const wrapper = document.createElement("div");
+  wrapper.className = "retrieval-attempt-list";
+
+  if (!attempts.length) {
+    const empty = document.createElement("p");
+    empty.className = "debug-panel-note";
+    empty.textContent = "No Knowledge or Memory search was performed in this turn.";
+    wrapper.appendChild(empty);
+    return wrapper;
+  }
+
+  if (summary.answer_after_retrieval === true) {
+    const note = document.createElement("p");
+    note.className = "retrieval-summary-note";
+    note.textContent = `The final answer was produced after ${attempts.length} retrieval attempt${attempts.length === 1 ? "" : "s"}.`;
+    wrapper.appendChild(note);
+  }
+
+  attempts.forEach((attempt, index) => {
+    const card = document.createElement("article");
+    card.className = "retrieval-attempt";
+
+    const header = document.createElement("div");
+    header.className = "retrieval-attempt-header";
+    const title = document.createElement("strong");
+    title.textContent = `${String(attempt.store || "retrieval")} search`;
+    header.appendChild(title);
+    const status = document.createElement("span");
+    status.className = `retrieval-attempt-status ${attempt.ok ? "ok" : "error"}`;
+    status.textContent = String(attempt.status || (attempt.ok ? "ok" : "error"));
+    header.appendChild(status);
+    card.appendChild(header);
+
+    const metrics = document.createElement("div");
+    metrics.className = "provider-call-metrics";
+    metrics.appendChild(
+      renderPromptBudgetMetric("Hits", formatBudgetNumber(attempt.hit_count), "Returned search matches."),
+    );
+    metrics.appendChild(
+      renderPromptBudgetMetric("Latency", formatLatencyMs(attempt.duration_ms), "Tool execution time."),
+    );
+    metrics.appendChild(
+      renderPromptBudgetMetric("Iteration", formatBudgetNumber(attempt.iteration), "Agent-loop iteration that requested this search."),
+    );
+    card.appendChild(metrics);
+
+    const detailRows = [
+      ["Query", attempt.query],
+      ["Entity type", attempt.entity_type],
+      ["Subject entity ID", attempt.subject_entity_id],
+      ["Predicates", Array.isArray(attempt.predicates) ? attempt.predicates.join(", ") : ""],
+      ["Entities", attempt.entity_count],
+      ["Properties", attempt.property_count],
+      ["Relations", attempt.relation_count],
+      ["Error", attempt.error],
+    ].filter(([, value]) => value !== null && value !== undefined && value !== "");
+    if (detailRows.length) {
+      const details = document.createElement("div");
+      details.className = "routing-detail-list retrieval-attempt-details";
+      for (const [label, value] of detailRows) {
+        const row = document.createElement("div");
+        row.className = "routing-detail-row";
+        const labelNode = document.createElement("span");
+        labelNode.className = "routing-detail-label";
+        labelNode.textContent = label;
+        row.appendChild(labelNode);
+        const valueNode = document.createElement("span");
+        valueNode.className = "routing-detail-value";
+        valueNode.textContent = formatKnowledgeValue(value) || "-";
+        row.appendChild(valueNode);
+        details.appendChild(row);
+      }
+      card.appendChild(details);
+    }
+
+    card.dataset.retrievalIndex = String(index);
+    wrapper.appendChild(card);
+  });
+  return wrapper;
+}
+
 function renderDebugSectionBody(title, payload) {
   if (title === "Routing") {
     return renderRoutingDecision(payload);
   }
   if (title === "Provider Calls") {
     return renderProviderCalls(payload);
+  }
+  if (title === "Retrieval") {
+    return renderRetrievalAttempts(payload);
   }
   if (title === "Assembled Context" && payload && typeof payload === "object") {
     return renderDebugObject(payload, 0, {
@@ -2414,6 +2509,13 @@ function renderDebugPanel() {
     ["Assembled Context", trace.assembled_context || {}],
     ["Provider Calls", trace.provider_calls || []],
     ["Tool Steps", trace.tool_steps || []],
+    [
+      "Retrieval",
+      {
+        attempts: trace.retrieval || [],
+        summary: trace.retrieval_summary || {},
+      },
+    ],
     ["Final Event", trace.final_event || {}],
     ["Errors", trace.errors || []],
   ];

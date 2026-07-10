@@ -1999,6 +1999,61 @@ body {
   gap: 8px;
 }
 
+.retrieval-attempt-list {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.retrieval-summary-note {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.4;
+}
+
+.retrieval-attempt {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 11px;
+  border: 1px solid rgba(47, 125, 68, 0.18);
+  border-radius: 10px;
+  background: rgba(239, 249, 241, 0.36);
+}
+
+.retrieval-attempt-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.retrieval-attempt-header strong {
+  color: var(--ink);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.8rem;
+  text-transform: capitalize;
+}
+
+.retrieval-attempt-status {
+  padding: 3px 7px;
+  border-radius: 999px;
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.66rem;
+  text-transform: uppercase;
+}
+
+.retrieval-attempt-status.ok {
+  background: rgba(47, 125, 68, 0.12);
+  color: #2f6d3d;
+}
+
+.retrieval-attempt-status.error {
+  background: rgba(181, 77, 22, 0.12);
+  color: #9a3319;
+}
+
 .routing-decision {
   display: flex;
   flex-direction: column;

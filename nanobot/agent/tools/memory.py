@@ -24,11 +24,15 @@ class SearchMemoryTool(Tool):
     @property
     def description(self) -> str:
         return (
-            "Search long-term semantic memories. "
-            "Use this when you need to recall a specific fact that may not have been "
-            "included in the context already loaded at the start of this turn — for "
-            "example, a detail tied to a different keyword than the user's current message. "
-            "Do not call this if the relevant memory is already visible in your context."
+            "Search long-term episodic memories from prior conversations. Use this "
+            "for past events, decisions, discussion history, reasons, unresolved "
+            "threads, or nuanced context, especially when the user asks about what "
+            "happened or was discussed before. Do not use it as the authority for a "
+            "current structured personal fact such as an address, contact, family "
+            "relationship, or durable preference; use search_knowledge for those. "
+            "Do not call this when the relevant context is already visible. If results "
+            "are insufficient, refine the query or use search_knowledge when the "
+            "missing information may be a structured fact."
         )
 
     @property
