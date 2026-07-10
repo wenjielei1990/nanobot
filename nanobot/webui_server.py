@@ -811,41 +811,6 @@ def _serialize_compression_run(summary: dict[str, object], trace) -> dict[str, o
     }
 
 
-def _list_memory_items_for_debug_session(
-    store: MemStore,
-    *,
-    user_id: str,
-    session,
-    limit: int,
-) -> list[object]:
-    """List memory items for a session, including legacy session-key rows.
-
-    Older memstore compression wrote memory_items.session_id as the human session
-    key (for example ``session-...``). Newer writes use the memstore UUID. The
-    debug UI should show both while the underlying data catches up.
-    """
-    session_ids = [
-        value
-        for value in (getattr(session, "session_id", None), getattr(session, "name", None))
-        if value
-    ]
-    seen: set[str] = set()
-    merged: list[object] = []
-    for session_id in dict.fromkeys(session_ids):
-        for item in store.list_memory_items(
-            user_id=user_id,
-            session_id=session_id,
-            limit=max(limit, 1),
-        ):
-            item_id = getattr(item, "id", None) or id(item)
-            key = str(item_id)
-            if key in seen:
-                continue
-            seen.add(key)
-            merged.append(item)
-    return merged
-
-
 def load_memory_payload(
     *,
     config_path: Path | None = None,
@@ -960,10 +925,9 @@ def load_memory_payload(
             if row.get("source_item_id")
         }
         if not load_all_sessions and selected_session is not None:
-            memory_items = _list_memory_items_for_debug_session(
-                store,
+            memory_items = store.list_memory_items(
                 user_id="local",
-                session=selected_session,
+                session_id=selected_session.session_id,
                 limit=max(limit, 1),
             )
         else:

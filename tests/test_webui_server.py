@@ -799,28 +799,15 @@ def test_load_memory_payload_defaults_to_latest_session(tmp_path: Path) -> None:
             )
         ]
     )
-    store.add_memory_items(
-        items=[
-            StoreMemoryItem(
-                user_id="local",
-                session_id="ws:latest",
-                source_item_id=latest_source.id,
-                memory_kind="conversation",
-                memory_level="L2",
-                text="Legacy latest session-key memory.",
-            )
-        ]
-    )
 
     payload = load_memory_payload(config_path=config_path, workspace_path=workspace)
 
     assert payload["default_session_key"] == "ws:latest"
     assert payload["selected_session_key"] == "ws:latest"
     assert payload["session_scope"] == "session"
-    assert {item["text"] for item in payload["memory_items"]} == {
-        "Latest session memory.",
-        "Legacy latest session-key memory.",
-    }
+    assert [item["text"] for item in payload["memory_items"]] == [
+        "Latest session memory."
+    ]
     assert [item["session_key"] for item in payload["source_items"]] == ["ws:latest"]
 
 
