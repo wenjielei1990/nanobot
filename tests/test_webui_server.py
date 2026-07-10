@@ -3,6 +3,7 @@ from pathlib import Path
 
 import pytest
 from memstore.store import MemStore
+from memstore.types import MemoryItem as StoreMemoryItem
 from memstore.types import Session as MemstoreSession
 from memstore.types import SourceItem, SourceType
 
@@ -22,6 +23,7 @@ from nanobot.webui_server import (
     load_compression_traces_payload,
     load_knowledge_doctor_report_payload,
     load_knowledge_payload,
+    load_memory_payload,
     load_session_payload,
     load_sessions_payload,
     load_settings_payload,
@@ -675,6 +677,111 @@ def test_load_session_payload_stitches_multiple_turns(tmp_path: Path) -> None:
     assert session["title"] == "day one user"
 
 
+def test_load_memory_payload_returns_memory_lineage(tmp_path: Path) -> None:
+    store, config_path, workspace = _make_store(tmp_path)
+    session_id = _add_session(
+        store,
+        "ws:chat-memory",
+        [
+            [
+                {"role": "user", "content": "I prefer short morning briefings."},
+                {"role": "assistant", "content": "Got it."},
+            ]
+        ],
+    )
+    source = store.list_source_items(
+        user_id="local",
+        session_id=session_id,
+        limit=1,
+        order="desc",
+    )[0]
+    store.add_memory_items(
+        items=[
+            StoreMemoryItem(
+                user_id="local",
+                session_id=session_id,
+                source_item_id=source.id,
+                memory_kind="conversation",
+                memory_level="L2",
+                text="The user prefers short morning briefings.",
+                metadata={"confidence": 0.9},
+            )
+        ]
+    )
+    _write_compression_trace(workspace, "ws:chat-memory", "cmp-memory")
+
+    payload = load_memory_payload(config_path=config_path, workspace_path=workspace)
+
+    assert payload["enabled"] is True
+    assert payload["db_exists"] is True
+    assert payload["counts"]["sessions"] == 1
+    assert payload["counts"]["source_items"] == 1
+    assert payload["counts"]["memory_items"] == 1
+    assert payload["counts"]["compression_runs"] == 1
+    assert payload["sessions"][0]["session_key"] == "ws:chat-memory"
+    assert (
+        payload["source_items"][0]["preview"]
+        == "user: I prefer short morning briefings. / assistant: Got it."
+    )
+    memory = payload["memory_items"][0]
+    assert memory["text"] == "The user prefers short morning briefings."
+    assert memory["memory_level"] == "L2"
+    assert memory["source_item_id"] == source.id
+    assert (
+        memory["source_preview"]
+        == "user: I prefer short morning briefings. / assistant: Got it."
+    )
+    compression = payload["compression_runs"][0]
+    assert compression["compression_id"] == "cmp-memory"
+    assert (
+        compression["target_preview"]
+        == "user: I prefer short morning briefings. / assistant: Got it."
+    )
+    assert compression["produced_preview"] == "item-0 / item-1"
+    assert compression["filtered_item_count"] == 1
+    assert compression["filtered_preview"] == "Current weather is sunny."
+
+
+def test_load_memory_payload_handles_disabled_memstore(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    config_path = tmp_path / "config.json"
+    db_path = tmp_path / "memory.db"
+    config_path.write_text(
+        json.dumps(
+            {
+                "agents": {"defaults": {"workspace": str(workspace)}},
+                "memstore": {"enabled": False, "dbPath": str(db_path)},
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    payload = load_memory_payload(config_path=config_path)
+
+    assert payload["enabled"] is False
+    assert payload["db_exists"] is False
+    assert payload["memory_items"] == []
+    assert payload["source_items"] == []
+    assert payload["counts"]["memory_items"] == 0
+
+
+def test_load_memory_payload_does_not_create_missing_database(tmp_path: Path) -> None:
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    config_path = tmp_path / "config.json"
+    db_path = tmp_path / "missing-memory.db"
+    _write_test_config(config_path, workspace, db_path)
+
+    payload = load_memory_payload(config_path=config_path)
+
+    assert payload["enabled"] is True
+    assert payload["db_exists"] is False
+    assert not db_path.exists()
+    assert payload["counts"]["source_items"] == 0
+    assert payload["counts"]["memory_items"] == 0
+
+
 def test_delete_session_payload_removes_session_and_traces(tmp_path: Path) -> None:
     store, config_path, workspace = _make_store(tmp_path)
     _add_session(
@@ -785,8 +892,19 @@ def _write_compression_trace(
         session_key=session_key,
         compression_id=compression_id,
         model="test-model",
-        target_turns=[{"source_item_id": "s1", "messages": []}],
+        target_turns=[
+            {
+                "source_item_id": "s1",
+                "messages": [
+                    {"role": "user", "content": "I prefer short morning briefings."},
+                    {"role": "assistant", "content": "Got it."},
+                ],
+            }
+        ],
         produced_items=[{"text": f"item-{i}"} for i in range(produced_count)],
+        filtered_items=[
+            {"text": "Current weather is sunny.", "drop_reason": "volatile_weather"}
+        ],
         success=success,
         latency_ms=42.0,
     )

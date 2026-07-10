@@ -44,6 +44,7 @@ def _make_backend(
         items=[], inserted_count=0, lineage_edge_count=0
     )
     store.list_memory_items.return_value = []
+    store.fetch_memory_items.return_value = []
     store.list_sessions.return_value = []
     store.create_session.return_value.session_id = "uuid-test-session"
 
@@ -70,8 +71,15 @@ def _assign_id(item: SourceItem, id_: str) -> SourceItem:
     return item
 
 
-def _make_entry(messages: list[dict], *, compressed: bool = False) -> ChatTurnEntry:
-    return ChatTurnEntry(messages=messages, source_item_id="x", compressed=compressed)
+def _make_entry(
+    messages: list[dict],
+    *,
+    source_item_id: str = "x",
+    compressed: bool = False,
+) -> ChatTurnEntry:
+    return ChatTurnEntry(
+        messages=messages, source_item_id=source_item_id, compressed=compressed
+    )
 
 
 def _user_msg(text: str) -> dict:
@@ -228,6 +236,20 @@ def test_ingest_turn_calls_append_source_item():
     item: SourceItem = store.append_source_item.call_args[0][0]
     assert item.session_id == "uuid-test-session"
     assert item.user_id == "u1"
+    assert item.metadata["memory_compression"]["status"] == "pending"
+
+
+def test_ingest_turn_preserves_source_item_metadata():
+    backend, store = _make_backend()
+    backend.ingest_turn(
+        session_key="s1",
+        messages=[_user_msg("hello")],
+        source_item_metadata={"input_mode": "voice"},
+    )
+
+    item: SourceItem = store.append_source_item.call_args[0][0]
+    assert item.metadata["input_mode"] == "voice"
+    assert item.metadata["memory_compression"]["status"] == "pending"
 
 
 def test_ingest_turn_truncates_tool_results():
@@ -428,6 +450,35 @@ async def test_compress_batch_marks_entries_compressed():
 
 
 @pytest.mark.asyncio
+async def test_compress_batch_marks_source_items_metadata_compressed():
+    backend, store = _make_backend(compress_batch_size=2)
+    backend._compressor.compress = AsyncMock(
+        return_value=CompressResult(
+            success=True,
+            prompt_messages=[],
+            raw_llm_output="",
+            produced_items=[{"text": "memory"}],
+            filtered_items=[{"text": "filtered"}],
+            latency_ms=0.0,
+        )
+    )
+
+    queue = backend._get_queue("s1")
+    queue.append(_make_entry([_user_msg("m0")], source_item_id="src-0"))
+    queue.append(_make_entry([_user_msg("m1")], source_item_id="src-1"))
+
+    await backend._compress_batch_async("s1")
+
+    calls = store.update_source_item_metadata.call_args_list
+    assert [call.kwargs["source_item_id"] for call in calls] == ["src-0", "src-1"]
+    metadata = calls[0].kwargs["metadata_patch"]["memory_compression"]
+    assert metadata["status"] == "compressed"
+    assert metadata["produced_item_count"] == 1
+    assert metadata["filtered_item_count"] == 1
+    assert metadata["compression_id"]
+
+
+@pytest.mark.asyncio
 async def test_compress_batch_trims_old_compressed_entries():
     backend, _ = _make_backend(compress_batch_size=2, compress_context_turns=2)
     backend._compressor.compress = AsyncMock(
@@ -457,7 +508,7 @@ async def test_compress_batch_trims_old_compressed_entries():
 
 @pytest.mark.asyncio
 async def test_compress_batch_skips_marking_on_compressor_failure():
-    backend, _ = _make_backend(compress_batch_size=2)
+    backend, store = _make_backend(compress_batch_size=2)
     backend._compressor.compress = AsyncMock(
         return_value=CompressResult(
             success=False,
@@ -470,12 +521,17 @@ async def test_compress_batch_skips_marking_on_compressor_failure():
     )
 
     queue = backend._get_queue("s1")
-    queue.append(_make_entry([_user_msg("m0")]))
-    queue.append(_make_entry([_user_msg("m1")]))
+    queue.append(_make_entry([_user_msg("m0")], source_item_id="src-0"))
+    queue.append(_make_entry([_user_msg("m1")], source_item_id="src-1"))
 
     await backend._compress_batch_async("s1")
 
     assert not any(e.compressed for e in queue)
+    calls = store.update_source_item_metadata.call_args_list
+    assert [call.kwargs["source_item_id"] for call in calls] == ["src-0", "src-1"]
+    metadata = calls[0].kwargs["metadata_patch"]["memory_compression"]
+    assert metadata["status"] == "failed"
+    assert metadata["error"] == "fail"
 
 
 @pytest.mark.asyncio
@@ -558,19 +614,24 @@ async def test_compress_batch_uses_projected_entries_for_compressor():
 
 
 def _make_source_item(
-    messages: list[dict], *, id_: str, session_id: str = "s1"
+    messages: list[dict],
+    *,
+    id_: str,
+    session_id: str = "s1",
+    metadata: dict | None = None,
 ) -> SourceItem:
     item = SourceItem(
         source_type="chat_turn",
         user_id="u1",
         session_id=session_id,
         content=messages,
+        metadata=metadata or {},
     )
     item.id = id_
     return item
 
 
-def test_recover_populates_queue_as_compressed():
+def test_recover_populates_queue_as_uncompressed_without_compression_evidence():
     backend, store = _make_backend(compress_context_turns=4)
     # store returns desc order (newest first)
     store.list_source_items.return_value = [
@@ -582,14 +643,14 @@ def test_recover_populates_queue_as_compressed():
 
     queue = list(backend._get_queue("sess1"))
     assert len(queue) == 2
-    assert all(e.compressed for e in queue)
+    assert not any(e.compressed for e in queue)
     # after reverse: chronological order (oldest first)
     assert queue[0].source_item_id == "s1"
     assert queue[1].source_item_id == "s2"
 
 
-def test_recover_uses_compress_context_turns_as_limit():
-    backend, store = _make_backend(compress_context_turns=3)
+def test_recover_uses_queue_hard_limit_as_limit():
+    backend, store = _make_backend(compress_context_turns=3, queue_hard_limit=12)
     backend._session_id_cache["sess1"] = "sess1"
     store.list_source_items.return_value = []
 
@@ -598,7 +659,7 @@ def test_recover_uses_compress_context_turns_as_limit():
     store.list_source_items.assert_called_once_with(
         user_id="u1",
         session_id="sess1",
-        limit=3,
+        limit=12,
         order="desc",
     )
 
@@ -647,7 +708,60 @@ def test_recover_handles_store_exception_gracefully():
     assert "sess1" not in backend._queues or len(backend._queues.get("sess1", [])) == 0
 
 
-def test_recover_get_turn_history_returns_empty_after_recovery():
+def test_recover_marks_metadata_compressed_source_items_compressed():
+    backend, store = _make_backend(compress_context_turns=4)
+    store.list_source_items.return_value = [
+        _make_source_item([_user_msg("b")], id_="s2"),
+        _make_source_item(
+            [_user_msg("a")],
+            id_="s1",
+            metadata={"memory_compression": {"status": "compressed"}},
+        ),
+    ]
+
+    backend.recover("sess1")
+
+    queue = list(backend._get_queue("sess1"))
+    assert [e.source_item_id for e in queue] == ["s1", "s2"]
+    assert [e.compressed for e in queue] == [True, False]
+
+
+def test_recover_does_not_leave_compressed_turn_after_uncompressed_gap():
+    backend, store = _make_backend(compress_context_turns=4)
+    store.list_source_items.return_value = [
+        _make_source_item(
+            [_user_msg("second")],
+            id_="s2",
+            metadata={"memory_compression": {"status": "compressed"}},
+        ),
+        _make_source_item([_user_msg("first")], id_="s1"),
+    ]
+
+    backend.recover("sess1")
+
+    queue = list(backend._get_queue("sess1"))
+    assert [e.source_item_id for e in queue] == ["s1", "s2"]
+    assert [e.compressed for e in queue] == [False, False]
+
+
+def test_recover_does_not_treat_memory_items_as_compression_state():
+    backend, store = _make_backend(compress_context_turns=4)
+    store.list_source_items.return_value = [
+        _make_source_item([_user_msg("a")], id_="s1"),
+    ]
+    store.fetch_memory_items.return_value = [
+        StoreMemoryItem(user_id="u1", source_item_id="s1", memory_kind="fact", text="a")
+    ]
+
+    backend.recover("sess1")
+
+    queue = list(backend._get_queue("sess1"))
+    assert len(queue) == 1
+    assert queue[0].compressed is False
+    store.fetch_memory_items.assert_not_called()
+
+
+def test_recover_get_turn_history_returns_recovered_uncompressed_messages():
     backend, store = _make_backend(compress_context_turns=4)
     store.list_source_items.return_value = [
         _make_source_item([_user_msg("a"), _assistant_msg("b")], id_="s1"),
@@ -656,7 +770,33 @@ def test_recover_get_turn_history_returns_empty_after_recovery():
     backend.recover("sess1")
 
     history = backend.get_turn_history(session_key="sess1", max_messages=100)
-    assert history == []  # all recovered entries are compressed
+    assert [msg["content"] for msg in history] == ["a", "b"]
+
+
+def test_fetch_l2_context_includes_legacy_session_key_items():
+    backend, store = _make_backend(compress_l2_context_limit=2)
+    backend._session_id_cache["sess1"] = "uuid-sess1"
+    uuid_item = StoreMemoryItem(
+        user_id="u1",
+        source_item_id="src-uuid",
+        memory_kind="conversation",
+        text="uuid memory",
+        session_id="uuid-sess1",
+    )
+    legacy_item = StoreMemoryItem(
+        user_id="u1",
+        source_item_id="src-legacy",
+        memory_kind="conversation",
+        text="legacy memory",
+        session_id="sess1",
+    )
+    store.list_memory_items.side_effect = [[uuid_item], [legacy_item]]
+
+    items = backend._fetch_l2_context("sess1")
+
+    assert [item.text for item in items] == ["uuid memory", "legacy memory"]
+    assert store.list_memory_items.call_args_list[0].kwargs["session_id"] == "uuid-sess1"
+    assert store.list_memory_items.call_args_list[1].kwargs["session_id"] == "sess1"
 
 
 # ---------------------------------------------------------------------------
@@ -685,6 +825,34 @@ async def test_maybe_trigger_compression_launches_task():
 
     backend._maybe_trigger_compression("s1", queue)
     assert "s1" in backend._compressing
+
+    await asyncio.sleep(0)
+    await asyncio.sleep(0)
+
+    backend._compressor.compress.assert_called_once()
+
+
+@pytest.mark.asyncio
+async def test_maybe_trigger_compression_launches_at_exact_threshold():
+    import asyncio
+
+    backend, _ = _make_backend(compress_trigger_turns=2, compress_batch_size=1)
+    backend._compressor.compress = AsyncMock(
+        return_value=CompressResult(
+            success=True,
+            prompt_messages=[],
+            raw_llm_output="",
+            produced_items=[],
+            latency_ms=0.0,
+        )
+    )
+
+    queue = backend._get_queue("s1")
+    for i in range(2):
+        queue.append(_make_entry([_user_msg(f"m{i}")]))
+
+    triggered = backend._maybe_trigger_compression("s1", queue)
+    assert triggered is True
 
     await asyncio.sleep(0)
     await asyncio.sleep(0)
@@ -809,8 +977,10 @@ async def test_drain_session_last_batch_has_no_lookahead():
         return [item.text for item in items]
 
     captured: list[dict] = []
+    captured_session_ids: list[str | None] = []
 
-    async def _capture(session_key, prev, target, l2, lookahead):
+    async def _capture(session_key, prev, target, l2, lookahead, *, session_id=None):
+        captured_session_ids.append(session_id)
         captured.append(
             {
                 "prev": _text(prev),
@@ -830,6 +1000,7 @@ async def test_drain_session_last_batch_has_no_lookahead():
 
     assert all(e.compressed for e in queue)
     assert len(captured) == 4
+    assert captured_session_ids == ["uuid-test-session"] * 4
     l2_expected = ["fact0", "fact1"]
     assert captured[0] == {
         "prev": [],

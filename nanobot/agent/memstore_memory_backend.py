@@ -36,6 +36,50 @@ class ChatTurnEntry:
     compressed: bool = False
 
 
+_MEMORY_COMPRESSION_KEY = "memory_compression"
+_MEMORY_COMPRESSION_PENDING = "pending"
+_MEMORY_COMPRESSION_COMPRESSED = "compressed"
+_MEMORY_COMPRESSION_FAILED = "failed"
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def _build_memory_compression_metadata(
+    status: str,
+    *,
+    compression_id: str | None = None,
+    produced_item_count: int | None = None,
+    filtered_item_count: int | None = None,
+    error: str | None = None,
+) -> dict[str, Any]:
+    payload: dict[str, Any] = {"status": status, "updated_at": _now_iso()}
+    if status == _MEMORY_COMPRESSION_PENDING:
+        payload["queued_at"] = payload["updated_at"]
+    if status == _MEMORY_COMPRESSION_COMPRESSED:
+        payload["compressed_at"] = payload["updated_at"]
+    if status == _MEMORY_COMPRESSION_FAILED:
+        payload["failed_at"] = payload["updated_at"]
+    if compression_id:
+        payload["compression_id"] = compression_id
+    if produced_item_count is not None:
+        payload["produced_item_count"] = produced_item_count
+    if filtered_item_count is not None:
+        payload["filtered_item_count"] = filtered_item_count
+    if error:
+        payload["error"] = error
+    return payload
+
+
+def _is_source_item_compressed(item: SourceItem) -> bool:
+    metadata = item.metadata if isinstance(item.metadata, dict) else {}
+    compression = metadata.get(_MEMORY_COMPRESSION_KEY)
+    if not isinstance(compression, dict):
+        return False
+    return compression.get("status") == _MEMORY_COMPRESSION_COMPRESSED
+
+
 def _truncate_tool_results(
     messages: list[dict[str, Any]], max_chars: int
 ) -> list[dict[str, Any]]:
@@ -200,13 +244,17 @@ class MemstoreMemoryBackend:
 
         truncated = _truncate_tool_results(messages, self._config.tool_result_max_chars)
         session_id = self._get_or_create_session_id(session_key)
+        metadata = dict(source_item_metadata or {})
+        metadata[_MEMORY_COMPRESSION_KEY] = _build_memory_compression_metadata(
+            _MEMORY_COMPRESSION_PENDING
+        )
 
         source_item = SourceItem(
             source_type=SourceType.CHAT_TURN,
             user_id=self._user_id,
             session_id=session_id,
             content=truncated,
-            metadata=source_item_metadata or {},
+            metadata=metadata,
         )
         self._store.append_source_item(source_item)
 
@@ -244,9 +292,10 @@ class MemstoreMemoryBackend:
     def recover(self, session_key: str) -> None:
         """Rebuild ChatTurnQueue from persisted SourceItems after a restart.
 
-        Loads the most recent compress_context_turns items and marks them all
-        as compressed, populating the overlap buffer for future compression.
-        Turns that were uncompressed at crash time are not recoverable.
+        Loads the most recent queue_hard_limit items and restores their
+        compressed state from source item metadata.
+        Items without compression evidence stay uncompressed so they can still
+        be compressed after a restart.
         No-op if the queue is already populated.
         """
         if self._queues.get(session_key):
@@ -257,7 +306,7 @@ class MemstoreMemoryBackend:
             items = self._store.list_source_items(
                 user_id=self._user_id,
                 session_id=session_id,
-                limit=self._config.compress_context_turns,
+                limit=self._config.queue_hard_limit,
                 order="desc",
             )
         except Exception:
@@ -271,16 +320,38 @@ class MemstoreMemoryBackend:
         queue = self._get_queue(session_key)
         for item in items:
             messages = item.content if isinstance(item.content, list) else []
+            source_item_id = item.id or ""
             queue.append(
                 ChatTurnEntry(
                     messages=messages,
-                    source_item_id=item.id or "",
-                    compressed=True,
+                    source_item_id=source_item_id,
+                    compressed=_is_source_item_compressed(item),
                 )
             )
+        self._enforce_recovered_compression_prefix(queue)
+        self._trim_compressed(queue)
         logger.debug(
             "Recovered {} turns into ChatTurnQueue for {}", len(items), session_key
         )
+
+    @staticmethod
+    def _enforce_recovered_compression_prefix(queue: deque[ChatTurnEntry]) -> None:
+        """Keep recovered compression state chronological and conservative.
+
+        Compression always processes the oldest uncompressed turns first. If
+        persisted evidence has a gap, for example [uncompressed, compressed],
+        the later compressed state is unsafe to trust as previous context. In
+        that case keep the first gap uncompressed and mark everything after it
+        uncompressed too. This may reprocess a later turn, but it prevents a
+        future turn from being injected as history for an older target.
+        """
+        saw_uncompressed = False
+        for entry in queue:
+            if not entry.compressed:
+                saw_uncompressed = True
+                continue
+            if saw_uncompressed:
+                entry.compressed = False
 
     # ------------------------------------------------------------------
     # Internal — emergency eviction
@@ -310,7 +381,7 @@ class MemstoreMemoryBackend:
         if self._stopping:
             return False
         uncompressed = sum(1 for e in queue if not e.compressed)
-        if uncompressed <= self._config.compress_trigger_turns:
+        if uncompressed < self._config.compress_trigger_turns:
             return False
         if session_key in self._compressing:
             return False
@@ -366,6 +437,7 @@ class MemstoreMemoryBackend:
 
     async def _compress_batch_async(self, session_key: str) -> bool:
         queue = self._get_queue(session_key)
+        session_id = self._get_or_create_session_id(session_key)
 
         prev_entries = [e for e in queue if e.compressed][
             -self._config.compress_context_turns :
@@ -415,6 +487,7 @@ class MemstoreMemoryBackend:
             compress_target_entries,
             recent_l2,
             compress_lookahead_entries,
+            session_id=session_id,
         )
 
         trace.finished_at = datetime.now(timezone.utc).isoformat()
@@ -435,12 +508,68 @@ class MemstoreMemoryBackend:
                 )
 
         if not result.success:
+            self._mark_target_entries_compression_state(
+                target_entries,
+                status=_MEMORY_COMPRESSION_FAILED,
+                compression_id=trace.compression_id,
+                produced_item_count=len(result.produced_items),
+                filtered_item_count=len(result.filtered_items),
+                error=result.error,
+            )
             return False
 
+        self._mark_target_entries_compression_state(
+            target_entries,
+            status=_MEMORY_COMPRESSION_COMPRESSED,
+            compression_id=trace.compression_id,
+            produced_item_count=len(result.produced_items),
+            filtered_item_count=len(result.filtered_items),
+        )
         for entry in target_entries:
             entry.compressed = True
         self._trim_compressed(queue)
         return True
+
+    def _mark_target_entries_compression_state(
+        self,
+        entries: list[ChatTurnEntry],
+        *,
+        status: str,
+        compression_id: str,
+        produced_item_count: int,
+        filtered_item_count: int,
+        error: str | None = None,
+    ) -> None:
+        """Persist source item memory-compression lifecycle state."""
+        metadata_patch = {
+            _MEMORY_COMPRESSION_KEY: _build_memory_compression_metadata(
+                status,
+                compression_id=compression_id,
+                produced_item_count=produced_item_count,
+                filtered_item_count=filtered_item_count,
+                error=error,
+            )
+        }
+        for entry in entries:
+            if not entry.source_item_id:
+                continue
+            try:
+                updated = self._store.update_source_item_metadata(
+                    user_id=self._user_id,
+                    source_item_id=entry.source_item_id,
+                    metadata_patch=metadata_patch,
+                )
+            except Exception:
+                logger.warning(
+                    "Failed to update memory compression state for source item {}",
+                    entry.source_item_id,
+                )
+                continue
+            if updated is None:
+                logger.warning(
+                    "Source item {} not found while updating memory compression state",
+                    entry.source_item_id,
+                )
 
     def _project_entries_for_compression(
         self, entries: list[ChatTurnEntry]
@@ -464,11 +593,30 @@ class MemstoreMemoryBackend:
         if session_id is None:
             return []
         try:
-            return self._store.list_memory_items(
+            items = self._store.list_memory_items(
                 user_id=self._user_id,
                 session_id=session_id,
                 limit=self._config.compress_l2_context_limit,
             )
+            if len(items) >= self._config.compress_l2_context_limit:
+                return items
+            if session_id == session_key:
+                return items
+            legacy_items = self._store.list_memory_items(
+                user_id=self._user_id,
+                session_id=session_key,
+                limit=self._config.compress_l2_context_limit - len(items),
+            )
+            seen = {item.id for item in items if item.id}
+            for item in legacy_items:
+                if item.id and item.id in seen:
+                    continue
+                items.append(item)
+                if item.id:
+                    seen.add(item.id)
+                if len(items) >= self._config.compress_l2_context_limit:
+                    break
+            return items
         except Exception:
             logger.warning(
                 "Failed to fetch L2 context for compression ({})", session_key

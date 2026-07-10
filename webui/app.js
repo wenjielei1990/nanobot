@@ -47,6 +47,9 @@ const elements = {
   knowledgeStatus: document.getElementById("knowledge-status"),
   knowledgeContent: document.getElementById("knowledge-content"),
   knowledgeIncludeSensitive: document.getElementById("knowledge-include-sensitive"),
+  memoryRefreshBtn: document.getElementById("memory-refresh-btn"),
+  memoryStatus: document.getElementById("memory-status"),
+  memoryContent: document.getElementById("memory-content"),
   sidebarResizer: document.getElementById("sidebar-resizer"),
   shell: document.querySelector(".shell"),
   contentShell: document.querySelector(".content-shell"),
@@ -126,11 +129,19 @@ const settingsSectionViewModes = {
   Doctor: "rendered",
   Config: "rendered",
   "Bootstrap Files": "rendered",
+  "Memory Runtime": "rendered",
+  "Memory Items": "rendered",
+  "Source Items": "rendered",
+  "Compression Runs": "rendered",
 };
 const settingsSectionOpenStates = {
   Doctor: false,
   Predicates: false,
   Changes: false,
+  "Memory Runtime": false,
+  "Memory Items": true,
+  "Source Items": false,
+  "Compression Runs": false,
 };
 
 function clampDebugPanelWidth(width) {
@@ -214,10 +225,17 @@ function loadState() {
           settingsData: null,
           knowledgeData: null,
           knowledgeDoctorData: null,
+          memoryData: null,
+          memorySessionFilter: "",
           knowledgeSelection: {
             entityId: null,
             propertyId: null,
             relationId: null,
+          },
+          memorySelection: {
+            itemId: null,
+            sourceItemId: null,
+            compressionId: null,
           },
           recoveredChatsWorkspacePath: "",
           chatListStatus: { kind: "connecting", text: "Loading chats..." },
@@ -251,10 +269,17 @@ function loadState() {
     settingsData: null,
     knowledgeData: null,
     knowledgeDoctorData: null,
+    memoryData: null,
+    memorySessionFilter: "",
     knowledgeSelection: {
       entityId: null,
       propertyId: null,
       relationId: null,
+    },
+    memorySelection: {
+      itemId: null,
+      sourceItemId: null,
+      compressionId: null,
     },
     recoveredChatsWorkspacePath: "",
     chatListStatus: { kind: "connecting", text: "Loading chats..." },
@@ -772,6 +797,11 @@ function setSettingsStatus(kind, text) {
 function setKnowledgeStatus(kind, text) {
   elements.knowledgeStatus.textContent = text;
   elements.knowledgeStatus.className = `status ${kind}`;
+}
+
+function setMemoryStatus(kind, text) {
+  elements.memoryStatus.textContent = text;
+  elements.memoryStatus.className = `status ${kind}`;
 }
 
 function getDebugPanelSessionId() {
@@ -3582,6 +3612,501 @@ function renderKnowledgeView() {
   );
 }
 
+function createMemoryRuntimeSection(payload) {
+  const counts = payload.counts || {};
+  const badges = document.createElement("div");
+  badges.className = "knowledge-runtime-badges";
+  for (const [label, value] of [
+    ["memories", counts.memory_items ?? 0],
+    ["sources", counts.source_items ?? 0],
+    ["sessions", counts.sessions ?? 0],
+    ["compression", counts.compression_runs ?? 0],
+  ]) {
+    badges.appendChild(createKnowledgeBadge(label, value, "total"));
+  }
+
+  const body = document.createElement("div");
+  body.className = "knowledge-runtime-body";
+  body.appendChild(renderDebugObject({
+    enabled: Boolean(payload.enabled),
+    db_path: payload.db_path || "",
+    db_exists: Boolean(payload.db_exists),
+    workspace_path: payload.workspace_path || "",
+  }));
+
+  return createFoldableSettingsSection(
+    "Memory Runtime",
+    {
+      enabled: Boolean(payload.enabled),
+      db_path: payload.db_path || "",
+      db_exists: Boolean(payload.db_exists),
+      workspace_path: payload.workspace_path || "",
+      counts,
+    },
+    body,
+    { summaryNode: badges },
+  );
+}
+
+function createMemoryTable(columns, rows, emptyText, options = {}) {
+  if (!rows.length) {
+    const empty = document.createElement("p");
+    empty.className = "settings-empty";
+    empty.textContent = emptyText;
+    return empty;
+  }
+
+  const wrap = document.createElement("div");
+  wrap.className = [
+    "knowledge-table-wrap",
+    options.wrapClassName || "",
+  ].filter(Boolean).join(" ");
+  const table = document.createElement("table");
+  table.className = [
+    "knowledge-table",
+    options.tableClassName || "",
+  ].filter(Boolean).join(" ");
+
+  const thead = document.createElement("thead");
+  const headerRow = document.createElement("tr");
+  for (const column of columns) {
+    const th = document.createElement("th");
+    th.textContent = column.label;
+    headerRow.appendChild(th);
+  }
+  thead.appendChild(headerRow);
+  table.appendChild(thead);
+
+  const selectionKeys = {
+    item: "itemId",
+    source: "sourceItemId",
+    compression: "compressionId",
+  };
+  const selectionKey = selectionKeys[options.itemType] || "itemId";
+
+  const tbody = document.createElement("tbody");
+  for (const row of rows) {
+    const tr = document.createElement("tr");
+    const rowId = options.getRowId?.(row);
+    if (options.onSelect && rowId) {
+      const selected = state.memorySelection?.[selectionKey] === rowId;
+      tr.classList.add("knowledge-table-row-clickable");
+      tr.classList.toggle("selected", selected);
+      tr.tabIndex = 0;
+      tr.setAttribute("role", "button");
+      tr.setAttribute("aria-pressed", selected ? "true" : "false");
+      tr.addEventListener("click", () => options.onSelect(row));
+      tr.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          options.onSelect(row);
+        }
+      });
+    }
+    for (const column of columns) {
+      const td = document.createElement("td");
+      const value = column.render ? column.render(row) : row[column.key];
+      td.textContent = formatKnowledgeValue(value);
+      td.title = td.textContent;
+      tr.appendChild(td);
+    }
+    tbody.appendChild(tr);
+  }
+  table.appendChild(tbody);
+  wrap.appendChild(table);
+  return wrap;
+}
+
+function findSelectedMemoryItem(type, rows) {
+  const selectionKeys = {
+    item: "itemId",
+    source: "sourceItemId",
+    compression: "compressionId",
+  };
+  const selectionId = state.memorySelection?.[selectionKeys[type]];
+  if (!selectionId) {
+    return null;
+  }
+  const item = rows.find((row) => {
+    if (type === "source") return row.source_item_id === selectionId;
+    if (type === "compression") return row.compression_id === selectionId;
+    return row.memory_id === selectionId;
+  });
+  return item ? { type, item } : null;
+}
+
+function setMemorySelection(type, id) {
+  const selectionKeys = {
+    item: "itemId",
+    source: "sourceItemId",
+    compression: "compressionId",
+  };
+  state.memorySelection = {
+    itemId: state.memorySelection?.itemId || null,
+    sourceItemId: state.memorySelection?.sourceItemId || null,
+    compressionId: state.memorySelection?.compressionId || null,
+    [selectionKeys[type] || "itemId"]: id,
+  };
+  renderMemoryView();
+  window.requestAnimationFrame(() => {
+    document.getElementById(`memory-detail-card-${type}`)?.scrollIntoView({
+      block: "nearest",
+      behavior: "smooth",
+    });
+  });
+}
+
+function renderMemoryDetailCard(selected) {
+  if (!selected) {
+    return null;
+  }
+  const { type, item } = selected;
+  const isSource = type === "source";
+  const isCompression = type === "compression";
+  const title = isSource
+    ? item.preview || item.source_item_id || "Source Item"
+    : isCompression
+    ? item.target_preview || item.produced_preview || item.compression_id || "Compression Run"
+    : item.text || item.memory_id || "Memory Item";
+  const subtitle = isSource
+    ? `${item.source_type || "source"} · ${item.session_key || item.session_id || ""}`
+    : isCompression
+    ? `${item.success ? "success" : "failed"} · ${item.session_key || ""}`
+    : `${item.memory_level || "memory"} · ${item.memory_kind || "memory"}`;
+  const fields = isSource
+    ? [
+        ["Source Item ID", item.source_item_id],
+        ["Session", item.session_key || item.session_id],
+        ["Type", item.source_type],
+        ["Messages", item.message_count],
+        ["Created", item.created_at],
+      ]
+    : isCompression
+    ? [
+        ["Compression ID", item.compression_id],
+        ["Session", item.session_key],
+        ["Success", item.success],
+        ["Target Turns", item.target_turn_count],
+        ["Produced Items", item.produced_item_count],
+        ["Filtered Items", item.filtered_item_count],
+        ["Latency ms", item.latency_ms],
+        ["Model", item.model],
+        ["Started", item.started_at],
+        ["Finished", item.finished_at],
+        ["Error", item.error],
+      ]
+    : [
+        ["Memory ID", item.memory_id],
+        ["Level", item.memory_level],
+        ["Kind", item.memory_kind],
+        ["Session", item.session_key || item.session_id],
+        ["Source Item", item.source_item_id],
+        ["Created", item.created_at],
+      ];
+
+  const card = document.createElement("article");
+  card.className = `knowledge-detail-card item memory-detail-card ${type}`.trim();
+  card.id = `memory-detail-card-${type}`;
+
+  const header = document.createElement("div");
+  header.className = "knowledge-detail-header";
+  const titleWrap = document.createElement("div");
+  const eyebrow = document.createElement("p");
+  eyebrow.className = "eyebrow";
+  eyebrow.textContent = type === "item" ? "Memory Item" : isSource ? "Source Item" : "Compression Run";
+  titleWrap.appendChild(eyebrow);
+  const heading = document.createElement("h3");
+  heading.textContent = formatKnowledgeValue(title) || "Memory Detail";
+  titleWrap.appendChild(heading);
+  const subtitleEl = document.createElement("p");
+  subtitleEl.className = "knowledge-detail-subtitle";
+  subtitleEl.textContent = subtitle;
+  titleWrap.appendChild(subtitleEl);
+  header.appendChild(titleWrap);
+  card.appendChild(header);
+
+  const grid = document.createElement("div");
+  grid.className = "knowledge-card-grid";
+  for (const [label, value] of fields) {
+    grid.appendChild(createKnowledgeCardField(label, value));
+  }
+  card.appendChild(grid);
+
+  const longText = type === "item"
+    ? createKnowledgeLongTextBlock("Memory Text", item.text)
+    : isSource
+    ? createKnowledgeLongTextBlock("Source Preview", item.preview)
+    : createKnowledgeLongTextBlock("Target Turns", item.target_preview);
+  if (longText) {
+    card.appendChild(longText);
+  }
+  if (isCompression) {
+    for (const [label, value] of [
+      ["Produced Memories", item.produced_preview],
+      ["Filtered Candidates", item.filtered_preview],
+    ]) {
+      const block = createKnowledgeLongTextBlock(label, value);
+      if (block) {
+        card.appendChild(block);
+      }
+    }
+  }
+
+  const raw = document.createElement("details");
+  raw.className = "knowledge-card-raw";
+  const summary = document.createElement("summary");
+  summary.textContent = "All fields";
+  raw.appendChild(summary);
+  raw.appendChild(renderDebugObject(item, 0, { collapsibleTopLevelFields: true }));
+  card.appendChild(raw);
+  return card;
+}
+
+function createMemorySectionBadge(label, value) {
+  const badges = document.createElement("div");
+  badges.className = "knowledge-runtime-badges";
+  badges.appendChild(createKnowledgeBadge(label, value, "total"));
+  return badges;
+}
+
+function getMemorySessionOptions(payload) {
+  const seen = new Set();
+  const options = [];
+  const addOption = (sessionKey, sessionId) => {
+    const key = String(sessionKey || sessionId || "").trim();
+    if (!key || seen.has(key)) {
+      return;
+    }
+    seen.add(key);
+    options.push({
+      value: key,
+      label: key,
+      sessionId: sessionId || "",
+    });
+  };
+
+  for (const session of Array.isArray(payload.sessions) ? payload.sessions : []) {
+    addOption(session.session_key, session.session_id);
+  }
+  for (const row of Array.isArray(payload.memory_items) ? payload.memory_items : []) {
+    addOption(row.session_key, row.session_id);
+  }
+  for (const row of Array.isArray(payload.source_items) ? payload.source_items : []) {
+    addOption(row.session_key, row.session_id);
+  }
+  for (const row of Array.isArray(payload.compression_runs) ? payload.compression_runs : []) {
+    addOption(row.session_key, "");
+  }
+  return options;
+}
+
+function memoryRowMatchesSession(row, sessionKey) {
+  if (!sessionKey) {
+    return true;
+  }
+  return row.session_key === sessionKey || row.session_id === sessionKey;
+}
+
+function createMemorySessionFilter(payload, options) {
+  const wrapper = document.createElement("div");
+  wrapper.className = "memory-filter-bar";
+
+  const label = document.createElement("label");
+  label.className = "memory-session-filter";
+
+  const labelText = document.createElement("span");
+  labelText.textContent = "Session";
+  label.appendChild(labelText);
+
+  const select = document.createElement("select");
+  select.className = "memory-session-select";
+
+  const all = document.createElement("option");
+  all.value = "";
+  all.textContent = "All sessions";
+  select.appendChild(all);
+
+  for (const option of options) {
+    const el = document.createElement("option");
+    el.value = option.value;
+    el.textContent = option.sessionId
+      ? `${option.label} · ${option.sessionId}`
+      : option.label;
+    select.appendChild(el);
+  }
+  select.value = state.memorySessionFilter || "";
+  select.addEventListener("change", () => {
+    state.memorySessionFilter = select.value;
+    renderMemoryView();
+  });
+  label.appendChild(select);
+  wrapper.appendChild(label);
+
+  const counts = payload.counts || {};
+  const summary = document.createElement("span");
+  summary.className = "memory-filter-summary";
+  summary.textContent = state.memorySessionFilter
+    ? `Filtered to ${state.memorySessionFilter}`
+    : `${counts.memory_items ?? 0} memories across ${counts.sessions ?? 0} sessions`;
+  wrapper.appendChild(summary);
+
+  return wrapper;
+}
+
+function renderMemoryView() {
+  renderInspectorTabs();
+  const payload = state.memoryData;
+  elements.memoryContent.innerHTML = "";
+
+  if (!payload) {
+    const empty = document.createElement("p");
+    empty.className = "settings-empty";
+    empty.textContent = "No memory snapshot loaded yet.";
+    elements.memoryContent.appendChild(empty);
+    return;
+  }
+
+  if (!payload.enabled) {
+    const empty = document.createElement("p");
+    empty.className = "settings-empty";
+    empty.textContent = "Memstore is disabled in config.";
+    elements.memoryContent.appendChild(empty);
+    return;
+  }
+
+  const note = document.createElement("p");
+  note.className = "settings-note";
+  note.textContent =
+    "Memory is shown as compressed semantic items plus their source turns. Click a row to inspect the stored text, lineage fields, and raw payload.";
+  elements.memoryContent.appendChild(note);
+
+  const sessionOptions = getMemorySessionOptions(payload);
+  const sessionValues = new Set(sessionOptions.map((option) => option.value));
+  if (state.memorySessionFilter && !sessionValues.has(state.memorySessionFilter)) {
+    state.memorySessionFilter = "";
+  }
+  elements.memoryContent.appendChild(
+    createMemorySessionFilter(payload, sessionOptions),
+  );
+
+  const allMemoryItems = Array.isArray(payload.memory_items) ? payload.memory_items : [];
+  const allSourceItems = Array.isArray(payload.source_items) ? payload.source_items : [];
+  const allCompressionRuns = Array.isArray(payload.compression_runs)
+    ? payload.compression_runs
+    : [];
+  const memoryItems = allMemoryItems.filter((row) =>
+    memoryRowMatchesSession(row, state.memorySessionFilter),
+  );
+  const sourceItems = allSourceItems.filter((row) =>
+    memoryRowMatchesSession(row, state.memorySessionFilter),
+  );
+  const compressionRuns = allCompressionRuns.filter((row) =>
+    memoryRowMatchesSession(row, state.memorySessionFilter),
+  );
+  let selectedMemory = findSelectedMemoryItem("item", memoryItems);
+  let selectedSource = findSelectedMemoryItem("source", sourceItems);
+  let selectedCompression = findSelectedMemoryItem("compression", compressionRuns);
+  if (state.memorySelection?.itemId && !selectedMemory) {
+    state.memorySelection.itemId = null;
+    selectedMemory = null;
+  }
+  if (state.memorySelection?.sourceItemId && !selectedSource) {
+    state.memorySelection.sourceItemId = null;
+    selectedSource = null;
+  }
+  if (state.memorySelection?.compressionId && !selectedCompression) {
+    state.memorySelection.compressionId = null;
+    selectedCompression = null;
+  }
+
+  elements.memoryContent.appendChild(createMemoryRuntimeSection(payload));
+
+  const memoryColumns = [
+    { key: "text", label: "Memory Text" },
+    { key: "memory_level", label: "Level" },
+    { key: "memory_kind", label: "Kind" },
+    { key: "session_key", label: "Session" },
+    { key: "source_item_id", label: "Source Item" },
+    { key: "created_at", label: "Created" },
+  ];
+  elements.memoryContent.appendChild(
+    createFoldableSettingsSection(
+      "Memory Items",
+      memoryItems,
+      createKnowledgeSectionBody(
+        renderMemoryDetailCard(selectedMemory),
+        createMemoryTable(memoryColumns, memoryItems, "No memory items found.", {
+          itemType: "item",
+          getRowId: (row) => row.memory_id,
+          onSelect: (row) => setMemorySelection("item", row.memory_id),
+        }),
+      ),
+      { summaryNode: createMemorySectionBadge("memories", memoryItems.length) },
+    ),
+  );
+
+  const sourceColumns = [
+    { key: "preview", label: "Preview" },
+    { key: "session_key", label: "Session" },
+    { key: "message_count", label: "Messages" },
+    { key: "source_type", label: "Type" },
+    { key: "source_item_id", label: "Source Item ID" },
+    { key: "created_at", label: "Created" },
+  ];
+  elements.memoryContent.appendChild(
+    createFoldableSettingsSection(
+      "Source Items",
+      sourceItems,
+      createKnowledgeSectionBody(
+        renderMemoryDetailCard(selectedSource),
+        createMemoryTable(sourceColumns, sourceItems, "No source items found.", {
+          itemType: "source",
+          getRowId: (row) => row.source_item_id,
+          onSelect: (row) => setMemorySelection("source", row.source_item_id),
+        }),
+      ),
+      { summaryNode: createMemorySectionBadge("sources", sourceItems.length) },
+    ),
+  );
+
+  const compressionColumns = [
+    { key: "target_preview", label: "Target Turns" },
+    { key: "produced_preview", label: "Produced Memories" },
+    { key: "filtered_preview", label: "Filtered Candidates" },
+    { key: "session_key", label: "Session" },
+    {
+      key: "success",
+      label: "Status",
+      render: (row) => (row.success ? "ok" : "error"),
+    },
+    { key: "target_turn_count", label: "Turns" },
+    { key: "produced_item_count", label: "Items" },
+    { key: "filtered_item_count", label: "Filtered" },
+    { key: "latency_ms", label: "Latency ms" },
+    { key: "started_at", label: "Started" },
+  ];
+  elements.memoryContent.appendChild(
+    createFoldableSettingsSection(
+      "Compression Runs",
+      compressionRuns,
+      createKnowledgeSectionBody(
+        renderMemoryDetailCard(selectedCompression),
+        createMemoryTable(
+          compressionColumns,
+          compressionRuns,
+          "No compression runs found.",
+          {
+            itemType: "compression",
+            getRowId: (row) => row.compression_id,
+            onSelect: (row) => setMemorySelection("compression", row.compression_id),
+          },
+        ),
+      ),
+      { summaryNode: createMemorySectionBadge("runs", compressionRuns.length) },
+    ),
+  );
+}
+
 async function loadSettings() {
   setSettingsStatus("connecting", "Loading settings...");
   try {
@@ -3645,6 +4170,27 @@ async function loadKnowledge() {
   }
 }
 
+async function loadMemory() {
+  setMemoryStatus("connecting", "Loading memory...");
+  try {
+    const response = await fetch("/debug/memory", {
+      method: "GET",
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    });
+    if (!response.ok) {
+      throw new Error(`Failed to load memory (${response.status})`);
+    }
+    state.memoryData = await response.json();
+    setMemoryStatus("connected", "Loaded");
+    renderMemoryView();
+  } catch (error) {
+    state.memoryData = null;
+    setMemoryStatus("disconnected", error.message || "Failed to load memory.");
+    renderMemoryView();
+  }
+}
+
 async function runKnowledgeDoctor({ includeInfo = false } = {}) {
   setKnowledgeStatus("connecting", "Running doctor...");
   const response = await fetch("/debug/knowledge/doctor/run", {
@@ -3678,6 +4224,8 @@ async function openInspectorView(section = "knowledge") {
   render();
   if (state.inspectorSection === "knowledge") {
     await loadKnowledge();
+  } else if (state.inspectorSection === "memory") {
+    await loadMemory();
   }
 }
 
@@ -3686,6 +4234,8 @@ async function selectInspectorSection(section) {
   render();
   if (section === "knowledge") {
     await loadKnowledge();
+  } else if (section === "memory") {
+    await loadMemory();
   }
 }
 
@@ -3854,6 +4404,8 @@ function render() {
     renderInspectorTabs();
     if (state.inspectorSection === "knowledge") {
       renderKnowledgeView();
+    } else if (state.inspectorSection === "memory") {
+      renderMemoryView();
     }
     applyDebugLayout(false);
     return;
@@ -4741,7 +5293,7 @@ elements.inspectorTabKnowledge.addEventListener("click", () => {
 });
 elements.inspectorTabMemory.addEventListener("click", () => {
   selectInspectorSection("memory").catch((error) => {
-    setKnowledgeStatus("disconnected", error.message || "Failed to switch inspector panel.");
+    setMemoryStatus("disconnected", error.message || "Failed to load memory.");
   });
 });
 elements.settingsRefreshBtn.addEventListener("click", () => {
@@ -4752,6 +5304,11 @@ elements.settingsRefreshBtn.addEventListener("click", () => {
 elements.knowledgeRefreshBtn.addEventListener("click", () => {
   loadKnowledge().catch((error) => {
     setKnowledgeStatus("disconnected", error.message || "Failed to load knowledge.");
+  });
+});
+elements.memoryRefreshBtn.addEventListener("click", () => {
+  loadMemory().catch((error) => {
+    setMemoryStatus("disconnected", error.message || "Failed to load memory.");
   });
 });
 elements.knowledgeIncludeSensitive.addEventListener("change", () => {

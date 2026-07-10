@@ -7,6 +7,7 @@ import json
 import mimetypes
 import os
 import tempfile
+from dataclasses import asdict, is_dataclass
 from datetime import datetime
 from functools import partial
 from http import HTTPStatus
@@ -54,6 +55,21 @@ _SENSITIVE_KEY_MARKERS = (
     "password",
     "authorization",
 )
+
+
+def _json_safe(value):
+    """Return a JSON-friendly representation for debug payloads."""
+    if is_dataclass(value):
+        return asdict(value)
+    if isinstance(value, dict):
+        return {str(k): _json_safe(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, tuple):
+        return [_json_safe(v) for v in value]
+    if isinstance(value, set):
+        return sorted(_json_safe(v) for v in value)
+    return value
 
 
 def _detect_suffix(filename: str | None, content_type: str) -> str:
@@ -437,7 +453,9 @@ def run_knowledge_doctor_payload(
             kinds=set(kind_filter),
         )
     finally:
-        store.close()
+        close = getattr(store, "close", None)
+        if callable(close):
+            close()
 
     generated_at = datetime.now().astimezone().isoformat()
     report_payload: dict[str, object] = {
@@ -599,7 +617,327 @@ def load_knowledge_payload(
             },
         }
     finally:
-        store.close()
+        close = getattr(store, "close", None)
+        if callable(close):
+            close()
+
+
+def _source_item_preview(source_item) -> str:
+    """Build a compact preview for a memstore SourceItem."""
+    if isinstance(source_item.content, list):
+        parts: list[str] = []
+        for msg in source_item.content:
+            if not isinstance(msg, dict):
+                continue
+            role = str(msg.get("role") or "message")
+            text = _extract_entry_text(msg)
+            if text:
+                parts.append(f"{role}: {text}")
+            if len(parts) >= 3:
+                break
+        return _short_preview(" / ".join(parts), limit=160)
+    if isinstance(source_item.content, str):
+        return _short_preview(source_item.content)
+    if source_item.content is None:
+        return ""
+    return _short_preview(json.dumps(_json_safe(source_item.content), ensure_ascii=False))
+
+
+def _serialize_memory_session(session) -> dict[str, object]:
+    """Render a memstore session row for the local debug UI."""
+    return {
+        "session_id": session.session_id,
+        "session_key": session.name or session.session_id,
+        "user_id": session.user_id,
+        "agent_id": session.agent_id,
+        "memory_scope": session.memory_scope,
+        "created_at": session.created_at,
+        "last_active_at": session.last_active_at,
+        "metadata": _json_safe(session.metadata),
+    }
+
+
+def _serialize_source_item(source_item, session_by_id: dict[str, object]) -> dict[str, object]:
+    """Render a source turn row for the local debug UI."""
+    session = session_by_id.get(source_item.session_id or "")
+    session_key = getattr(session, "name", None) or source_item.session_id
+    content = _json_safe(source_item.content)
+    message_count = len(content) if isinstance(content, list) else 0
+    return {
+        "source_item_id": source_item.id,
+        "source_type": source_item.source_type,
+        "user_id": source_item.user_id,
+        "agent_id": source_item.agent_id,
+        "session_id": source_item.session_id,
+        "session_key": session_key,
+        "title": source_item.title,
+        "external_ref": source_item.external_ref,
+        "created_at": source_item.created_at,
+        "message_count": message_count,
+        "preview": _source_item_preview(source_item),
+        "metadata": _json_safe(source_item.metadata),
+        "content": content,
+    }
+
+
+def _serialize_memory_item(
+    memory_item,
+    *,
+    session_by_id: dict[str, object],
+    source_by_id: dict[str, dict[str, object]],
+) -> dict[str, object]:
+    """Render one compressed semantic memory row for the local debug UI."""
+    session = session_by_id.get(memory_item.session_id or "")
+    source = source_by_id.get(memory_item.source_item_id)
+    session_key = getattr(session, "name", None) or memory_item.session_id
+    return {
+        "memory_id": memory_item.id,
+        "text": memory_item.text,
+        "memory_kind": memory_item.memory_kind,
+        "memory_level": memory_item.memory_level,
+        "user_id": memory_item.user_id,
+        "agent_id": memory_item.agent_id,
+        "session_id": memory_item.session_id,
+        "session_key": session_key,
+        "source_item_id": memory_item.source_item_id,
+        "source_preview": source.get("preview") if source else "",
+        "source_created_at": source.get("created_at") if source else None,
+        "created_at": memory_item.created_at,
+        "metadata": _json_safe(memory_item.metadata),
+        "source_locator": _json_safe(memory_item.source_locator),
+        "location": _json_safe(memory_item.location),
+        "occurred": _json_safe(memory_item.occurred),
+        "contributing_items": _json_safe(memory_item.contributing_items),
+    }
+
+
+def _compression_turn_preview(turn: dict[str, object]) -> str:
+    """Build a readable preview from one compression target turn."""
+    messages = turn.get("messages")
+    if not isinstance(messages, list):
+        return ""
+    parts: list[str] = []
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        role = str(msg.get("role") or "message")
+        text = _extract_entry_text(msg)
+        if text:
+            parts.append(f"{role}: {text}")
+        if len(parts) >= 3:
+            break
+    return _short_preview(" / ".join(parts), limit=180)
+
+
+def _compression_item_text(item: object) -> str:
+    """Extract the human-facing text from a produced/filtered memory item."""
+    if isinstance(item, str):
+        return item
+    if not isinstance(item, dict):
+        return ""
+    for key in ("text", "memory", "content"):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return _short_preview(json.dumps(_json_safe(item), ensure_ascii=False), limit=180)
+
+
+def _serialize_compression_run(summary: dict[str, object], trace) -> dict[str, object]:
+    """Render a compression run with useful human-readable previews."""
+    if trace is None:
+        return {
+            **summary,
+            "target_preview": "",
+            "produced_item_count": summary.get("produced_item_count", 0),
+            "filtered_item_count": 0,
+            "produced_preview": "",
+            "filtered_preview": "",
+            "target_source_item_ids": [],
+            "produced_items": [],
+            "filtered_items": [],
+        }
+
+    target_turns = trace.target_turns or []
+    produced_items = trace.produced_items or []
+    filtered_items = trace.filtered_items or []
+    target_previews = [
+        _compression_turn_preview(turn)
+        for turn in target_turns
+        if isinstance(turn, dict)
+    ]
+    produced_texts = [
+        text for text in (_compression_item_text(item) for item in produced_items) if text
+    ]
+    filtered_texts = [
+        text for text in (_compression_item_text(item) for item in filtered_items) if text
+    ]
+    target_source_ids = [
+        str(turn.get("source_item_id"))
+        for turn in target_turns
+        if isinstance(turn, dict) and turn.get("source_item_id")
+    ]
+    return {
+        **summary,
+        "finished_at": trace.finished_at,
+        "model": trace.model,
+        "latency_ms": trace.latency_ms,
+        "success": trace.success,
+        "error": trace.error,
+        "target_turn_count": len(target_turns),
+        "produced_item_count": len(produced_items),
+        "filtered_item_count": len(filtered_items),
+        "target_source_item_ids": target_source_ids,
+        "target_preview": _short_preview(" / ".join(target_previews), limit=220),
+        "produced_preview": _short_preview(" / ".join(produced_texts), limit=220),
+        "filtered_preview": _short_preview(" / ".join(filtered_texts), limit=220),
+        "produced_items": _json_safe(produced_items),
+        "filtered_items": _json_safe(filtered_items),
+    }
+
+
+def load_memory_payload(
+    *,
+    config_path: Path | None = None,
+    workspace_path: Path | None = None,
+    limit: int = 500,
+    compression_limit_per_session: int = 20,
+) -> dict[str, object]:
+    """Load a read-only snapshot of memstore memory for the debug UI."""
+    resolved_config_path = (config_path or get_config_path()).expanduser().resolve()
+    config = load_config(resolved_config_path)
+    workspace = (workspace_path or config.workspace_path).expanduser().resolve()
+    memstore_config = config.memstore
+    db_path = Path(memstore_config.db_path).expanduser()
+
+    empty_counts = {
+        "sessions": 0,
+        "source_items": 0,
+        "memory_items": 0,
+        "compression_runs": 0,
+    }
+    if not memstore_config.enabled:
+        return {
+            "enabled": False,
+            "db_path": str(db_path),
+            "db_exists": db_path.exists(),
+            "workspace_path": str(workspace),
+            "sessions": [],
+            "source_items": [],
+            "memory_items": [],
+            "compression_runs": [],
+            "counts": empty_counts,
+        }
+
+    db_exists = db_path.exists()
+    if not db_exists:
+        return {
+            "enabled": True,
+            "db_path": str(db_path),
+            "db_exists": False,
+            "workspace_path": str(workspace),
+            "sessions": [],
+            "source_items": [],
+            "memory_items": [],
+            "compression_runs": [],
+            "counts": empty_counts,
+        }
+
+    store = MemStore(db_path)
+    try:
+        sessions = store.list_sessions(user_id="local", limit=max(limit, 1))
+        session_by_id = {session.session_id: session for session in sessions}
+        source_rows: list[dict[str, object]] = []
+        for session in sessions:
+            if not session.session_id:
+                continue
+            source_items = store.list_source_items(
+                user_id="local",
+                session_id=session.session_id,
+                limit=max(limit, 1),
+                order="desc",
+            )
+            source_rows.extend(
+                _serialize_source_item(item, session_by_id) for item in source_items
+            )
+            if len(source_rows) >= limit:
+                source_rows = source_rows[:limit]
+                break
+
+        source_by_id = {
+            str(row["source_item_id"]): row
+            for row in source_rows
+            if row.get("source_item_id")
+        }
+        memory_items = store.list_memory_items(user_id="local", limit=max(limit, 1))
+        memory_rows = [
+            _serialize_memory_item(
+                item,
+                session_by_id=session_by_id,
+                source_by_id=source_by_id,
+            )
+            for item in memory_items
+        ]
+        memory_rows.sort(
+            key=lambda row: (
+                str(row.get("created_at") or ""),
+                str(row.get("memory_id") or ""),
+            ),
+            reverse=True,
+        )
+        source_rows.sort(
+            key=lambda row: (
+                str(row.get("created_at") or ""),
+                str(row.get("source_item_id") or ""),
+            ),
+            reverse=True,
+        )
+
+        compression_store = TurnCompressionTraceStore(workspace)
+        compression_runs: list[dict[str, object]] = []
+        for session in sessions:
+            session_key = session.name or session.session_id
+            if not session_key:
+                continue
+            for summary in compression_store.list_recent(
+                session_key=session_key,
+                limit=compression_limit_per_session,
+            ):
+                compression_id = summary.get("compression_id")
+                trace = (
+                    compression_store.get(session_key, str(compression_id))
+                    if compression_id
+                    else None
+                )
+                compression_runs.append(_serialize_compression_run(summary, trace))
+        compression_runs.sort(
+            key=lambda row: (
+                str(row.get("started_at") or ""),
+                str(row.get("compression_id") or ""),
+            ),
+            reverse=True,
+        )
+        compression_runs = compression_runs[:limit]
+
+        return {
+            "enabled": True,
+            "db_path": str(db_path),
+            "db_exists": db_exists,
+            "workspace_path": str(workspace),
+            "sessions": [_serialize_memory_session(session) for session in sessions],
+            "source_items": source_rows,
+            "memory_items": memory_rows,
+            "compression_runs": compression_runs,
+            "counts": {
+                "sessions": len(sessions),
+                "source_items": len(source_rows),
+                "memory_items": len(memory_rows),
+                "compression_runs": len(compression_runs),
+            },
+        }
+    finally:
+        close = getattr(store, "close", None)
+        if callable(close):
+            close()
 
 
 def hard_delete_knowledge_entity_payload(
@@ -1284,6 +1622,9 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/debug/knowledge/doctor/report":
             self._send_json(HTTPStatus.OK, load_knowledge_doctor_report_payload())
+            return
+        if parsed.path == "/debug/memory":
+            self._send_json(HTTPStatus.OK, load_memory_payload())
             return
         if parsed.path == "/debug/turn_traces":
             query = parse_qs(parsed.query)

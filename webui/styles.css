@@ -467,6 +467,46 @@ body {
   gap: 12px;
 }
 
+.memory-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border: 1px solid rgba(62, 48, 31, 0.08);
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.5);
+}
+
+.memory-session-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--muted);
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.74rem;
+  font-weight: 700;
+  text-transform: uppercase;
+}
+
+.memory-session-select {
+  min-width: min(520px, 68vw);
+  padding: 8px 10px;
+  border: 1px solid rgba(62, 48, 31, 0.14);
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.86);
+  color: var(--ink);
+  font: inherit;
+  font-family: "SF Mono", "JetBrains Mono", "Menlo", monospace;
+  font-size: 0.76rem;
+}
+
+.memory-filter-summary {
+  color: var(--muted);
+  font-size: 0.78rem;
+}
+
 .knowledge-runtime-section {
   gap: 0;
 }

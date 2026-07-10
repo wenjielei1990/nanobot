@@ -336,6 +336,8 @@ class MemstoreCompressor:
         target_entries: list[ChatTurnEntry],
         recent_l2: list[StoreMemoryItem],
         lookahead_entries: list[ChatTurnEntry] | None = None,
+        *,
+        session_id: str | None = None,
     ) -> CompressResult:
         """Compress target_entries into L2 MemoryItems and write them to the store.
 
@@ -401,7 +403,7 @@ class MemstoreCompressor:
                     source_item_id=target_entries[-1].source_item_id,
                     memory_kind="conversation",
                     text=text,
-                    session_id=session_key,
+                    session_id=session_id or session_key,
                     memory_level=MemoryLevel.L1,
                     contributing_items=_dedup_refs(
                         [

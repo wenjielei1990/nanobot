@@ -248,7 +248,7 @@ async def test_compress_calls_llm_and_writes_l2_items():
         _make_entry([_user_msg("q"), _assistant_msg("a")], source_item_id="src-1")
     ]
 
-    result = await compressor.compress("s1", [], target, [])
+    result = await compressor.compress("s1", [], target, [], session_id="uuid-s1")
 
     assert result.success is True
     store.add_memory_items.assert_called_once()
@@ -257,6 +257,7 @@ async def test_compress_calls_llm_and_writes_l2_items():
     assert items[0].text == "User prefers dark mode."
     assert items[0].memory_kind == "conversation"
     assert items[0].memory_level == "L1"
+    assert items[0].session_id == "uuid-s1"
     assert items[0].source_item_id == "src-1"  # target_entries[-1]
 
 
