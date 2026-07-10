@@ -3836,6 +3836,141 @@ function buildCompressionSourcePayload(item) {
   };
 }
 
+function createCompressionQualityMetric(label, value) {
+  const metric = document.createElement("div");
+  metric.className = "compression-quality-metric";
+
+  const valueEl = document.createElement("strong");
+  valueEl.textContent = formatKnowledgeValue(value) || "0";
+  metric.appendChild(valueEl);
+
+  const labelEl = document.createElement("span");
+  labelEl.textContent = label;
+  metric.appendChild(labelEl);
+  return metric;
+}
+
+function compactRows(rows) {
+  return rows.filter(([, value]) => value !== null && value !== undefined && value !== "");
+}
+
+function createCompressionQualitySection(item) {
+  const quality = item?.quality;
+  if (!quality || quality.available !== true) {
+    return null;
+  }
+
+  const targetTurns = Array.isArray(quality.target_turns) ? quality.target_turns : [];
+  const producedMemories = Array.isArray(quality.produced_memories)
+    ? quality.produced_memories
+    : [];
+  const filteredCandidates = Array.isArray(quality.filtered_candidates)
+    ? quality.filtered_candidates
+    : [];
+  const knowledgeWrites = Array.isArray(quality.related_knowledge_writes)
+    ? quality.related_knowledge_writes
+    : [];
+
+  const section = document.createElement("section");
+  section.className = "compression-quality";
+
+  const header = document.createElement("div");
+  header.className = "compression-quality-header";
+  const heading = document.createElement("h4");
+  heading.textContent = "Compression Quality";
+  header.appendChild(heading);
+  const hint = document.createElement("p");
+  hint.textContent = "Memory decisions and related Knowledge Store writes for this batch.";
+  header.appendChild(hint);
+  section.appendChild(header);
+
+  const metrics = document.createElement("div");
+  metrics.className = "compression-quality-metrics";
+  metrics.appendChild(createCompressionQualityMetric("target turns", targetTurns.length));
+  metrics.appendChild(createCompressionQualityMetric("produced", producedMemories.length));
+  metrics.appendChild(createCompressionQualityMetric("filtered", filteredCandidates.length));
+  metrics.appendChild(createCompressionQualityMetric("knowledge writes", knowledgeWrites.length));
+  section.appendChild(metrics);
+
+  section.appendChild(
+    createKnowledgeCardSection(
+      "Target Turns",
+      targetTurns,
+      "No target-turn detail was recorded.",
+      (turn, index) => createKnowledgeMiniCard(
+        `Turn ${index + 1}`,
+        compactRows([
+          ["Source item", turn.source_item_id],
+          ["Preview", turn.preview],
+        ]),
+        "compression-quality-card target",
+      ),
+    ),
+  );
+
+  section.appendChild(
+    createKnowledgeCardSection(
+      "Produced Memories",
+      producedMemories,
+      "No memory item was produced for these turns.",
+      (memory, index) => createKnowledgeMiniCard(
+        `Memory ${index + 1}`,
+        compactRows([
+          ["Text", memory?.text ?? memory?.memory ?? memory?.content],
+          ["Citations", Array.isArray(memory?.citations) ? memory.citations.join(", ") : ""],
+        ]),
+        "compression-quality-card produced",
+      ),
+    ),
+  );
+
+  section.appendChild(
+    createKnowledgeCardSection(
+      "Filtered Candidates",
+      filteredCandidates,
+      "No candidate was filtered by the write guardrails.",
+      (candidate, index) => createKnowledgeMiniCard(
+        candidate?.drop_reason || `Candidate ${index + 1}`,
+        compactRows([
+          ["Text", candidate?.text ?? candidate?.memory ?? candidate?.content],
+          ["Reason", candidate?.drop_reason],
+          ["Citations", Array.isArray(candidate?.citations) ? candidate.citations.join(", ") : ""],
+        ]),
+        "compression-quality-card filtered",
+      ),
+    ),
+  );
+
+  section.appendChild(
+    createKnowledgeCardSection(
+      "Related Knowledge Writes",
+      knowledgeWrites,
+      "No Knowledge Store write occurred in these target turns.",
+      (write, index) => {
+        const title = write?.predicate
+          || (write?.entity_type ? `entity:${write.entity_type}` : "Knowledge write")
+          || `Write ${index + 1}`;
+        return createKnowledgeMiniCard(
+          title,
+          compactRows([
+            ["Operation", write?.operation],
+            ["Kind", write?.kind],
+            ["Status", write?.status],
+            ["Sensitivity", write?.sensitivity ?? write?.default_sensitivity],
+            ["Entity ID", write?.entity_id],
+            ["Subject", write?.subject_entity_id],
+            ["Object", write?.object_entity_id],
+            ["Source item", write?.source_item_id],
+          ]),
+          "compression-quality-card knowledge",
+        );
+      },
+    ),
+  );
+
+  return section;
+}
+
 function renderMemoryDetailCard(selected) {
   if (!selected) {
     return null;
@@ -3930,6 +4065,11 @@ function renderMemoryDetailCard(selected) {
       if (missing) {
         card.appendChild(missing);
       }
+    }
+
+    const quality = createCompressionQualitySection(item);
+    if (quality) {
+      card.appendChild(quality);
     }
 
     const sourcePayload = buildCompressionSourcePayload(item);

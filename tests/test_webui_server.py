@@ -750,6 +750,153 @@ def test_load_memory_payload_returns_memory_lineage(tmp_path: Path) -> None:
     assert compression["raw_llm_output"] == '[{"text": "item-0"}]'
 
 
+def test_load_memory_payload_exposes_value_free_compression_quality(
+    tmp_path: Path,
+) -> None:
+    store, config_path, workspace = _make_store(tmp_path)
+    _add_session(
+        store,
+        "ws:quality",
+        [[{"role": "user", "content": "Please remember this."}]],
+    )
+    graph_result = {
+        "status": "written",
+        "entities": [
+            {
+                "ref": "child",
+                "status": "resolved",
+                "entity": {
+                    "entity_id": "person-child",
+                    "entity_type": "person",
+                    "canonical_name": "Private Example Name",
+                },
+            }
+        ],
+        "predicates": [
+            {
+                "predicate": "healthcare.pediatrician",
+                "status": "existing",
+                "record": {
+                    "value_type": "entity_ref",
+                    "cardinality": "single_edge",
+                    "default_sensitivity": "private",
+                    "description": "A private provider relationship.",
+                },
+            }
+        ],
+        "results": [
+            {
+                "input": {
+                    "kind": "property",
+                    "predicate": "profile.birth_date",
+                    "predicate_source": "existing",
+                    "value": "2024-11-20",
+                },
+                "status": "written",
+                "predicate": "profile.birth_date",
+                "value": "2024-11-20",
+                "item_id": "item-birth-date",
+                "subject_entity_id": "person-child",
+                "sensitivity": "private",
+            },
+            {
+                "input": {
+                    "kind": "relation",
+                    "predicate": "healthcare.pediatrician",
+                    "predicate_source": "existing",
+                    "object": "doctor",
+                },
+                "status": "written",
+                "predicate": "healthcare.pediatrician",
+                "item_id": "item-pediatrician",
+                "subject_entity_id": "person-child",
+                "object_entity_id": "person-doctor",
+                "sensitivity": "private",
+            },
+        ],
+        "delete_results": [],
+    }
+    confirm_result = {
+        "status": "written",
+        "predicate": "contact.phone",
+        "value": "555-0100",
+        "item_id": "item-phone",
+        "subject_entity_id": "person-child",
+        "sensitivity": "secret",
+    }
+    trace = TurnCompressionTrace(
+        session_key="ws:quality",
+        compression_id="cmp-quality",
+        target_turns=[
+            {
+                "source_item_id": "source-quality",
+                "messages": [
+                    {"role": "user", "content": "Please remember this."},
+                    {
+                        "role": "assistant",
+                        "tool_calls": [
+                            {
+                                "id": "call-graph",
+                                "function": {"name": "remember_graph"},
+                            },
+                            {
+                                "id": "call-confirm",
+                                "function": {"name": "confirm_knowledge_write"},
+                            },
+                        ],
+                    },
+                    {
+                        "role": "tool",
+                        "tool_call_id": "call-graph",
+                        "content": json.dumps(graph_result),
+                    },
+                    {
+                        "role": "tool",
+                        "tool_call_id": "call-confirm",
+                        "content": json.dumps(confirm_result),
+                    },
+                ],
+            }
+        ],
+        produced_items=[{"text": "A pediatrician relationship was recorded."}],
+        filtered_items=[
+            {"text": "The current weather is sunny.", "drop_reason": "volatile_weather"}
+        ],
+        success=True,
+    )
+    TurnCompressionTraceStore(workspace).save(trace)
+
+    payload = load_memory_payload(config_path=config_path, workspace_path=workspace)
+
+    quality = payload["compression_runs"][0]["quality"]
+    assert quality["available"] is True
+    assert quality["target_turns"] == [
+        {"source_item_id": "source-quality", "preview": "user: Please remember this."}
+    ]
+    assert quality["produced_memories"] == [
+        {"text": "A pediatrician relationship was recorded."}
+    ]
+    assert quality["filtered_candidates"] == [
+        {"text": "The current weather is sunny.", "drop_reason": "volatile_weather"}
+    ]
+    writes = quality["related_knowledge_writes"]
+    assert [write["predicate"] for write in writes if "predicate" in write] == [
+        "healthcare.pediatrician",
+        "profile.birth_date",
+        "healthcare.pediatrician",
+        "contact.phone",
+    ]
+    assert writes[0]["entity_type"] == "person"
+    assert writes[1]["operation"] == "predicate"
+    assert writes[2]["kind"] == "property"
+    assert writes[3]["kind"] == "relation"
+    assert writes[4]["operation"] == "confirm"
+    rendered = json.dumps(quality)
+    assert "Private Example Name" not in rendered
+    assert "2024-11-20" not in rendered
+    assert "555-0100" not in rendered
+
+
 def test_load_memory_payload_defaults_to_latest_session(tmp_path: Path) -> None:
     store, config_path, workspace = _make_store(tmp_path)
     old_session_id = _add_session(

@@ -721,6 +721,11 @@ def _compression_turn_preview(turn: dict[str, object]) -> str:
         if not isinstance(msg, dict):
             continue
         role = str(msg.get("role") or "message")
+        if role == "tool":
+            # Tool results can contain file blobs or sensitive Knowledge values.
+            # The raw source remains available in the debug detail, but a compact
+            # turn preview should describe the conversation rather than echo them.
+            continue
         text = _extract_entry_text(msg)
         if text:
             parts.append(f"{role}: {text}")
@@ -740,6 +745,223 @@ def _compression_item_text(item: object) -> str:
         if isinstance(value, str) and value.strip():
             return value.strip()
     return _short_preview(json.dumps(_json_safe(item), ensure_ascii=False), limit=180)
+
+
+def _tool_call_names(messages: list[object]) -> dict[str, str]:
+    """Map raw tool-call ids to tool names for one persisted chat turn."""
+    names: dict[str, str] = {}
+    for message in messages:
+        if not isinstance(message, dict) or message.get("role") != "assistant":
+            continue
+        calls = message.get("tool_calls")
+        if not isinstance(calls, list):
+            continue
+        for call in calls:
+            if not isinstance(call, dict):
+                continue
+            call_id = call.get("id")
+            function = call.get("function")
+            name = function.get("name") if isinstance(function, dict) else None
+            if isinstance(call_id, str) and isinstance(name, str):
+                names[call_id] = name
+    return names
+
+
+def _safe_knowledge_entity_write(
+    entry: object,
+    *,
+    source_item_id: str,
+) -> dict[str, object] | None:
+    """Summarize one graph entity result without exposing names or aliases."""
+    if not isinstance(entry, dict):
+        return None
+    entity = entry.get("entity")
+    entity_data = entity if isinstance(entity, dict) else {}
+    result: dict[str, object] = {
+        "tool": "remember_graph",
+        "operation": "entity",
+        "kind": "entity",
+        "status": str(entry.get("status") or "unknown"),
+        "source_item_id": source_item_id,
+    }
+    if isinstance(entity_data.get("entity_type"), str):
+        result["entity_type"] = entity_data["entity_type"]
+    if isinstance(entity_data.get("entity_id"), str):
+        result["entity_id"] = entity_data["entity_id"]
+    candidate_count = entry.get("candidates")
+    if isinstance(candidate_count, list):
+        result["candidate_count"] = len(candidate_count)
+    return result
+
+
+def _safe_knowledge_predicate_write(
+    entry: object,
+    *,
+    source_item_id: str,
+) -> dict[str, object] | None:
+    """Summarize a predicate declaration without its free-form description."""
+    if not isinstance(entry, dict):
+        return None
+    predicate = entry.get("predicate")
+    if not isinstance(predicate, str) or not predicate:
+        return None
+    record = entry.get("record")
+    record_data = record if isinstance(record, dict) else {}
+    result: dict[str, object] = {
+        "tool": "remember_graph",
+        "operation": "predicate",
+        "kind": "predicate",
+        "status": str(entry.get("status") or "unknown"),
+        "predicate": predicate,
+        "source_item_id": source_item_id,
+    }
+    for field in ("value_type", "cardinality", "default_sensitivity"):
+        value = record_data.get(field)
+        if isinstance(value, str) and value:
+            result[field] = value
+    return result
+
+
+def _safe_knowledge_item_write(
+    entry: object,
+    *,
+    tool: str,
+    operation: str,
+    source_item_id: str,
+) -> dict[str, object] | None:
+    """Summarize a property/relation result while deliberately omitting values."""
+    if not isinstance(entry, dict):
+        return None
+    input_data = entry.get("input")
+    input_payload = input_data if isinstance(input_data, dict) else {}
+    predicate = entry.get("predicate") or input_payload.get("predicate")
+    if not isinstance(predicate, str) or not predicate:
+        return None
+    object_entity_id = entry.get("object_entity_id")
+    kind = input_payload.get("kind")
+    if kind not in {"property", "relation"}:
+        kind = "relation" if object_entity_id else "property"
+    result: dict[str, object] = {
+        "tool": tool,
+        "operation": operation,
+        "kind": kind,
+        "status": str(entry.get("status") or "unknown"),
+        "predicate": predicate,
+        "source_item_id": source_item_id,
+    }
+    for field in ("predicate_source", "sensitivity", "item_id", "subject_entity_id", "object_entity_id"):
+        value = entry.get(field) if field != "predicate_source" else input_payload.get(field)
+        if isinstance(value, str) and value:
+            result[field] = value
+    return result
+
+
+def _safe_confirm_knowledge_write(
+    payload: dict[str, object],
+    *,
+    source_item_id: str,
+) -> dict[str, object] | None:
+    """Return a value-free summary of one confirmation result."""
+    predicate = payload.get("predicate")
+    if not isinstance(predicate, str) or not predicate:
+        return None
+    object_entity_id = payload.get("object_entity_id")
+    result: dict[str, object] = {
+        "tool": "confirm_knowledge_write",
+        "operation": "confirm",
+        "kind": "relation" if object_entity_id else "property",
+        "status": str(payload.get("status") or "unknown"),
+        "predicate": predicate,
+        "source_item_id": source_item_id,
+    }
+    for field in ("sensitivity", "item_id", "subject_entity_id", "object_entity_id"):
+        value = payload.get(field)
+        if isinstance(value, str) and value:
+            result[field] = value
+    return result
+
+
+def _related_knowledge_writes(target_turns: list[object]) -> list[dict[str, object]]:
+    """Extract safe Knowledge Store write summaries from compression target turns.
+
+    Compression traces persist raw tool results for debugging. The quality view
+    needs to relate memory decisions to Knowledge writes, but must not turn that
+    raw data into another path for property values such as addresses or dates.
+    """
+    writes: list[dict[str, object]] = []
+    for turn in target_turns:
+        if not isinstance(turn, dict):
+            continue
+        source_item_id = str(turn.get("source_item_id") or "")
+        messages = turn.get("messages")
+        if not isinstance(messages, list):
+            continue
+        tool_names = _tool_call_names(messages)
+        for message in messages:
+            if not isinstance(message, dict) or message.get("role") != "tool":
+                continue
+            tool_name = message.get("name")
+            if not isinstance(tool_name, str):
+                tool_name = tool_names.get(str(message.get("tool_call_id") or ""), "")
+            if tool_name not in {"remember_graph", "confirm_knowledge_write"}:
+                continue
+            content = message.get("content")
+            if not isinstance(content, str):
+                continue
+            try:
+                payload = json.loads(content)
+            except json.JSONDecodeError:
+                writes.append(
+                    {
+                        "tool": tool_name,
+                        "operation": "result",
+                        "kind": "graph" if tool_name == "remember_graph" else "confirmation",
+                        "status": "unparseable_result",
+                        "source_item_id": source_item_id,
+                    }
+                )
+                continue
+            if not isinstance(payload, dict):
+                continue
+            if tool_name == "confirm_knowledge_write":
+                summary = _safe_confirm_knowledge_write(
+                    payload, source_item_id=source_item_id
+                )
+                if summary is not None:
+                    writes.append(summary)
+                continue
+
+            for entry in payload.get("entities", []):
+                summary = _safe_knowledge_entity_write(
+                    entry, source_item_id=source_item_id
+                )
+                if summary is not None:
+                    writes.append(summary)
+            for entry in payload.get("predicates", []):
+                summary = _safe_knowledge_predicate_write(
+                    entry, source_item_id=source_item_id
+                )
+                if summary is not None:
+                    writes.append(summary)
+            for entry in payload.get("results", []):
+                summary = _safe_knowledge_item_write(
+                    entry,
+                    tool=tool_name,
+                    operation="set",
+                    source_item_id=source_item_id,
+                )
+                if summary is not None:
+                    writes.append(summary)
+            for entry in payload.get("delete_results", []):
+                summary = _safe_knowledge_item_write(
+                    entry,
+                    tool=tool_name,
+                    operation="delete",
+                    source_item_id=source_item_id,
+                )
+                if summary is not None:
+                    writes.append(summary)
+    return writes
 
 
 def _serialize_compression_run(summary: dict[str, object], trace) -> dict[str, object]:
@@ -763,6 +985,13 @@ def _serialize_compression_run(summary: dict[str, object], trace) -> dict[str, o
             "l2_context": [],
             "prompt_messages": [],
             "raw_llm_output": "",
+            "quality": {
+                "available": False,
+                "target_turns": [],
+                "produced_memories": [],
+                "filtered_candidates": [],
+                "related_knowledge_writes": [],
+            },
         }
 
     target_turns = trace.target_turns or []
@@ -784,6 +1013,15 @@ def _serialize_compression_run(summary: dict[str, object], trace) -> dict[str, o
         for turn in target_turns
         if isinstance(turn, dict) and turn.get("source_item_id")
     ]
+    quality_target_turns = [
+        {
+            "source_item_id": str(turn.get("source_item_id") or ""),
+            "preview": _compression_turn_preview(turn),
+        }
+        for turn in target_turns
+        if isinstance(turn, dict)
+    ]
+    related_knowledge_writes = _related_knowledge_writes(target_turns)
     return {
         **summary,
         "has_trace": True,
@@ -808,6 +1046,13 @@ def _serialize_compression_run(summary: dict[str, object], trace) -> dict[str, o
         "l2_context": _json_safe(trace.l2_context or []),
         "prompt_messages": _json_safe(trace.prompt_messages or []),
         "raw_llm_output": trace.raw_llm_output or "",
+        "quality": {
+            "available": True,
+            "target_turns": quality_target_turns,
+            "produced_memories": _json_safe(produced_items),
+            "filtered_candidates": _json_safe(filtered_items),
+            "related_knowledge_writes": related_knowledge_writes,
+        },
     }
 
 
