@@ -6,7 +6,6 @@ from typing import Any
 
 from loguru import logger
 
-from nanobot.agent.context import DefaultContextAssembler
 from nanobot.core.contracts import MemoryBackend, TurnIngestStats
 from nanobot.core.runtime_messages import MessageNormalizer, RuntimeMessage
 from nanobot.core.runtime_request import RuntimeRequest
@@ -20,19 +19,15 @@ class TurnPersistencePipeline:
         self,
         *,
         memory_backend: MemoryBackend,
-        runtime_context_tag: str = DefaultContextAssembler._RUNTIME_CONTEXT_TAG,
     ) -> None:
         self._memory_backend = memory_backend
-        self.runtime_context_tag = runtime_context_tag
 
     def persist_completed_turn(
         self,
         *,
         session_key: str,
-        session: Any,
         request: RuntimeRequest,
-        history_count: int,
-        all_runtime_messages: list[RuntimeMessage],
+        turn_messages: list[RuntimeMessage],
         is_system: bool,
         transcribed_text: str | None = None,
     ) -> TurnIngestStats | None:
@@ -40,13 +35,9 @@ class TurnPersistencePipeline:
         if is_system:
             return None
 
-        all_message_dicts = MessageNormalizer.to_message_dicts(all_runtime_messages)
-        turn_skip = 1 + history_count
-
         messages = self._build_turn_memory_ingest_entries(
             request=request,
-            all_message_dicts=all_message_dicts,
-            turn_skip=turn_skip,
+            turn_message_dicts=MessageNormalizer.to_message_dicts(turn_messages),
             transcribed_text=transcribed_text,
         )
         if not messages:
@@ -79,8 +70,7 @@ class TurnPersistencePipeline:
     def _build_turn_memory_ingest_entries(
         *,
         request: RuntimeRequest,
-        all_message_dicts: list[dict[str, Any]],
-        turn_skip: int,
+        turn_message_dicts: list[dict[str, Any]],
         transcribed_text: str | None = None,
     ) -> list[dict[str, object]]:
         # Prefer the transcribed text for voice turns; fall back to request.content.
@@ -112,6 +102,26 @@ class TurnPersistencePipeline:
         if transcribed_text:
             user_entry["input_mode"] = "voice"
 
-        entries: list[dict[str, object]] = [user_entry]
-        entries.extend(dict(entry) for entry in all_message_dicts[turn_skip + 1 :])
-        return entries
+        invalid_roles = sorted(
+            {
+                str(message.get("role"))
+                for message in turn_message_dicts
+                if message.get("role") in {"system", "user"}
+            }
+        )
+        if invalid_roles:
+            logger.warning(
+                "Refusing to persist turn {} with invalid output roles: {}",
+                request.turn_id,
+                invalid_roles,
+            )
+            return []
+
+        if not any(message.get("role") == "assistant" for message in turn_message_dicts):
+            logger.warning(
+                "Refusing to persist turn {} without an assistant message",
+                request.turn_id,
+            )
+            return []
+
+        return [user_entry, *(dict(entry) for entry in turn_message_dicts)]

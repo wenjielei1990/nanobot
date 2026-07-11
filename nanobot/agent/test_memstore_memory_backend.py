@@ -635,8 +635,8 @@ def test_recover_populates_queue_as_uncompressed_without_compression_evidence():
     backend, store = _make_backend(compress_context_turns=4)
     # store returns desc order (newest first)
     store.list_source_items.return_value = [
-        _make_source_item([_user_msg("b")], id_="s2"),
-        _make_source_item([_user_msg("a")], id_="s1"),
+        _make_source_item([_user_msg("b"), _assistant_msg("b reply")], id_="s2"),
+        _make_source_item([_user_msg("a"), _assistant_msg("a reply")], id_="s1"),
     ]
 
     backend.recover("sess1")
@@ -668,9 +668,15 @@ def test_recover_reverses_order_to_chronological():
     backend, store = _make_backend(compress_context_turns=4)
     # store returns desc order (newest first)
     store.list_source_items.return_value = [
-        _make_source_item([_user_msg("newest")], id_="s3"),
-        _make_source_item([_user_msg("middle")], id_="s2"),
-        _make_source_item([_user_msg("oldest")], id_="s1"),
+        _make_source_item(
+            [_user_msg("newest"), _assistant_msg("newest reply")], id_="s3"
+        ),
+        _make_source_item(
+            [_user_msg("middle"), _assistant_msg("middle reply")], id_="s2"
+        ),
+        _make_source_item(
+            [_user_msg("oldest"), _assistant_msg("oldest reply")], id_="s1"
+        ),
     ]
 
     backend.recover("sess1")
@@ -711,9 +717,9 @@ def test_recover_handles_store_exception_gracefully():
 def test_recover_marks_metadata_compressed_source_items_compressed():
     backend, store = _make_backend(compress_context_turns=4)
     store.list_source_items.return_value = [
-        _make_source_item([_user_msg("b")], id_="s2"),
+        _make_source_item([_user_msg("b"), _assistant_msg("b reply")], id_="s2"),
         _make_source_item(
-            [_user_msg("a")],
+            [_user_msg("a"), _assistant_msg("a reply")],
             id_="s1",
             metadata={"memory_compression": {"status": "compressed"}},
         ),
@@ -730,11 +736,13 @@ def test_recover_does_not_leave_compressed_turn_after_uncompressed_gap():
     backend, store = _make_backend(compress_context_turns=4)
     store.list_source_items.return_value = [
         _make_source_item(
-            [_user_msg("second")],
+            [_user_msg("second"), _assistant_msg("second reply")],
             id_="s2",
             metadata={"memory_compression": {"status": "compressed"}},
         ),
-        _make_source_item([_user_msg("first")], id_="s1"),
+        _make_source_item(
+            [_user_msg("first"), _assistant_msg("first reply")], id_="s1"
+        ),
     ]
 
     backend.recover("sess1")
@@ -747,7 +755,7 @@ def test_recover_does_not_leave_compressed_turn_after_uncompressed_gap():
 def test_recover_does_not_treat_memory_items_as_compression_state():
     backend, store = _make_backend(compress_context_turns=4)
     store.list_source_items.return_value = [
-        _make_source_item([_user_msg("a")], id_="s1"),
+        _make_source_item([_user_msg("a"), _assistant_msg("reply")], id_="s1"),
     ]
     store.fetch_memory_items.return_value = [
         StoreMemoryItem(user_id="u1", source_item_id="s1", memory_kind="fact", text="a")
@@ -759,6 +767,34 @@ def test_recover_does_not_treat_memory_items_as_compression_state():
     assert len(queue) == 1
     assert queue[0].compressed is False
     store.fetch_memory_items.assert_not_called()
+
+
+def test_recover_skips_incomplete_user_only_turns():
+    backend, store = _make_backend(compress_context_turns=4)
+    store.list_source_items.return_value = [
+        _make_source_item([_user_msg("replay-prone request")], id_="broken"),
+        _make_source_item(
+            [_user_msg("complete"), _assistant_msg("done")], id_="complete"
+        ),
+    ]
+
+    backend.recover("sess1")
+
+    queue = list(backend._get_queue("sess1"))
+    assert [entry.source_item_id for entry in queue] == ["complete"]
+    history = backend.get_turn_history(session_key="sess1", max_messages=100)
+    assert [message["content"] for message in history] == ["complete", "done"]
+
+
+def test_get_turn_history_skips_incomplete_in_memory_turns():
+    backend, _ = _make_backend()
+    queue = backend._get_queue("sess1")
+    queue.append(_make_entry([_user_msg("replay-prone request")]))
+    queue.append(_make_entry([_user_msg("complete"), _assistant_msg("done")]))
+
+    history = backend.get_turn_history(session_key="sess1", max_messages=100)
+
+    assert [message["content"] for message in history] == ["complete", "done"]
 
 
 def test_recover_get_turn_history_returns_recovered_uncompressed_messages():

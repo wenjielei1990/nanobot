@@ -278,6 +278,60 @@ async def test_agent_loop_ingests_completed_turns_into_memory_backend(
 
 
 @pytest.mark.asyncio
+async def test_turn_persistence_is_independent_of_projected_history_length(
+    tmp_path: Path,
+) -> None:
+    workspace = _make_workspace(tmp_path)
+    provider = MagicMock()
+    provider.get_default_model.return_value = "test-model"
+    provider.chat_with_retry = AsyncMock(
+        return_value=LLMResponse(content="current reply", tool_calls=[])
+    )
+    memory_backend = FakeMemoryBackend()
+    memory_backend.get_turn_history = MagicMock(
+        return_value=[
+            {"role": "user", "content": "old calendar request"},
+            {
+                "role": "assistant",
+                "content": None,
+                "tool_calls": [
+                    {
+                        "id": "old-call",
+                        "type": "function",
+                        "function": {"name": "exec", "arguments": "{}"},
+                    }
+                ],
+            },
+            {
+                "role": "tool",
+                "name": "exec",
+                "tool_call_id": "old-call",
+                "content": "created",
+            },
+            {"role": "assistant", "content": "old calendar action completed"},
+        ]
+    )
+    loop = _make_loop(
+        workspace=workspace,
+        provider=provider,
+        memory_backend=memory_backend,
+    )
+
+    request = _make_request("current request")
+    response = await loop._process_message(request, Session(key=request.session_key))
+
+    assert response is not None
+    assert response.content == "current reply"
+    assert len(memory_backend.ingest_calls) == 1
+    persisted = memory_backend.ingest_calls[0]["messages"]
+    assert [message["role"] for message in persisted] == ["user", "assistant"]
+    assert [message["content"] for message in persisted] == [
+        "current request",
+        "current reply",
+    ]
+
+
+@pytest.mark.asyncio
 async def test_agent_loop_normalizes_runtime_messages_before_provider_call(
     tmp_path: Path,
 ) -> None:
@@ -290,7 +344,7 @@ async def test_agent_loop_normalizes_runtime_messages_before_provider_call(
 
     loop = _make_loop(workspace=workspace, provider=provider)
 
-    _, _, messages = await loop._run_agent_loop(
+    result = await loop._run_agent_loop(
         [
             RuntimeMessage(
                 role="user",
@@ -302,10 +356,11 @@ async def test_agent_loop_normalizes_runtime_messages_before_provider_call(
         ]
     )
 
-    assert messages[-1].content == "done"
+    assert result.runtime_messages[-1].content == "done"
+    assert [message.content for message in result.turn_messages] == ["done"]
     sent_messages = provider.chat_with_retry.await_args.kwargs["messages"]
     assert sent_messages == [{"role": "user", "content": "hello"}]
-    assert messages[0].message_id == "msg-user"
+    assert result.runtime_messages[0].message_id == "msg-user"
 
 
 def test_agent_loop_exposes_modular_core_primary_fields(tmp_path: Path) -> None:

@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import json
 import time
+from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, Awaitable, Callable
 
@@ -39,6 +40,16 @@ from nanobot.utils.formatting import format_tool_hint, strip_think
 if TYPE_CHECKING:
     from nanobot.agent.runtime_router import RouteDecision, RuntimeRouter
     from nanobot.core.trace_collector import TraceCollector
+
+
+@dataclass(frozen=True)
+class AgentLoopResult:
+    """Result of one reasoning loop with provider state and turn output separated."""
+
+    final_content: str | None
+    tools_used: list[str]
+    runtime_messages: list[RuntimeMessage]
+    turn_messages: list[RuntimeMessage]
 
 
 class AgentLoop:
@@ -91,14 +102,16 @@ class AgentLoop:
         on_progress: Callable[..., Awaitable[None]] | None = None,
         trace_collector: "TraceCollector | None" = None,
         base_profile: PromptBudgetProfile | None = None,
-    ) -> tuple[str | None, list[str], list[RuntimeMessage]]:
+    ) -> AgentLoopResult:
         """Run the internal ReAct loop until completion or iteration cap.
 
-        Returns a tuple of ``(final_content, tools_used, messages)`` where
-        ``messages`` is the fully-expanded runtime transcript for the completed
-        turn.
+        ``runtime_messages`` retains the full provider conversation, including
+        system and projected history. ``turn_messages`` contains only messages
+        produced during this invocation and is the persistence boundary for the
+        completed turn.
         """
         messages = initial_messages
+        turn_messages: list[RuntimeMessage] = []
         iteration = 0
         final_content = None
         tools_used: list[str] = []
@@ -147,10 +160,13 @@ class AgentLoop:
                 if on_progress:
                     await self._emit_thinking_progress(response, on_progress)
 
-                messages = self._append_assistant_tool_calls(messages, response)
+                messages = self._append_assistant_tool_calls(
+                    messages, response, turn_messages=turn_messages
+                )
                 messages = await self._execute_tool_calls(
                     response.tool_calls,
                     messages,
+                    turn_messages,
                     tools_used,
                     iteration,
                     trace_collector,
@@ -162,9 +178,17 @@ class AgentLoop:
                     final_content = (
                         clean or "Sorry, I encountered an error calling the AI model."
                     )
+                    self._append_final_assistant_message(
+                        messages,
+                        turn_messages,
+                        final_content,
+                        reasoning_content=response.reasoning_content,
+                        thinking_blocks=response.thinking_blocks,
+                    )
                     break
-                messages = self.context_assembler.add_runtime_assistant_message(
+                self._append_final_assistant_message(
                     messages,
+                    turn_messages,
                     clean,
                     reasoning_content=response.reasoning_content,
                     thinking_blocks=response.thinking_blocks,
@@ -178,8 +202,16 @@ class AgentLoop:
                 f"I reached the maximum number of tool call iterations ({self.max_iterations}) "
                 "without completing the task. You can try breaking the task into smaller steps."
             )
+            self._append_final_assistant_message(
+                messages, turn_messages, final_content
+            )
 
-        return final_content, tools_used, messages
+        return AgentLoopResult(
+            final_content=final_content,
+            tools_used=tools_used,
+            runtime_messages=messages,
+            turn_messages=turn_messages,
+        )
 
     async def _call_provider(
         self,
@@ -247,6 +279,8 @@ class AgentLoop:
         self,
         messages: list[RuntimeMessage],
         response: Any,
+        *,
+        turn_messages: list[RuntimeMessage],
     ) -> list[RuntimeMessage]:
         """Append the assistant message with tool calls to the runtime transcript."""
         tool_call_dicts = [
@@ -260,18 +294,41 @@ class AgentLoop:
             }
             for tc in response.tool_calls
         ]
-        return self.context_assembler.add_runtime_assistant_message(
+        appended_from = len(messages)
+        self.context_assembler.add_runtime_assistant_message(
             messages,
             response.content,
             tool_call_dicts,
             reasoning_content=response.reasoning_content,
             thinking_blocks=response.thinking_blocks,
         )
+        turn_messages.extend(messages[appended_from:])
+        return messages
+
+    def _append_final_assistant_message(
+        self,
+        messages: list[RuntimeMessage],
+        turn_messages: list[RuntimeMessage],
+        content: str | None,
+        *,
+        reasoning_content: str | None = None,
+        thinking_blocks: list[dict[str, Any]] | None = None,
+    ) -> None:
+        """Append one final assistant message to provider and turn transcripts."""
+        appended_from = len(messages)
+        self.context_assembler.add_runtime_assistant_message(
+            messages,
+            content,
+            reasoning_content=reasoning_content,
+            thinking_blocks=thinking_blocks,
+        )
+        turn_messages.extend(messages[appended_from:])
 
     async def _execute_tool_calls(
         self,
         tool_calls: list[Any],
         messages: list[RuntimeMessage],
+        turn_messages: list[RuntimeMessage],
         tools_used: list[str],
         iteration: int,
         trace_collector: "TraceCollector | None",
@@ -300,9 +357,11 @@ class AgentLoop:
                     duration_ms=(time.perf_counter() - started) * 1000,
                     result=result,
                 )
+            appended_from = len(messages)
             messages = self.context_assembler.add_runtime_tool_result(
                 messages, tool_call.id, tool_call.name, result
             )
+            turn_messages.extend(messages[appended_from:])
         return messages
 
     # ------------------------------------------------------------------
@@ -394,22 +453,21 @@ class AgentLoop:
             trace_collector=trace_collector,
         )
 
-        final_content, _, all_msgs = await self._run_agent_loop(
+        loop_result = await self._run_agent_loop(
             prepared_turn.runtime_messages,
             on_progress=on_progress,
             trace_collector=trace_collector,
             base_profile=prepared_turn.prompt_budget,
         )
+        final_content = loop_result.final_content
 
         if final_content is None and not is_system:
             final_content = "I've completed processing but have no response to give."
 
         ingest_stats = self.turn_persistence_pipeline.persist_completed_turn(
             session_key=session_key_value,
-            session=session,
             request=request,
-            history_count=len(prepared_turn.history),
-            all_runtime_messages=all_msgs,
+            turn_messages=loop_result.turn_messages,
             is_system=is_system,
             transcribed_text=prepared_turn.transcription,
         )
@@ -506,27 +564,17 @@ class AgentLoop:
     ) -> None:
         """Persist a DIRECT_LOCAL user/assistant exchange via the shared pipeline.
 
-        Mirrors the normal turn shape ``[system, user, assistant]`` with no
-        history so ``persist_completed_turn`` ingests the user message and the
-        rendered answer into the memory backend.
+        Supplies only the generated assistant output. The persistence pipeline
+        combines it with the raw request to form the completed source turn.
         """
         now = datetime.now(timezone.utc).isoformat()
-        all_runtime_messages = [
-            RuntimeMessage(role="system", content=""),
-            RuntimeMessage(
-                role="user",
-                content=request.content,
-                message_id=request.message_id,
-                timestamp=request.timestamp.isoformat(),
-            ),
-            RuntimeMessage(role="assistant", content=answer, timestamp=now),
+        turn_messages = [
+            RuntimeMessage(role="assistant", content=answer, timestamp=now)
         ]
         ingest_stats = self.turn_persistence_pipeline.persist_completed_turn(
             session_key=session.key,
-            session=session,
             request=request,
-            history_count=0,
-            all_runtime_messages=all_runtime_messages,
+            turn_messages=turn_messages,
             is_system=False,
         )
         if ingest_stats is not None and trace_collector is not None:

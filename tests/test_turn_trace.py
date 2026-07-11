@@ -487,7 +487,7 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
         ),
     )
 
-    final_content, tools_used, messages = await loop._run_agent_loop(
+    result = await loop._run_agent_loop(
         [
             RuntimeMessage(role="system", content="sys"),
             RuntimeMessage(role="user", message_id=request.message_id, content="hello"),
@@ -496,9 +496,14 @@ async def test_agent_loop_records_provider_calls_and_tool_steps(tmp_path: Path) 
     )
     trace = collector.build()
 
-    assert final_content == "done"
-    assert tools_used == ["echo"]
-    assert len(messages) >= 4
+    assert result.final_content == "done"
+    assert result.tools_used == ["echo"]
+    assert len(result.runtime_messages) >= 4
+    assert [message.role for message in result.turn_messages] == [
+        "assistant",
+        "tool",
+        "assistant",
+    ]
     assert trace is not None
     assert len(trace.provider_calls) == 2
     assert trace.provider_calls[0]["tool_call_count"] == 1

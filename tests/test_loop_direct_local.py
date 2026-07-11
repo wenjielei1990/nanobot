@@ -64,11 +64,10 @@ def test_enabled_direct_local_executes_persists_and_emits() -> None:
 
     loop.turn_persistence_pipeline.persist_completed_turn.assert_called_once()
     kwargs = loop.turn_persistence_pipeline.persist_completed_turn.call_args.kwargs
-    assert kwargs["history_count"] == 0
     assert kwargs["is_system"] is False
-    roles = [m.role for m in kwargs["all_runtime_messages"]]
-    assert roles == ["system", "user", "assistant"]
-    assert kwargs["all_runtime_messages"][-1].content == "现在是下午5点43分"
+    roles = [m.role for m in kwargs["turn_messages"]]
+    assert roles == ["assistant"]
+    assert kwargs["turn_messages"][-1].content == "现在是下午5点43分"
 
 
 def test_shadow_decision_does_not_execute() -> None:

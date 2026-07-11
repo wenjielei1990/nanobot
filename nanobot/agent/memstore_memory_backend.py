@@ -80,6 +80,11 @@ def _is_source_item_compressed(item: SourceItem) -> bool:
     return compression.get("status") == _MEMORY_COMPRESSION_COMPRESSED
 
 
+def _is_completed_chat_turn(messages: list[dict[str, Any]]) -> bool:
+    """Return whether persisted messages contain evidence of assistant handling."""
+    return any(message.get("role") == "assistant" for message in messages)
+
+
 def _truncate_tool_results(
     messages: list[dict[str, Any]], max_chars: int
 ) -> list[dict[str, Any]]:
@@ -188,7 +193,7 @@ class MemstoreMemoryBackend:
         queue = self._get_queue(session_key)
         messages: list[dict[str, Any]] = []
         for entry in queue:
-            if not entry.compressed:
+            if not entry.compressed and _is_completed_chat_turn(entry.messages):
                 messages.extend(entry.messages)
         if max_messages and len(messages) > max_messages:
             return messages[-max_messages:]
@@ -318,8 +323,17 @@ class MemstoreMemoryBackend:
 
         items.reverse()  # restore chronological order
         queue = self._get_queue(session_key)
+        skipped_incomplete = 0
         for item in items:
             messages = item.content if isinstance(item.content, list) else []
+            if not _is_completed_chat_turn(messages):
+                skipped_incomplete += 1
+                logger.warning(
+                    "Skipping incomplete persisted chat turn {} for {}",
+                    item.id,
+                    session_key,
+                )
+                continue
             source_item_id = item.id or ""
             queue.append(
                 ChatTurnEntry(
@@ -331,7 +345,10 @@ class MemstoreMemoryBackend:
         self._enforce_recovered_compression_prefix(queue)
         self._trim_compressed(queue)
         logger.debug(
-            "Recovered {} turns into ChatTurnQueue for {}", len(items), session_key
+            "Recovered {} turns into ChatTurnQueue for {} (skipped_incomplete={})",
+            len(queue),
+            session_key,
+            skipped_incomplete,
         )
 
     @staticmethod
