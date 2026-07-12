@@ -40,6 +40,7 @@ _MEMORY_COMPRESSION_KEY = "memory_compression"
 _MEMORY_COMPRESSION_PENDING = "pending"
 _MEMORY_COMPRESSION_COMPRESSED = "compressed"
 _MEMORY_COMPRESSION_FAILED = "failed"
+_COMPRESSION_SHUTDOWN_GRACE_SECONDS = 30.0
 
 
 def _now_iso() -> str:
@@ -282,17 +283,30 @@ class MemstoreMemoryBackend:
     # ------------------------------------------------------------------
 
     def stop(self) -> None:
+        """Stop scheduling new compression work."""
         self._stopping = True
-        for task in list(self._compression_tasks):
-            if not task.done():
-                task.cancel()
 
     async def close(self) -> None:
+        """Finish in-flight compression without draining pending turn queues."""
         self.stop()
-        if self._compression_tasks:
-            await asyncio.gather(*self._compression_tasks, return_exceptions=True)
-        for session_key in list(self._queues):
-            await self._drain_session(session_key)
+        tasks = [task for task in self._compression_tasks if not task.done()]
+        if not tasks:
+            return
+
+        _, pending = await asyncio.wait(
+            tasks,
+            timeout=_COMPRESSION_SHUTDOWN_GRACE_SECONDS,
+        )
+        if pending:
+            logger.warning(
+                "Cancelling {} in-flight memory compression task(s) after {:.1f}s "
+                "shutdown grace period",
+                len(pending),
+                _COMPRESSION_SHUTDOWN_GRACE_SECONDS,
+            )
+            for task in pending:
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
 
     def recover(self, session_key: str) -> None:
         """Rebuild ChatTurnQueue from persisted SourceItems after a restart.
@@ -421,36 +435,6 @@ class MemstoreMemoryBackend:
         task = asyncio.create_task(_run())
         self._compression_tasks.add(task)
         return True
-
-    async def _drain_session(self, session_key: str) -> None:
-        """Compress all remaining uncompressed turns at session close.
-
-        Lookahead context is used where available; the last batch naturally has
-        no lookahead when no turns follow it.  Stops on the first LLM failure.
-        """
-        queue = self._queues.get(session_key)
-        if not queue:
-            return
-        max_iters = 20
-        for _ in range(max_iters):
-            if not any(not e.compressed for e in queue):
-                break
-            result_success = await self._compress_batch_async(session_key)
-            if not result_success:
-                logger.warning(
-                    "Drain compression failed for {}; remaining turns not compressed",
-                    session_key,
-                )
-                break
-        else:
-            remaining = sum(1 for e in queue if not e.compressed)
-            if remaining:
-                logger.warning(
-                    "drain_session gave up after {} iterations for {}; {} turns remain",
-                    max_iters,
-                    session_key,
-                    remaining,
-                )
 
     async def _compress_batch_async(self, session_key: str) -> bool:
         queue = self._get_queue(session_key)

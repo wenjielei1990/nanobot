@@ -919,11 +919,6 @@ async def test_maybe_trigger_compression_no_duplicate_task():
     assert len(backend._compression_tasks) == task_count
 
 
-# ---------------------------------------------------------------------------
-# _drain_session
-# ---------------------------------------------------------------------------
-
-
 def _ok_compress_result() -> CompressResult:
     return CompressResult(
         success=True,
@@ -934,161 +929,75 @@ def _ok_compress_result() -> CompressResult:
     )
 
 
-def _fail_compress_result() -> CompressResult:
-    return CompressResult(
-        success=False,
-        prompt_messages=[],
-        raw_llm_output="",
-        produced_items=[],
-        latency_ms=0.0,
-        error="fail",
-    )
+# ---------------------------------------------------------------------------
+# close
+# ---------------------------------------------------------------------------
 
 
 @pytest.mark.asyncio
-async def test_drain_session_no_queue_is_noop():
-    backend, _ = _make_backend()
-    # session "unknown" has no queue — must not raise
-    await backend._drain_session("unknown")
-
-
-@pytest.mark.asyncio
-async def test_drain_session_already_compressed_skips_compressor():
-    backend, _ = _make_backend(compress_batch_size=2)
+async def test_close_leaves_below_threshold_turn_pending():
+    backend, store = _make_backend(compress_trigger_turns=4, compress_batch_size=1)
     backend._compressor.compress = AsyncMock(return_value=_ok_compress_result())
-    queue = backend._get_queue("s1")
-    for i in range(3):
-        queue.append(_make_entry([_user_msg(f"m{i}")], compressed=True))
 
-    await backend._drain_session("s1")
+    stats = backend.ingest_turn(
+        session_key="s1",
+        messages=[_user_msg("hello"), _assistant_msg("hi")],
+    )
+    await backend.close()
 
+    assert stats.compression_triggered is False
     backend._compressor.compress.assert_not_called()
+    store.update_source_item_metadata.assert_not_called()
+    assert [entry.compressed for entry in backend._get_queue("s1")] == [False]
+    source_item = store.append_source_item.call_args.args[0]
+    assert source_item.metadata["memory_compression"]["status"] == "pending"
 
 
 @pytest.mark.asyncio
-async def test_drain_session_compresses_all_turns():
-    backend, _ = _make_backend(compress_batch_size=2, lookahead_turns=0)
+async def test_close_waits_for_already_running_compression():
+    backend, _ = _make_backend(compress_trigger_turns=1, compress_batch_size=1)
     backend._compressor.compress = AsyncMock(return_value=_ok_compress_result())
-    queue = backend._get_queue("s1")
-    for i in range(6):
-        queue.append(_make_entry([_user_msg(f"m{i}")]))
 
-    await backend._drain_session("s1")
+    stats = backend.ingest_turn(
+        session_key="s1",
+        messages=[_user_msg("hello"), _assistant_msg("hi")],
+    )
+    await backend.close()
 
-    assert all(e.compressed for e in queue)
+    assert stats.compression_triggered is True
+    backend._compressor.compress.assert_awaited_once()
+    assert [entry.compressed for entry in backend._get_queue("s1")] == [True]
 
 
 @pytest.mark.asyncio
-async def test_drain_session_last_batch_has_no_lookahead():
-    """Simulates a realistic drain: 8 turns, batch=2, lookahead=1, prev_context=3, l2_context=2.
+async def test_close_cancels_stalled_compression_and_leaves_turn_pending():
+    import asyncio
 
-    Expected batches:
-      call 1: prev=[],         target=[m0,m1], lookahead=[m2], l2=[fact0,fact1]
-      call 2: prev=[m0,m1],    target=[m2,m3], lookahead=[m4], l2=[fact0,fact1]
-      call 3: prev=[m1,m2,m3], target=[m4,m5], lookahead=[m6], l2=[fact0,fact1]
-      call 4: prev=[m3,m4,m5], target=[m6,m7], lookahead=[],   l2=[fact0,fact1]  ← last batch
-    """
-    backend, store = _make_backend(
-        compress_batch_size=2,
-        lookahead_turns=1,
-        compress_context_turns=3,
-        compress_l2_context_limit=2,
+    backend, store = _make_backend(compress_trigger_turns=1, compress_batch_size=1)
+    started = asyncio.Event()
+    cancelled = asyncio.Event()
+
+    async def _stall(*args, **kwargs):
+        started.set()
+        try:
+            await asyncio.Event().wait()
+        except asyncio.CancelledError:
+            cancelled.set()
+            raise
+
+    backend._compressor.compress = AsyncMock(side_effect=_stall)
+    backend.ingest_turn(
+        session_key="s1",
+        messages=[_user_msg("hello"), _assistant_msg("hi")],
     )
+    await started.wait()
 
-    # _fetch_l2_context looks up session_id from this cache; normally populated by ingest_turn
-    backend._session_id_cache["s1"] = "uuid-test-session"
-
-    l2_item_0 = StoreMemoryItem(
-        user_id="u1", source_item_id="x", memory_kind="fact", text="fact0"
-    )
-    l2_item_1 = StoreMemoryItem(
-        user_id="u1", source_item_id="x", memory_kind="fact", text="fact1"
-    )
-    store.list_memory_items.return_value = [l2_item_0, l2_item_1]
-
-    def _text(entries: list) -> list[str]:
-        return [e.messages[0]["content"] for e in entries]
-
-    def _l2_text(items: list) -> list[str]:
-        return [item.text for item in items]
-
-    captured: list[dict] = []
-    captured_session_ids: list[str | None] = []
-
-    async def _capture(session_key, prev, target, l2, lookahead, *, session_id=None):
-        captured_session_ids.append(session_id)
-        captured.append(
-            {
-                "prev": _text(prev),
-                "target": _text(target),
-                "lookahead": _text(lookahead),
-                "l2": _l2_text(l2),
-            }
-        )
-        return _ok_compress_result()
-
-    backend._compressor.compress = _capture
-    queue = backend._get_queue("s1")
-    for i in range(8):
-        queue.append(_make_entry([_user_msg(f"m{i}")]))
-
-    await backend._drain_session("s1")
-
-    assert all(e.compressed for e in queue)
-    assert len(captured) == 4
-    assert captured_session_ids == ["uuid-test-session"] * 4
-    l2_expected = ["fact0", "fact1"]
-    assert captured[0] == {
-        "prev": [],
-        "target": ["m0", "m1"],
-        "lookahead": ["m2"],
-        "l2": l2_expected,
-    }
-    assert captured[1] == {
-        "prev": ["m0", "m1"],
-        "target": ["m2", "m3"],
-        "lookahead": ["m4"],
-        "l2": l2_expected,
-    }
-    assert captured[2] == {
-        "prev": ["m1", "m2", "m3"],
-        "target": ["m4", "m5"],
-        "lookahead": ["m6"],
-        "l2": l2_expected,
-    }
-    assert captured[3] == {
-        "prev": ["m3", "m4", "m5"],
-        "target": ["m6", "m7"],
-        "lookahead": [],
-        "l2": l2_expected,
-    }
-
-
-@pytest.mark.asyncio
-async def test_drain_session_stops_on_compression_failure():
-    backend, _ = _make_backend(compress_batch_size=2)
-    backend._compressor.compress = AsyncMock(return_value=_fail_compress_result())
-    queue = backend._get_queue("s1")
-    for i in range(4):
-        queue.append(_make_entry([_user_msg(f"m{i}")]))
-
-    await backend._drain_session("s1")
-
-    assert not any(e.compressed for e in queue)
-
-
-@pytest.mark.asyncio
-async def test_drain_session_max_iters_logs_warning():
-    backend, _ = _make_backend(compress_batch_size=2)
-    queue = backend._get_queue("s1")
-    for i in range(4):
-        queue.append(_make_entry([_user_msg(f"m{i}")]))
-
-    # Return True but never mark entries compressed → loop runs to max_iters
-    with patch.object(
-        backend, "_compress_batch_async", new=AsyncMock(return_value=True)
+    with patch(
+        "nanobot.agent.memstore_memory_backend._COMPRESSION_SHUTDOWN_GRACE_SECONDS",
+        0.01,
     ):
-        with patch("nanobot.agent.memstore_memory_backend.logger") as mock_logger:
-            await backend._drain_session("s1")
-            warning_calls = [c[0][0] for c in mock_logger.warning.call_args_list]
-            assert any("gave up" in msg for msg in warning_calls)
+        await backend.close()
+
+    assert cancelled.is_set()
+    store.update_source_item_metadata.assert_not_called()
+    assert [entry.compressed for entry in backend._get_queue("s1")] == [False]
