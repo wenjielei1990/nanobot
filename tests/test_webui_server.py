@@ -236,7 +236,7 @@ def test_load_knowledge_payload_returns_entities_and_public_properties(tmp_path:
     ] == ["address.city"]
     assert payload["properties"][0]["entity_label"] == "Home"
     assert payload["properties"][0]["entity_name"] == "Home"
-    assert payload["properties"][0]["entity_id"].startswith("place:")
+    assert payload["properties"][0]["entity_id"].isdigit()
     assert payload["changes"][0]["operation"] == "set"
     assert payload["changes"][0]["key"] == "address.street"
     assert payload["changes"][0]["after"]["value"] == "[redacted]"
@@ -357,8 +357,8 @@ def test_load_knowledge_payload_separates_edge_labels_from_entity_ids(
         item for item in payload["relations"] if item["relation_type"] == "family.child"
     )
 
-    assert family_relation["subject_entity_id"].startswith("person:")
-    assert family_relation["object_entity_id"].startswith("person:")
+    assert family_relation["subject_entity_id"].isdigit()
+    assert family_relation["object_entity_id"].isdigit()
     assert family_relation["object_label"] == "Baby Example"
     assert family_relation["object_name"] == "Baby Example"
 

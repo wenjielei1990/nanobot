@@ -4,6 +4,11 @@
 日期：2026-07-11
 范围：Knowledge Store 的 entity type 扩展、predicate 解耦和安全写入边界
 
+ID 约定：新 entity 使用不携带 type 的 opaque decimal string，例如
+`731894205617438021`。文中的 `person(Mochi)`、`place(home)` 仅是便于阅读的
+`type(name/ref)` 展示记法，不是持久化 ID 格式。旧 `person:*` / `place:*` ID 在本地迁移
+完成前继续兼容读取和写入。
+
 ---
 
 ## 1. 背景
@@ -278,7 +283,7 @@ review/update 接口。
     {
       "ref": "home",
       "type": "place",
-      "entity_id": "place:abc123"
+      "entity_id": "731894205617438021"
     }
   ],
   "set": {
@@ -336,7 +341,7 @@ catalog，方式与现有 predicate catalog 相同：
 {
   "predicate": "presence.expected_daytime_location",
   "subject": {
-    "entity_id": "person:abc123",
+    "entity_id": "428105973624901557",
     "entity_type": "person",
     "name": "Alice"
   },
@@ -602,20 +607,20 @@ V1 不做：
 - 自动 retype；
 - 每轮自动 promote learned type 为 curated。
 
-### 9.1 Retype 是迁移
+### 9.1 Retype 保留 Identity
 
-`new_entity_id()` 将 type 编入 ID prefix。已有错型 entity 不能通过字段更新修复，必须：
+新 entity ID 不再包含 type，因此确认“这是同一个 entity 的分类修正”后，可以保留 ID，
+更新 `entity_type` 并记录 change history，不需要重连 properties、relations 或 temporal facts。
+
+Retype 仍不能自动执行，因为系统必须先区分：
 
 ```text
-create target-type entity with new id
--> migrate properties and provenance
--> rewire incoming/outgoing relations
--> record change history
--> archive old entity
+同一个 entity 分类错了 -> 保留 ID，确认式更新 entity_type
+现实中有两个同名 entity -> 创建新 ID，不修改原 entity
 ```
 
-Type alias 只能防止后续命名漂移，不能修改已有 identity。未来 retype 必须是用户确认式
-迁移；在此之前 Knowledge Doctor 只报告。
+旧 typed IDs 在本地迁移完成前仍可运行，但其 type prefix 可能与 `entity_type` 漂移；因此旧
+entity 的 retype 应等待 ID migration tool 执行完毕。此前 Knowledge Doctor 只报告。
 
 ### 9.2 Curated Type 晋升
 

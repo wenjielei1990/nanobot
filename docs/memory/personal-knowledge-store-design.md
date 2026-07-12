@@ -8,6 +8,9 @@
 > `subject_types/object_types` 和基于 type hint 的隐式写入解析，已被
 > `docs/memory/flexible-entity-types-design.md` 取代。相关段落保留为早期设计背景，不代表
 > 当前实现方向。
+>
+> ID 更新（2026-07-12）：新 entity 使用不携带 type 的 opaque decimal string ID。本文
+> 保留的 `person:p_01` 等写法仅为早期可读图示，不再代表持久化 ID 格式。
 
 ---
 

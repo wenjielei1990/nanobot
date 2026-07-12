@@ -299,7 +299,8 @@ def test_predicates_do_not_enforce_nominal_entity_types(writer):
     )
 
     assert result.status == "written"
-    assert result.item.subject_entity_id.startswith("person:")
+    assert result.item.subject_entity_id.isdigit()
+    assert writer.store.get_entity(result.item.subject_entity_id).entity_type == "person"
 
 
 def test_update_supersedes_prior_property(writer):

@@ -389,25 +389,25 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         MULTI_EDGE,
         sensitivity="private",
         description="Relation from an entity to an emergency contact entity.",
-        examples=("person:self -> person:contact",),
+        examples=("person(self) -> person(emergency_contact)",),
     ),
     "residence.place": _edge(
         "residence.place",
         SINGLE_EDGE,
         description="Relation from a resident entity to the entity representing where it lives.",
-        examples=("person:self -> place:home", "animal:pet -> place:home"),
+        examples=("person(self) -> place(home)", "animal(pet) -> place(home)"),
     ),
     "work.organization": _edge(
         "work.organization",
         SINGLE_EDGE,
         description="Relation from an entity to the organization it works for.",
-        examples=("person:self -> organization:employer",),
+        examples=("person(self) -> organization(employer)",),
     ),
     "work.place": _edge(
         "work.place",
         SINGLE_EDGE,
         description="Relation from an entity to its physical workplace or work location.",
-        examples=("person:self -> place:office",),
+        examples=("person(self) -> place(office)",),
     ),
     "work.title": _spec(
         "work.title",
@@ -438,7 +438,10 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         SINGLE_EDGE,
         sensitivity="private",
         description="Relation from an entity to another entity representing its expected daytime location.",
-        examples=("person:self -> place:home", "person:self -> organization:office"),
+        examples=(
+            "person(self) -> place(home)",
+            "person(self) -> organization(office)",
+        ),
     ),
     "travel.status": _spec(
         "travel.status",
@@ -515,7 +518,7 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         SINGLE_PROPERTY,
         "normal",
         description="Manufacturer or make of a vehicle, such as Toyota or Ford.",
-        examples=('vehicle:family_car vehicle.make = "Toyota"',),
+        examples=('vehicle(family_car) vehicle.make = "Toyota"',),
     ),
     "vehicle.model": _spec(
         "vehicle.model",
@@ -523,7 +526,7 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         SINGLE_PROPERTY,
         "normal",
         description="Model designation of a vehicle, such as RAV4 or Model Y.",
-        examples=('vehicle:family_car vehicle.model = "RAV4"',),
+        examples=('vehicle(family_car) vehicle.model = "RAV4"',),
     ),
     "vehicle.model_year": _spec(
         "vehicle.model_year",
@@ -531,7 +534,7 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         SINGLE_PROPERTY,
         "normal",
         description="Four-digit model year of a vehicle.",
-        examples=("vehicle:family_car vehicle.model_year = 2024",),
+        examples=("vehicle(family_car) vehicle.model_year = 2024",),
         normalize=_norm_vehicle_model_year,
     ),
     "vehicle.color": _spec(
@@ -540,7 +543,7 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         SINGLE_PROPERTY,
         "normal",
         description="Exterior color of a vehicle.",
-        examples=('vehicle:family_car vehicle.color = "blue"',),
+        examples=('vehicle(family_car) vehicle.color = "blue"',),
     ),
     "vehicle.odometer": _spec(
         "vehicle.odometer",
@@ -552,7 +555,7 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
             "supersedes the active value while preserving history. Store its unit "
             "separately in vehicle.odometer_unit."
         ),
-        examples=("vehicle:family_car vehicle.odometer = 42100",),
+        examples=("vehicle(family_car) vehicle.odometer = 42100",),
         normalize=_norm_nonnegative_number,
     ),
     "vehicle.odometer_unit": _spec(
@@ -561,7 +564,7 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         SINGLE_PROPERTY,
         "normal",
         description="Distance unit used by a vehicle's odometer reading.",
-        examples=('vehicle:family_car vehicle.odometer_unit = "miles"',),
+        examples=('vehicle(family_car) vehicle.odometer_unit = "miles"',),
         values=("miles", "kilometers"),
         normalize=_norm_distance_unit,
     ),
@@ -571,7 +574,7 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         SINGLE_PROPERTY,
         "private",
         description="Current registration or license plate assigned to a vehicle.",
-        examples=('vehicle:family_car vehicle.license_plate = "ABC 123"',),
+        examples=('vehicle(family_car) vehicle.license_plate = "ABC 123"',),
         normalize=_norm_vehicle_plate,
     ),
     "vehicle.vin": _spec(
@@ -580,7 +583,7 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         SINGLE_PROPERTY,
         "private",
         description="Seventeen-character vehicle identification number (VIN).",
-        examples=('vehicle:family_car vehicle.vin = "1HGCM82633A004352"',),
+        examples=('vehicle(family_car) vehicle.vin = "1HGCM82633A004352"',),
         normalize=_norm_vehicle_vin,
     ),
     "preferences.temperature_unit": _spec(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from nanobot.knowledge.backend import KnowledgeBackend
-from nanobot.knowledge.models import Entity
+from nanobot.knowledge.models import Entity, KnowledgeItem
 from nanobot.knowledge.store import KnowledgeStore
 
 
@@ -53,6 +53,37 @@ def test_backend_searches_entities_and_lists_facts(tmp_path):
         assert all(
             f.subject and f.subject.entity_id == entities[0].entity_id for f in facts
         )
+    finally:
+        store.close()
+
+
+def test_backend_keeps_legacy_typed_entity_ids_readable(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        legacy = store.upsert_entity(
+            Entity(
+                id="person:legacy",
+                entity_type="person",
+                canonical_name="Legacy Person",
+            )
+        )
+        store.upsert_item(
+            KnowledgeItem(
+                subject_entity_id=legacy.id,
+                predicate="profile.nickname",
+                value="Legacy",
+            )
+        )
+
+        items = backend.list_items(
+            subject="person:legacy",
+            predicates=["profile.nickname"],
+        )
+
+        assert len(items) == 1
+        assert items[0].subject_entity_id == "person:legacy"
+        assert items[0].value == "Legacy"
     finally:
         store.close()
 
@@ -1235,7 +1266,11 @@ def test_backend_predicates_do_not_reject_nominal_entity_types(tmp_path):
         )
 
         assert result.writes[0].status == "written"
-        assert result.writes[0].item.subject_entity_id.startswith("person:")
+        assert result.writes[0].item.subject_entity_id.isdigit()
+        assert backend.list_items(
+            subject=result.writes[0].item.subject_entity_id,
+            predicates=["address.city"],
+        )[0].value == "Example City"
 
         store._conn.execute(
             "UPDATE knowledge_predicates SET subject_types = ?, object_type = ? "
@@ -1300,8 +1335,16 @@ def test_backend_animal_can_use_residence_relation(tmp_path):
         )
 
         assert result.writes[0].status == "written"
-        assert result.writes[0].item.subject_entity_id.startswith("animal:")
-        assert result.writes[0].item.object_entity_id.startswith("place:")
+        assert result.writes[0].item.subject_entity_id.isdigit()
+        assert result.writes[0].item.object_entity_id.isdigit()
+        assert (
+            store.get_entity(result.writes[0].item.subject_entity_id).entity_type
+            == "animal"
+        )
+        assert (
+            store.get_entity(result.writes[0].item.object_entity_id).entity_type
+            == "place"
+        )
     finally:
         store.close()
 

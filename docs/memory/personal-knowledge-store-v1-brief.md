@@ -6,6 +6,9 @@
 
 > 更新说明（2026-07-11）：Entity type registry、declaration-first 写入和 predicate/type
 > 解耦以 `docs/memory/flexible-entity-types-design.md` 为准。
+>
+> ID 说明（2026-07-12）：新 entity 使用 opaque decimal string ID。下文的
+> `person:p_01` / `place:pl_01` 仅为可读的 `type:label` 图示，不是持久化 ID 格式。
 
 ---
 

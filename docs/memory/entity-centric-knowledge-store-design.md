@@ -5,6 +5,10 @@
 背景文档：`docs/memory/personal-knowledge-store-v1-brief.md`
 Entity type/predicate 解耦规则：`docs/memory/flexible-entity-types-design.md`
 
+持久化 entity ID 是不携带 type 的 opaque decimal string，例如 `731894205617438021`。
+本文中的 `person:child`、`place:home` 是便于阅读的 `type:label` 图示，不是实际 ID 格式；
+真实 type 只来自 `entity_type` 字段。
+
 ---
 
 ## 1. 背景
@@ -90,7 +94,7 @@ summary      wiki-style entity summary，由 Knowledge Doctor 维护。
 
 ```json
 {
-  "id": "person:abc123",
+  "id": "731894205617438021",
   "entity_type": "person",
   "canonical_name": "Baby Example",
   "aliases": ["Baby"],
@@ -573,7 +577,7 @@ server 负责：
 {
   "entities": [
     {"ref": "child", "type": "person", "name": "Baby Example"},
-    {"ref": "doctor", "type": "person", "entity_id": "person:abc123"}
+    {"ref": "doctor", "type": "person", "entity_id": "731894205617438021"}
   ],
   "set": {
     "relations": [

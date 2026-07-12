@@ -75,7 +75,9 @@ def test_upsert_generates_id_and_get_roundtrips(store):
             id="", entity_type="place", canonical_name="Home", aliases=["home", "家"]
         )
     )
-    assert e.id.startswith("place:")
+    assert e.id.isdigit()
+    assert len(e.id) == 18
+    assert e.entity_type == "place"
     got = store.get_entity(e.id)
     assert got.canonical_name == "Home"
     assert "家" in got.aliases

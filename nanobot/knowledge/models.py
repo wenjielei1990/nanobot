@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from secrets import randbelow
 from typing import Any
 from uuid import uuid4
 
@@ -25,9 +26,9 @@ def utcnow() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def new_entity_id(entity_type: str) -> str:
-    """Generated, stable entity id. The human label lives in aliases/name, not here."""
-    return f"{entity_type}:{uuid4().hex[:12]}"
+def new_entity_id() -> str:
+    """Return an opaque 18-digit ID whose value carries no entity semantics."""
+    return str(100_000_000_000_000_000 + randbelow(900_000_000_000_000_000))
 
 
 def new_item_id() -> str:
@@ -47,8 +48,9 @@ class Entity:
     """A stable typed node in the graph.
 
     Knowledge items hang off entities (as subject or object). The id is generated and
-    opaque (e.g. ``person:ab12…``); human labels like "dad" / "妈妈" / "home"
-    live in ``aliases`` so the resolver can match them without id collisions.
+    opaque decimal string (e.g. ``731894205617438021``); human labels like "dad" /
+    "妈妈" / "home" live in ``aliases`` so the resolver can match them without id
+    collisions. Entity type is stored only in ``entity_type``.
     """
 
     id: str
@@ -87,16 +89,15 @@ class KnowledgeItem:
     Property item (``object_entity_id`` is None) — a literal attribute::
 
         subject . predicate = value
-        place:abc123 . address.city = "Example City"
+        731894205617438021 . address.city = "Example City"
 
     Relation item (``object_entity_id`` set) — a link to another entity::
 
         subject --predicate--> object
-        person:def456 --residence.place--> place:abc123
+        428105973624901557 --residence.place--> 731894205617438021
     """
 
-    # The entity this item is ABOUT — the node it hangs off (e.g. place:abc123,
-    # person:def456). Always an entity id, never a raw label.
+    # The entity this item is ABOUT. Always an opaque entity id, never a raw label.
     subject_entity_id: str
     # Canonical semantic key (e.g. "address.city", "residence.place"). The single
     # source of truth for matching; the LLM-supplied key is resolved to this.
@@ -107,7 +108,7 @@ class KnowledgeItem:
     value_type: str = (
         "string"  # string | number | address | date | entity_ref | json | ...
     )
-    # For a RELATION item, the target entity the subject points to (e.g. place:abc123).
+    # For a RELATION item, the opaque target entity id.
     # None means this is a property item.
     object_entity_id: str | None = None
     # Server-derived uniqueness slot (single-valued → the predicate; multi-edge →

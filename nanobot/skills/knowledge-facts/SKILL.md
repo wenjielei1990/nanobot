@@ -59,7 +59,7 @@ call `search_knowledge` first. If it returns the intended entity, include
 `entity_id` in the matching `entities[]` item:
 
 ```text
-{"ref": "doctor", "type": "person", "entity_id": "person:abc123"}
+{"ref": "doctor", "type": "person", "entity_id": "731894205617438021"}
 ```
 
 For updates to an existing entity, prefer this card-first flow:

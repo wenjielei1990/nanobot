@@ -606,7 +606,13 @@ class KnowledgeStore:
     def upsert_entity(self, entity: Entity) -> Entity:
         now = utcnow()
         if not entity.id:
-            entity.id = new_entity_id(entity.entity_type)
+            for _ in range(10):
+                candidate = new_entity_id()
+                if self.get_entity(candidate) is None:
+                    entity.id = candidate
+                    break
+            else:
+                raise RuntimeError("could not generate a unique entity id")
         entity.updated_at = now
         existing = self.get_entity(entity.id)
         entity.created_at = (
