@@ -90,6 +90,15 @@ CREATE TABLE IF NOT EXISTS knowledge_entities (
 CREATE INDEX IF NOT EXISTS ix_entities_namespace_type
   ON knowledge_entities(namespace_id, entity_type, status);
 
+CREATE TABLE IF NOT EXISTS knowledge_entity_id_aliases (
+  old_entity_id TEXT PRIMARY KEY,
+  entity_id TEXT NOT NULL,
+  migrated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS ix_entity_id_alias_target
+  ON knowledge_entity_id_aliases(entity_id);
+
 CREATE TABLE IF NOT EXISTS knowledge_entity_types (
   entity_type TEXT NOT NULL,
   namespace_id TEXT NOT NULL,
@@ -613,6 +622,10 @@ class KnowledgeStore:
                     break
             else:
                 raise RuntimeError("could not generate a unique entity id")
+        else:
+            canonical = self.resolve_entity_id(entity.id)
+            if canonical is not None:
+                entity.id = canonical
         entity.updated_at = now
         existing = self.get_entity(entity.id)
         entity.created_at = (
@@ -643,9 +656,31 @@ class KnowledgeStore:
         self._conn.commit()
         return entity
 
-    def get_entity(self, entity_id: str) -> Entity | None:
+    def resolve_entity_id(self, entity_id: str) -> str | None:
+        """Resolve a current ID or a retained pre-migration ID alias."""
         row = self._conn.execute(
-            "SELECT * FROM knowledge_entities WHERE id = ?", (entity_id,)
+            "SELECT id FROM knowledge_entities WHERE id = ?", (entity_id,)
+        ).fetchone()
+        if row is not None:
+            return str(row["id"])
+        alias = self._conn.execute(
+            "SELECT entity_id FROM knowledge_entity_id_aliases WHERE old_entity_id = ?",
+            (entity_id,),
+        ).fetchone()
+        if alias is None:
+            return None
+        canonical = str(alias["entity_id"])
+        row = self._conn.execute(
+            "SELECT id FROM knowledge_entities WHERE id = ?", (canonical,)
+        ).fetchone()
+        return canonical if row is not None else None
+
+    def get_entity(self, entity_id: str) -> Entity | None:
+        canonical = self.resolve_entity_id(entity_id)
+        if canonical is None:
+            return None
+        row = self._conn.execute(
+            "SELECT * FROM knowledge_entities WHERE id = ?", (canonical,)
         ).fetchone()
         return self._row_to_entity(row) if row else None
 
@@ -690,19 +725,21 @@ class KnowledgeStore:
 
     def _validate_item_entities(self, fact: KnowledgeItem) -> None:
         """Ensure fact endpoints are stored entity ids, not raw labels."""
-        if (
-            not fact.subject_entity_id
-            or self.get_entity(fact.subject_entity_id) is None
-        ):
+        subject_id = self.resolve_entity_id(fact.subject_entity_id)
+        if subject_id is None:
             raise ValueError(
                 "fact.subject_entity_id must reference an existing entity: "
                 f"{fact.subject_entity_id!r}"
             )
-        if fact.object_entity_id and self.get_entity(fact.object_entity_id) is None:
-            raise ValueError(
-                "fact.object_entity_id must reference an existing entity: "
-                f"{fact.object_entity_id!r}"
-            )
+        fact.subject_entity_id = subject_id
+        if fact.object_entity_id:
+            object_id = self.resolve_entity_id(fact.object_entity_id)
+            if object_id is None:
+                raise ValueError(
+                    "fact.object_entity_id must reference an existing entity: "
+                    f"{fact.object_entity_id!r}"
+                )
+            fact.object_entity_id = object_id
 
     def upsert_item(self, fact: KnowledgeItem) -> KnowledgeItem:
         """Upsert a literal property or relation into the entity-centric schema."""
@@ -864,6 +901,10 @@ class KnowledgeStore:
         limit: int = 50,
     ) -> list[KnowledgeItem]:
         """Search active current-view properties and relations."""
+        if subject_entity_id is not None:
+            subject_entity_id = self.resolve_entity_id(subject_entity_id)
+            if subject_entity_id is None:
+                return []
         results: list[KnowledgeItem] = []
         predicate_set = set(predicates or [])
         namespace_set = set(namespace_ids or [])
@@ -1148,6 +1189,10 @@ class KnowledgeStore:
             raise ValueError(
                 "temporal search mode must be effective, scheduled, or all"
             )
+        if subject_entity_id is not None:
+            subject_entity_id = self.resolve_entity_id(subject_entity_id)
+            if subject_entity_id is None:
+                return []
         instant = canonical_utc(as_of)
         sql = ["SELECT * FROM knowledge_temporal_overrides WHERE 1 = 1"]
         params: list[Any] = []
@@ -1325,14 +1370,15 @@ class KnowledgeStore:
             raise ValueError("temporal override requires effective_to")
         if not override.effective_from:
             override.effective_from = canonical_utc()
-        if self.get_entity(override.subject_entity_id) is None:
+        subject_id = self.resolve_entity_id(override.subject_entity_id)
+        if subject_id is None:
             raise ValueError("temporal override subject must reference an entity")
+        override.subject_entity_id = subject_id
         if override.kind == "relation":
-            if (
-                not override.object_entity_id
-                or self.get_entity(override.object_entity_id) is None
-            ):
+            object_id = self.resolve_entity_id(override.object_entity_id or "")
+            if object_id is None:
                 raise ValueError("temporal relation object must reference an entity")
+            override.object_entity_id = object_id
         elif override.object_entity_id is not None:
             raise ValueError("temporal property cannot have an object entity")
 
@@ -1563,6 +1609,8 @@ class KnowledgeStore:
     def hard_delete_entity(self, entity_id: str) -> dict[str, int]:
         """Physically remove an entity and every attached property/relation."""
         entity = self.get_entity(entity_id)
+        if entity is not None:
+            entity_id = entity.id
         property_count = len(entity.properties) if entity is not None else 0
         with self._conn:
             temporal_rows = self._conn.execute(
@@ -1591,6 +1639,11 @@ class KnowledgeStore:
                 "DELETE FROM knowledge_entities WHERE id = ?",
                 (entity_id,),
             )
+            self._conn.execute(
+                "DELETE FROM knowledge_entity_id_aliases "
+                "WHERE old_entity_id = ? OR entity_id = ?",
+                (entity_id, entity_id),
+            )
         return {
             "entities": max(entity_cursor.rowcount, 0),
             "properties": property_count,
@@ -1605,6 +1658,10 @@ class KnowledgeStore:
         namespace_id: str = DEFAULT_NAMESPACE,
     ) -> list[KnowledgeItem]:
         """Best-effort property/relation history reconstructed from changes."""
+        canonical_subject_id = self.resolve_entity_id(subject_entity_id)
+        if canonical_subject_id is None:
+            return []
+        subject_entity_id = canonical_subject_id
         active = self.get_item(
             subject_entity_id=subject_entity_id,
             predicate=predicate,

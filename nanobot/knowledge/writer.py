@@ -59,7 +59,8 @@ class KnowledgeWriter:
         text = str(value or "").strip()
         if text.lower() in _SELF_REFS:
             return self._resolver.resolve_self(request_user_id, create=True)
-        return text if text and self._store.get_entity(text) is not None else None
+        entity = self._store.get_entity(text) if text else None
+        return entity.id if entity is not None else None
 
     def _apply_profile_to_entity(
         self,

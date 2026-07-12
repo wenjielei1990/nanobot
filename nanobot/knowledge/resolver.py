@@ -73,8 +73,9 @@ class EntityResolver:
         low = text.lower()
         if not text or low in _SELF_ALIASES:
             return self.resolve_self(request_user_id, create=create)
-        if self._store.get_entity(text) is not None:
-            return text
+        entity = self._store.get_entity(text)
+        if entity is not None:
+            return entity.id
         matches = self._matches(low)
         return matches[0].id if len(matches) == 1 else None
 

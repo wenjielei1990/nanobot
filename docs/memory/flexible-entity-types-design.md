@@ -622,6 +622,24 @@ Retype 仍不能自动执行，因为系统必须先区分：
 旧 typed IDs 在本地迁移完成前仍可运行，但其 type prefix 可能与 `entity_type` 漂移；因此旧
 entity 的 retype 应等待 ID migration tool 执行完毕。此前 Knowledge Doctor 只报告。
 
+本地迁移工具默认只做 dry-run：
+
+```bash
+uv run nanobot knowledge migrate-entity-ids --verbose
+```
+
+确认计划后，停止正在使用 Knowledge DB 的 nanobot 进程，再执行：
+
+```bash
+uv run nanobot knowledge migrate-entity-ids --apply --verbose
+```
+
+也可以直接运行 `scripts/migrate-knowledge-entity-ids.py`。Apply 默认先创建带 UTC timestamp
+的 SQLite backup，然后在 `BEGIN IMMEDIATE` transaction 中更新 entity、relation、temporal、
+slot key 和 change-history references；任一校验失败都会 rollback。迁移保留
+`knowledge_entity_id_aliases`，让旧 ID 继续解析到新数字 ID。`--no-backup` 只用于已有外部
+备份的受控环境。
+
 ### 9.2 Curated Type 晋升
 
 Learned type 的 entity 数量、使用频率、跨用户重复率和命名漂移，是是否晋升 curated 的

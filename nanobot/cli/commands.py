@@ -948,6 +948,92 @@ def knowledge_refresh_cards(
     console.print(table)
 
 
+@knowledge_app.command("migrate-entity-ids")
+def knowledge_migrate_entity_ids(
+    config: str | None = typer.Option(None, "--config", "-c", help="Config file path"),
+    db_path: str | None = typer.Option(
+        None,
+        "--db",
+        help="Knowledge DB path. Defaults to config.knowledge.dbPath.",
+    ),
+    apply: bool = typer.Option(
+        False,
+        "--apply",
+        help="Apply the migration. Default is a read-only dry-run.",
+    ),
+    no_backup: bool = typer.Option(
+        False,
+        "--no-backup",
+        help="Skip the pre-migration SQLite backup when applying.",
+    ),
+    verbose: bool = typer.Option(
+        False,
+        "--verbose",
+        help="Show every planned entity ID rewrite.",
+    ),
+    json_output: bool = typer.Option(
+        False,
+        "--json",
+        help="Print machine-readable JSON.",
+    ),
+):
+    """Migrate legacy typed entity IDs to opaque decimal strings."""
+    import json
+
+    from rich.table import Table
+
+    from nanobot.config.loader import load_config
+    from nanobot.maintenance.knowledge_entity_id_migration import (
+        migrate_knowledge_entity_ids,
+    )
+
+    cfg = load_config(Path(config).expanduser() if config else None)
+    if not cfg.knowledge.enabled and db_path is None:
+        console.print("[yellow]Knowledge store is disabled in config.[/yellow]")
+        raise typer.Exit(1)
+
+    path = Path(db_path or cfg.knowledge.db_path).expanduser()
+    if not path.exists():
+        console.print(f"[yellow]Knowledge DB does not exist: {path}[/yellow]")
+        raise typer.Exit(1)
+
+    result = migrate_knowledge_entity_ids(
+        path,
+        apply=apply,
+        backup=not no_backup,
+    )
+    if json_output:
+        console.print(json.dumps(result.to_dict(), ensure_ascii=False, indent=2))
+        return
+
+    mode = "dry-run" if result.dry_run else "applied"
+    console.print(
+        f"[cyan]Knowledge entity ID migration[/cyan] ({mode}): "
+        f"scanned {result.scanned}, planned {result.planned_count}, "
+        f"migrated {result.migrated}"
+    )
+    if result.backup_path:
+        console.print(f"Backup: {result.backup_path}")
+    if verbose and result.planned_updates:
+        table = Table(show_header=True, header_style="bold cyan")
+        table.add_column("Old ID")
+        table.add_column("New ID")
+        table.add_column("Type")
+        table.add_column("Name")
+        for update in result.planned_updates:
+            table.add_row(
+                update.old_entity_id,
+                update.new_entity_id,
+                update.entity_type,
+                update.canonical_name,
+            )
+        console.print(table)
+    if result.dry_run and result.planned_count:
+        console.print(
+            "[yellow]Stop nanobot, then re-run with --apply to update the database.[/yellow]"
+        )
+
+
 @knowledge_app.command("doctor")
 def knowledge_doctor(
     config: str | None = typer.Option(None, "--config", "-c", help="Config file path"),

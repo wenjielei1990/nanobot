@@ -172,6 +172,7 @@ def test_store_uses_entity_properties_and_relations_tables(store):
     tables = _table_names(store)
     assert "knowledge_facts" not in tables
     assert "knowledge_relations" in tables
+    assert "knowledge_entity_id_aliases" in tables
 
     home = store.get_entity("place:home")
     assert home is not None

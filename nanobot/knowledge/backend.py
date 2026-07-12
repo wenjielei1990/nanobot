@@ -1427,7 +1427,8 @@ class KnowledgeBackend:
             return ref_map[text]
         if text.lower() in {"self", "me", "myself", "我", "本人"}:
             return "self"
-        return text if text and self._store.get_entity(text) is not None else None
+        entity = self._store.get_entity(text) if text else None
+        return entity.id if entity is not None else None
 
     def _write_endpoint_entity_id(
         self,
@@ -1437,7 +1438,8 @@ class KnowledgeBackend:
     ) -> str | None:
         if endpoint == "self":
             return self._resolver.resolve_self(request_user_id, create=True)
-        return endpoint if self._store.get_entity(endpoint) is not None else None
+        entity = self._store.get_entity(endpoint)
+        return entity.id if entity is not None else None
 
     @staticmethod
     def _graph_string_list(value: Any) -> list[str]:
@@ -1502,6 +1504,10 @@ class KnowledgeBackend:
     ) -> list[KnowledgeItemResult]:
         """List active knowledge items, optionally scoped to a subject and/or predicates."""
         resolved_subject_id = subject_entity_id
+        if resolved_subject_id is not None:
+            resolved_subject_id = self._store.resolve_entity_id(resolved_subject_id)
+            if resolved_subject_id is None:
+                return []
         if resolved_subject_id is None and subject:
             resolved_subject_id = self._resolver.resolve(
                 subject,
@@ -1682,6 +1688,10 @@ class KnowledgeBackend:
         limit: int = 20,
     ) -> list[KnowledgeItemResult]:
         """Return future overrides separately from the effective current view."""
+        if subject_entity_id is not None:
+            subject_entity_id = self._store.resolve_entity_id(subject_entity_id)
+            if subject_entity_id is None:
+                return []
         overrides = self._store.search_temporal_overrides(
             subject_entity_id=subject_entity_id,
             predicates=predicates,
