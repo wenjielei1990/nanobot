@@ -93,12 +93,23 @@ class TurnPersistencePipeline:
             )
             user_content = content_blocks
 
+        turn_metadata = {
+            key: value
+            for key, value in {
+                "turn_id": request.turn_id,
+                "trace_id": request.trace_id,
+            }.items()
+            if value
+        }
+
         user_entry: dict[str, object] = {
             "role": "user",
             "message_id": request.message_id,
             "content": user_content,
             "timestamp": request.timestamp.isoformat(),
         }
+        if turn_metadata:
+            user_entry["metadata"] = dict(turn_metadata)
         if transcribed_text:
             user_entry["input_mode"] = "voice"
 
@@ -124,4 +135,15 @@ class TurnPersistencePipeline:
             )
             return []
 
-        return [user_entry, *(dict(entry) for entry in turn_message_dicts)]
+        persisted_turn_messages: list[dict[str, object]] = []
+        for entry in turn_message_dicts:
+            persisted_entry: dict[str, object] = dict(entry)
+            if turn_metadata:
+                metadata = persisted_entry.get("metadata")
+                merged_metadata = dict(metadata) if isinstance(metadata, dict) else {}
+                for key, value in turn_metadata.items():
+                    merged_metadata.setdefault(key, value)
+                persisted_entry["metadata"] = merged_metadata
+            persisted_turn_messages.append(persisted_entry)
+
+        return [user_entry, *persisted_turn_messages]

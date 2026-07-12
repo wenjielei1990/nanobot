@@ -4976,6 +4976,19 @@ function transcriptEntryToUiMessage(entry) {
   if (role === "system") {
     return null;
   }
+  const metadata = entry.metadata && typeof entry.metadata === "object" ? entry.metadata : {};
+  const turnId =
+    typeof entry.turn_id === "string"
+      ? entry.turn_id
+      : typeof metadata.turn_id === "string"
+        ? metadata.turn_id
+        : null;
+  const traceId =
+    typeof entry.trace_id === "string"
+      ? entry.trace_id
+      : typeof metadata.trace_id === "string"
+        ? metadata.trace_id
+        : null;
   return {
     id: entry.message_id || randomId("msg-"),
     kind: role,
@@ -4986,7 +4999,9 @@ function transcriptEntryToUiMessage(entry) {
     toolCalls: Array.isArray(entry.tool_calls) ? entry.tool_calls : [],
     toolCallId: typeof entry.tool_call_id === "string" ? entry.tool_call_id : null,
     name: typeof entry.name === "string" ? entry.name : null,
-    metadata: entry.metadata && typeof entry.metadata === "object" ? entry.metadata : {},
+    metadata,
+    turnId,
+    traceId,
   };
 }
 
@@ -5116,6 +5131,178 @@ function buildTurnCards(messages) {
     turns.push(currentTurn);
   }
   return turns;
+}
+
+function normalizeTraceMatchText(value) {
+  return String(value || "").replaceAll(/\s+/g, " ").trim();
+}
+
+function traceSummaryMatchesUserText(summary, userText) {
+  const summaryText = normalizeTraceMatchText(summary?.request_summary);
+  const normalizedUserText = normalizeTraceMatchText(userText);
+  if (!summaryText || !normalizedUserText) {
+    return false;
+  }
+  if (summaryText === normalizedUserText) {
+    return true;
+  }
+  if (summaryText.endsWith("...")) {
+    return normalizedUserText.startsWith(summaryText.slice(0, -3));
+  }
+  return summaryText.length >= 40 && normalizedUserText.startsWith(summaryText);
+}
+
+function hydrateRecoveredTraceIds(messages, traceSummaries) {
+  if (!Array.isArray(traceSummaries) || !traceSummaries.length) {
+    return messages;
+  }
+
+  const nextMessages = messages.map((message) => ({ ...message }));
+  const availableSummaries = traceSummaries.filter(
+    (summary) => summary && typeof summary.trace_id === "string" && summary.trace_id,
+  );
+
+  for (const turn of buildTurnCards(nextMessages)) {
+    if (turn.traceId) {
+      continue;
+    }
+
+    let summaryIndex = -1;
+    if (turn.turnId) {
+      summaryIndex = availableSummaries.findIndex((summary) => summary.turn_id === turn.turnId);
+    }
+    if (summaryIndex < 0) {
+      summaryIndex = availableSummaries.findIndex((summary) =>
+        traceSummaryMatchesUserText(summary, turn.userMessage?.text || ""),
+      );
+    }
+    if (summaryIndex < 0) {
+      continue;
+    }
+
+    const [summary] = availableSummaries.splice(summaryIndex, 1);
+    const traceId = summary.trace_id;
+    const turnId = typeof summary.turn_id === "string" ? summary.turn_id : turn.turnId;
+    for (const item of [turn.userMessage, ...turn.processItems, turn.finalMessage]) {
+      if (!item) {
+        continue;
+      }
+      item.turnId = item.turnId || turnId || null;
+      item.traceId = item.traceId || traceId;
+    }
+  }
+
+  return nextMessages;
+}
+
+function messageMergeSlot(message) {
+  if (message.kind === "assistant" && isAssistantToolCallEntry(message)) {
+    return "assistant-tool";
+  }
+  if (message.kind === "assistant" && isFinalAssistantEntry(message)) {
+    return "assistant-final";
+  }
+  if (message.kind === "tool") {
+    return `tool:${message.toolCallId || message.name || ""}`;
+  }
+  return message.kind || "unknown";
+}
+
+function messageStableKey(message) {
+  if (!message) {
+    return null;
+  }
+  if (message.turnId) {
+    return [
+      "turn",
+      message.turnId,
+      messageMergeSlot(message),
+      normalizeTraceMatchText(message.text).slice(0, 160),
+    ].join(":");
+  }
+  return message.id ? `id:${message.id}` : null;
+}
+
+function messageTurnSlotKey(message) {
+  if (!message?.turnId) {
+    return null;
+  }
+  return `turn:${message.turnId}:${messageMergeSlot(message)}`;
+}
+
+function mergeRecoveredMessage(remote, local) {
+  const merged = {
+    ...local,
+    ...remote,
+    turnId: remote.turnId || local.turnId || null,
+    traceId: remote.traceId || local.traceId || null,
+  };
+  if ((!Array.isArray(remote.media) || !remote.media.length) && Array.isArray(local.media)) {
+    merged.media = local.media;
+  }
+  if (local.voiceAudioPath && !remote.voiceAudioPath) {
+    merged.voiceAudioPath = local.voiceAudioPath;
+  }
+  if (local.transcription && !remote.transcription) {
+    merged.transcription = local.transcription;
+  }
+  if (!remote.status) {
+    delete merged.status;
+  }
+  return merged;
+}
+
+function compareMessagesByTimestamp(a, b) {
+  const aTime = new Date(a.timestamp || 0).getTime();
+  const bTime = new Date(b.timestamp || 0).getTime();
+  if (Number.isFinite(aTime) && Number.isFinite(bTime) && aTime !== bTime) {
+    return aTime - bTime;
+  }
+  return 0;
+}
+
+function mergeRecoveredMessages(sessionId, recoveredMessages) {
+  const existingMessages = state.messagesBySession[sessionId] || [];
+  if (!existingMessages.length) {
+    return recoveredMessages;
+  }
+
+  const merged = recoveredMessages.map((message) => ({ ...message }));
+  const indexByStableKey = new Map();
+  const indexByTurnSlotKey = new Map();
+  const remember = (message, index) => {
+    const stableKey = messageStableKey(message);
+    if (stableKey && !indexByStableKey.has(stableKey)) {
+      indexByStableKey.set(stableKey, index);
+    }
+    const turnSlotKey = messageTurnSlotKey(message);
+    if (turnSlotKey && !indexByTurnSlotKey.has(turnSlotKey)) {
+      indexByTurnSlotKey.set(turnSlotKey, index);
+    }
+  };
+
+  merged.forEach(remember);
+
+  for (const localMessage of existingMessages) {
+    const stableKey = messageStableKey(localMessage);
+    const turnSlotKey = messageTurnSlotKey(localMessage);
+    const stableIndex = stableKey ? indexByStableKey.get(stableKey) : undefined;
+    const turnSlotIndex = turnSlotKey ? indexByTurnSlotKey.get(turnSlotKey) : undefined;
+    const existingIndex = stableIndex ?? turnSlotIndex;
+
+    if (typeof existingIndex === "number") {
+      merged[existingIndex] = mergeRecoveredMessage(merged[existingIndex], localMessage);
+      remember(merged[existingIndex], existingIndex);
+      continue;
+    }
+
+    const nextIndex = merged.length;
+    merged.push(localMessage);
+    remember(localMessage, nextIndex);
+  }
+
+  merged.sort(compareMessagesByTimestamp);
+  return merged;
 }
 
 function createTurnDebugButton(traceId, turnId) {
@@ -5419,8 +5606,7 @@ async function loadRecoverableSessions() {
     const activeSession = findSession(state.activeSessionId);
     if (
       activeSession &&
-      activeSession.source === "recovered" &&
-      !(state.messagesBySession[activeSession.id] || []).length
+      activeSession.source === "recovered"
     ) {
       await loadRecoveredSession(activeSession.id);
     }
@@ -5446,8 +5632,15 @@ async function loadRecoveredSession(sessionId) {
   const recoveredMessages = entries
     .map(transcriptEntryToUiMessage)
     .filter((entry) => entry !== null);
+  let traceSummaries = [];
+  try {
+    traceSummaries = await loadRecentTraces(sessionId, { force: true });
+  } catch {
+    traceSummaries = [];
+  }
+  const hydratedMessages = hydrateRecoveredTraceIds(recoveredMessages, traceSummaries);
 
-  state.messagesBySession[sessionId] = recoveredMessages;
+  state.messagesBySession[sessionId] = mergeRecoveredMessages(sessionId, hydratedMessages);
   upsertSession({
     id: sessionId,
     title: session.title || sessionId,

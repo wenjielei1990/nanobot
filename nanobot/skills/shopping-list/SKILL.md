@@ -14,6 +14,7 @@ This skill is for **ongoing shopping items** that accumulate over time:
 
 - "Costco 加牛奶和鸡蛋"
 - "明天去 Home Depot，记一下要买种植土"
+- "帮我记一下，还要给宝宝买尿布，还有棉柔巾"
 - "Costco 的牛奶买到了"
 - "Costco 还有什么没买?"
 
@@ -23,15 +24,29 @@ the **calendar** skill.
 
 ## Data model
 
-- Each store/list context maps to one Apple Reminders list.
-- Default list name is the store/place name: `Costco`, `Trader Joe's`,
-  `Home Depot`, `Shopping`.
+- Each store/place/category/list context maps to one Apple Reminders list.
+- Prefer specific contexts over broad defaults:
+  - Store/place names: `Costco`, `Trader Joe's`, `Home Depot`.
+  - Category or life-domain names when no store is named but the domain is
+    clear: `Baby Shopping`, `Pet Shopping`, `Home Shopping`, `Garden Shopping`.
+- `Shopping` is only the fallback when there is no clear store, place, category,
+  household member, or life domain.
 - Each item is one reminder in that list.
 - Incomplete reminders are active shopping items.
 - Completed reminders are purchased history and should not be modified unless
   the user asks to undo or inspect history.
 
-If the user does not name a store/list, use `Shopping`.
+If the user does not name a store/list but the items imply a clear category, use
+that category list. For example:
+
+- Baby or child-care items (`宝宝`, `baby`, diapers, wipes, formula, bottles) ->
+  `Baby Shopping`.
+- Pet items -> `Pet Shopping`.
+- Home repair/household maintenance items -> `Home Shopping`.
+- Garden/planting items -> `Garden Shopping`.
+
+Only use `Shopping` for genuinely uncategorized items. Do not ask a
+clarification question when the category is obvious from the items.
 
 ## List setup
 
@@ -49,7 +64,7 @@ slightly different casing or punctuation.
 
 When the user asks to add shopping items:
 
-1. Identify the list/store.
+1. Identify the store/place/category list.
 2. Extract concrete item names.
 3. Read current incomplete reminders for that list.
 4. Add only items that are not already incomplete.
@@ -75,6 +90,10 @@ not timed reminders, unless the user explicitly asks for a deadline.
 Reply with one concise sentence:
 
 > 已加到 Costco: 牛奶、鸡蛋。
+
+For category lists, name the category list explicitly:
+
+> 已加到 Baby Shopping: 尿布、棉柔巾。
 
 If every requested item was already active:
 

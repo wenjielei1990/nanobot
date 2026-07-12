@@ -16,6 +16,7 @@ def _request() -> RuntimeRequest:
         content="我是在谷歌工作，职业是程序员。",
         timestamp=datetime.now(timezone.utc),
         turn_id="turn-current",
+        trace_id="trace-current",
     )
 
 
@@ -54,6 +55,41 @@ def test_persistence_combines_raw_user_with_isolated_turn_output() -> None:
     ]
     assert persisted[0]["content"] == _request().content
     assert persisted[-1]["content"] == "已经记下了。"
+
+
+def test_persistence_carries_turn_trace_metadata_for_recovery() -> None:
+    persisted = TurnPersistencePipeline._build_turn_memory_ingest_entries(
+        request=_request(),
+        turn_message_dicts=[{"role": "assistant", "content": "已经记下了。"}],
+    )
+
+    assert persisted[0]["metadata"] == {
+        "turn_id": "turn-current",
+        "trace_id": "trace-current",
+    }
+    assert persisted[1]["metadata"] == {
+        "turn_id": "turn-current",
+        "trace_id": "trace-current",
+    }
+
+
+def test_persistence_preserves_existing_message_metadata() -> None:
+    persisted = TurnPersistencePipeline._build_turn_memory_ingest_entries(
+        request=_request(),
+        turn_message_dicts=[
+            {
+                "role": "assistant",
+                "content": "ok",
+                "metadata": {"provider": "test", "trace_id": "message-trace"},
+            }
+        ],
+    )
+
+    assert persisted[1]["metadata"] == {
+        "provider": "test",
+        "turn_id": "turn-current",
+        "trace_id": "message-trace",
+    }
 
 
 def test_persistence_rejects_history_or_current_user_in_turn_output() -> None:
