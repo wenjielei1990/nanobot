@@ -14,9 +14,15 @@ from typing import Any
 from nanobot.knowledge.models import DEFAULT_USER, KnowledgeItem
 from nanobot.knowledge.pending import PendingItem, PendingStore
 from nanobot.knowledge.policy import classify_sensitivity, decide
-from nanobot.knowledge.predicates import PredicateSpec, namespace_for
+from nanobot.knowledge.predicates import (
+    SINGLE_EDGE,
+    SINGLE_PROPERTY,
+    PredicateSpec,
+    namespace_for,
+)
 from nanobot.knowledge.resolver import EntityResolver
 from nanobot.knowledge.store import KnowledgeStore
+from nanobot.knowledge.temporal import TemporalOverride
 
 ENTITY_COMPOUND_PREFIXES = frozenset({
     "family.child",
@@ -194,6 +200,224 @@ class KnowledgeWriter:
         source_item_id: str | None = None,
         allow_learned_predicate: bool = True,
     ) -> WriteResult:
+        prepared = self._prepare_item(
+            subject=subject,
+            key=key,
+            value=value,
+            request_user_id=request_user_id,
+            source_turn_id=source_turn_id,
+            source_item_id=source_item_id,
+            allow_learned_predicate=allow_learned_predicate,
+        )
+        if isinstance(prepared, WriteResult):
+            return prepared
+        item, spec = prepared
+
+        prior = self._store.get_item(
+            subject_entity_id=item.subject_entity_id,
+            predicate=item.predicate,
+            namespace_id=item.namespace_id,
+        )
+        if decide(item.sensitivity, prior) == "needs_confirmation":
+            pending_id = self._put_pending(item, request_user_id=request_user_id)
+            return WriteResult(
+                status="needs_confirmation",
+                pending_id=pending_id,
+                predicate=item.predicate,
+                value=item.value,
+            )
+
+        stored = self._store.upsert_item(item)
+        self._apply_profile_to_entity(
+            subject_id=stored.subject_entity_id,
+            predicate=stored.predicate,
+            value=stored.value,
+        )
+        self._maybe_write_inverse_edge(
+            stored,
+            spec,
+            request_user_id=request_user_id,
+            source_turn_id=source_turn_id,
+            source_item_id=source_item_id,
+        )
+        return WriteResult(
+            status="written",
+            item=stored,
+            predicate=stored.predicate,
+            value=stored.value,
+        )
+
+    def write_temporal_item(
+        self,
+        *,
+        subject: str,
+        key: str,
+        value: Any,
+        effective_from: str | None,
+        effective_to: str | None,
+        override_id: str | None = None,
+        replaces_override_id: str | None = None,
+        replacement_effective_at: str | None = None,
+        request_user_id: str = DEFAULT_USER,
+        source_turn_id: str | None = None,
+        source_item_id: str | None = None,
+        allow_learned_predicate: bool = False,
+    ) -> WriteResult:
+        """Write one bounded temporal property/relation using shared validation."""
+        prepared = self._prepare_item(
+            subject=subject,
+            key=key,
+            value=value,
+            request_user_id=request_user_id,
+            source_turn_id=source_turn_id,
+            source_item_id=source_item_id,
+            allow_learned_predicate=allow_learned_predicate,
+        )
+        if isinstance(prepared, WriteResult):
+            return prepared
+        item, _ = prepared
+        record = self._store.get_predicate_record(item.predicate)
+        if record is None or record.cardinality not in {SINGLE_PROPERTY, SINGLE_EDGE}:
+            return WriteResult(
+                status="needs_clarification",
+                predicate=item.predicate,
+                value=value,
+                message="unsupported_temporal_cardinality",
+            )
+
+        prior_override = (
+            self._store.get_temporal_override(override_id) if override_id else None
+        )
+        if override_id and prior_override is None:
+            return WriteResult(
+                status="needs_clarification",
+                predicate=item.predicate,
+                value=value,
+                message=f"temporal override {override_id!r} does not exist",
+            )
+        if prior_override is not None:
+            effective_from = effective_from or prior_override.effective_from
+            effective_to = effective_to or prior_override.effective_to
+        if not effective_to:
+            return WriteResult(
+                status="needs_clarification",
+                predicate=item.predicate,
+                value=value,
+                message="temporary knowledge requires effective_to",
+            )
+
+        prior = self._store.get_item(
+            subject_entity_id=item.subject_entity_id,
+            predicate=item.predicate,
+            namespace_id=item.namespace_id,
+        )
+        if decide(item.sensitivity, prior) == "needs_confirmation":
+            pending_id = self._put_pending(
+                item,
+                request_user_id=request_user_id,
+                effective_from=effective_from,
+                effective_to=effective_to,
+                override_id=override_id,
+                replaces_override_id=replaces_override_id,
+                replacement_effective_at=replacement_effective_at,
+            )
+            return WriteResult(
+                status="needs_confirmation",
+                pending_id=pending_id,
+                predicate=item.predicate,
+                value=item.value,
+            )
+
+        try:
+            candidate = TemporalOverride(
+                    id=override_id or "",
+                    subject_entity_id=item.subject_entity_id,
+                    predicate=item.predicate,
+                    kind="relation" if item.object_entity_id else "property",
+                    value=item.value,
+                    object_entity_id=item.object_entity_id,
+                    effective_from=effective_from or "",
+                    effective_to=effective_to,
+                    sensitivity=item.sensitivity,
+                    namespace_id=item.namespace_id,
+                    owner_user_id=item.owner_user_id,
+                    source_turn_id=item.source_turn_id,
+                    source_item_id=item.source_item_id,
+                )
+            if replaces_override_id:
+                override, mutation = self._store.replace_temporal_override(
+                    replaces_override_id,
+                    candidate,
+                    effective_at=replacement_effective_at,
+                    actor_user_id=request_user_id,
+                )
+            else:
+                override = self._store.upsert_temporal_override(candidate)
+                mutation = None
+        except ValueError as exc:
+            return WriteResult(
+                status="needs_clarification",
+                predicate=item.predicate,
+                value=value,
+                message=str(exc),
+            )
+        projected = self._store.temporal_override_to_item(override)
+        if mutation is not None:
+            projected.metadata["replaces_override_id"] = replaces_override_id
+            projected.metadata["replacement_status"] = mutation.status
+        return WriteResult(
+            status="written",
+            item=projected,
+            predicate=item.predicate,
+            value=item.value,
+        )
+
+    def cancel_temporal_item(
+        self,
+        *,
+        override_id: str,
+        effective_at: str | None,
+        request_user_id: str = DEFAULT_USER,
+    ) -> WriteResult:
+        """Cancel or end one temporal override selected by stable id."""
+        try:
+            result = self._store.cancel_temporal_override(
+                override_id,
+                effective_at=effective_at,
+                actor_user_id=request_user_id,
+            )
+        except ValueError as exc:
+            return WriteResult(status="needs_clarification", message=str(exc))
+        if result.override is None:
+            return WriteResult(status="noop", message=result.message or result.status)
+        item = self._store.temporal_override_to_item(result.override)
+        if result.status in {"cancelled", "ended_early"}:
+            return WriteResult(
+                status="deleted" if result.status == "cancelled" else "written",
+                item=item,
+                predicate=result.override.predicate,
+                value={"temporal_status": result.status},
+                message=result.status,
+            )
+        return WriteResult(
+            status="noop",
+            item=item,
+            predicate=result.override.predicate,
+            message=result.status,
+        )
+
+    def _prepare_item(
+        self,
+        *,
+        subject: str,
+        key: str,
+        value: Any,
+        request_user_id: str,
+        source_turn_id: str | None,
+        source_item_id: str | None,
+        allow_learned_predicate: bool,
+    ) -> tuple[KnowledgeItem, PredicateSpec | None] | WriteResult:
+        """Resolve and normalize a candidate without choosing its storage layer."""
         predicate, spec = self._store.resolve_predicate(key)
         namespace = namespace_for(predicate, request_user_id)
         subject_id = self._resolver.resolve(
@@ -269,45 +493,53 @@ class KnowledgeWriter:
                 source_turn_id=source_turn_id,
             )
 
-        prior = self._store.get_item(
-            subject_entity_id=subject_id, predicate=predicate, namespace_id=namespace
-        )
-        if decide(sensitivity, prior) == "needs_confirmation":
-            pending_id = self._pending.put(
-                PendingItem(
-                    subject_entity_id=subject_id, predicate=predicate, value=store_value,
-                    value_type=value_type, sensitivity=sensitivity, object_entity_id=object_id,
-                    namespace_id=namespace, owner_user_id=request_user_id,
-                    source_turn_id=source_turn_id, source_item_id=source_item_id,
-                ),
-                actor_user_id=request_user_id,
-            )
-            return WriteResult(
-                status="needs_confirmation", pending_id=pending_id,
-                predicate=predicate, value=store_value,
-            )
-
-        item = self._store.upsert_item(
+        return (
             KnowledgeItem(
-                subject_entity_id=subject_id, predicate=predicate, value=store_value,
-                value_type=value_type, object_entity_id=object_id, sensitivity=sensitivity,
-                namespace_id=namespace, owner_user_id=request_user_id,
-                source_turn_id=source_turn_id, source_item_id=source_item_id,
-            )
-        )
-        self._apply_profile_to_entity(
-            subject_id=subject_id,
-            predicate=predicate,
-            value=store_value,
-        )
-        self._maybe_write_inverse_edge(
-            item,
+                subject_entity_id=subject_id,
+                predicate=predicate,
+                value=store_value,
+                value_type=value_type,
+                object_entity_id=object_id,
+                sensitivity=sensitivity,
+                namespace_id=namespace,
+                owner_user_id=request_user_id,
+                source_turn_id=source_turn_id,
+                source_item_id=source_item_id,
+            ),
             spec,
-            request_user_id=request_user_id,
-            source_turn_id=source_turn_id,
-            source_item_id=source_item_id,
         )
-        return WriteResult(status="written", item=item, predicate=predicate, value=store_value)
+
+    def _put_pending(
+        self,
+        item: KnowledgeItem,
+        *,
+        request_user_id: str,
+        effective_from: str | None = None,
+        effective_to: str | None = None,
+        override_id: str | None = None,
+        replaces_override_id: str | None = None,
+        replacement_effective_at: str | None = None,
+    ) -> str:
+        return self._pending.put(
+            PendingItem(
+                subject_entity_id=item.subject_entity_id,
+                predicate=item.predicate,
+                value=item.value,
+                value_type=item.value_type,
+                sensitivity=item.sensitivity,
+                object_entity_id=item.object_entity_id,
+                namespace_id=item.namespace_id,
+                owner_user_id=item.owner_user_id,
+                source_turn_id=item.source_turn_id,
+                source_item_id=item.source_item_id,
+                effective_from=effective_from,
+                effective_to=effective_to,
+                override_id=override_id,
+                replaces_override_id=replaces_override_id,
+                replacement_effective_at=replacement_effective_at,
+            ),
+            actor_user_id=request_user_id,
+        )
 
     def confirm_pending_item(
         self, pending_id: str, *, request_user_id: str = DEFAULT_USER
@@ -315,6 +547,46 @@ class KnowledgeWriter:
         candidate = self._pending.pop(pending_id, actor_user_id=request_user_id)
         if candidate is None:
             return WriteResult(status="noop", message="pending not found or not yours")
+        if candidate.effective_to:
+            try:
+                pending_override = TemporalOverride(
+                        id=candidate.override_id or "",
+                        subject_entity_id=candidate.subject_entity_id,
+                        predicate=candidate.predicate,
+                        kind="relation" if candidate.object_entity_id else "property",
+                        value=candidate.value,
+                        object_entity_id=candidate.object_entity_id,
+                        effective_from=candidate.effective_from or "",
+                        effective_to=candidate.effective_to,
+                        sensitivity=candidate.sensitivity,
+                        namespace_id=candidate.namespace_id,
+                        owner_user_id=candidate.owner_user_id,
+                        source_turn_id=candidate.source_turn_id,
+                        source_item_id=candidate.source_item_id,
+                    )
+                if candidate.replaces_override_id:
+                    override, _ = self._store.replace_temporal_override(
+                        candidate.replaces_override_id,
+                        pending_override,
+                        effective_at=candidate.replacement_effective_at,
+                        actor_user_id=request_user_id,
+                    )
+                else:
+                    override = self._store.upsert_temporal_override(pending_override)
+            except ValueError as exc:
+                return WriteResult(
+                    status="needs_clarification",
+                    predicate=candidate.predicate,
+                    value=candidate.value,
+                    message=str(exc),
+                )
+            item = self._store.temporal_override_to_item(override)
+            return WriteResult(
+                status="written",
+                item=item,
+                predicate=candidate.predicate,
+                value=candidate.value,
+            )
         item = self._store.upsert_item(
             KnowledgeItem(
                 subject_entity_id=candidate.subject_entity_id, predicate=candidate.predicate,

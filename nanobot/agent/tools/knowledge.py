@@ -15,6 +15,7 @@ from typing import Any
 from nanobot.agent.context_vars import ctx_message_id, ctx_request_user_id
 from nanobot.agent.tools.base import Tool
 from nanobot.knowledge.backend import KnowledgeBackend
+from nanobot.knowledge.temporal import canonical_utc
 from nanobot.knowledge.writer import WriteResult
 
 _REMEMBER_GRAPH_DESC = (
@@ -39,6 +40,15 @@ _REMEMBER_GRAPH_DESC = (
     "knowledge. Predicate catalog shapes determine placement: string/date/number/json "
     "predicates must go in properties; A -> B predicates are entity_ref relations "
     "and must go in relations. "
+    "For a bounded temporary or scheduled fact, add effective_from/effective_to "
+    "as RFC 3339 timestamps with explicit UTC offsets; effective_to is required. "
+    "Intervals are half-open [effective_from, effective_to). When the user gives "
+    "an inclusive end date, use the next local midnight as effective_to; for "
+    "example, 'through August 3' ends at August 4 00:00:00 in the user's timezone, "
+    "never August 3 23:59:59. "
+    "Use an override_id returned by search_knowledge to correct an existing temporal "
+    "item, or delete.temporal_overrides with override_id/effective_at to cancel or "
+    "end it. Do not use temporal fields for open-ended durable facts. "
     "Do not invent compound predicates like family.child.name; create a child "
     "entity, a family.child relation, and profile.* properties on the child."
 )
@@ -50,7 +60,7 @@ def _json(data: dict[str, Any]) -> str:
 
 def _write_result_payload(result: WriteResult) -> dict[str, Any]:
     if result.status == "written":
-        return {
+        payload = {
             "status": "written",
             "predicate": result.predicate,
             "value": result.value,
@@ -59,6 +69,14 @@ def _write_result_payload(result: WriteResult) -> dict[str, Any]:
             "object_entity_id": result.item.object_entity_id if result.item else None,
             "sensitivity": result.item.sensitivity if result.item else None,
         }
+        if result.item and result.item.metadata.get("source") == "temporal_override":
+            payload.update({
+                "source": "temporal_override",
+                "override_id": result.item.metadata.get("override_id"),
+                "effective_from": result.item.metadata.get("effective_from"),
+                "effective_to": result.item.metadata.get("effective_to"),
+            })
+        return payload
     if result.status == "needs_confirmation":
         return {
             "status": "needs_confirmation",
@@ -255,7 +273,7 @@ class RememberGraphTool(Tool):
                 raise ValueError(
                     f"graph_json.set.properties[{index}] is missing 'value'"
                 )
-            writes.append({
+            write = {
                 "kind": "property",
                 "subject": str(subject),
                 "predicate": predicate,
@@ -265,7 +283,11 @@ class RememberGraphTool(Tool):
                     declared_predicates=declared,
                 ),
                 "value": item.get("value"),
-            })
+            }
+            for field in ("effective_from", "effective_to", "override_id"):
+                if item.get(field) not in (None, ""):
+                    write[field] = item.get(field)
+            writes.append(write)
 
         for index, item in enumerate(relations):
             if not isinstance(item, dict):
@@ -287,7 +309,7 @@ class RememberGraphTool(Tool):
                 raise ValueError(
                     f"graph_json.set.relations[{index}] is missing 'object_ref'"
                 )
-            writes.append({
+            write = {
                 "kind": "relation",
                 "subject": str(subject),
                 "predicate": predicate,
@@ -297,7 +319,11 @@ class RememberGraphTool(Tool):
                     declared_predicates=declared,
                 ),
                 "object": str(object_ref),
-            })
+            }
+            for field in ("effective_from", "effective_to", "override_id"):
+                if item.get(field) not in (None, ""):
+                    write[field] = item.get(field)
+            writes.append(write)
 
         return writes
 
@@ -312,10 +338,13 @@ class RememberGraphTool(Tool):
         deletes: list[dict[str, Any]] = []
         properties = delete_patch.get("properties", [])
         relations = delete_patch.get("relations", [])
+        temporal_overrides = delete_patch.get("temporal_overrides", [])
         if not isinstance(properties, list):
             raise ValueError("graph_json.delete.properties must be an array")
         if not isinstance(relations, list):
             raise ValueError("graph_json.delete.relations must be an array")
+        if not isinstance(temporal_overrides, list):
+            raise ValueError("graph_json.delete.temporal_overrides must be an array")
 
         for index, item in enumerate(properties):
             if not isinstance(item, dict):
@@ -339,6 +368,24 @@ class RememberGraphTool(Tool):
             }
             if "value" in item:
                 delete_item["value"] = item.get("value")
+            deletes.append(delete_item)
+
+        for index, item in enumerate(temporal_overrides):
+            if not isinstance(item, dict):
+                raise ValueError(
+                    f"graph_json.delete.temporal_overrides[{index}] must be an object"
+                )
+            override_id = str(item.get("override_id") or "").strip()
+            if not override_id:
+                raise ValueError(
+                    f"graph_json.delete.temporal_overrides[{index}] is missing 'override_id'"
+                )
+            delete_item = {
+                "kind": "temporal_override",
+                "override_id": override_id,
+            }
+            if item.get("effective_at") not in (None, ""):
+                delete_item["effective_at"] = item.get("effective_at")
             deletes.append(delete_item)
 
         for index, item in enumerate(relations):
@@ -441,6 +488,12 @@ class RememberGraphTool(Tool):
         for index, item in enumerate(deletes):
             if not isinstance(item, dict):
                 raise ValueError(f"graph_json.delete item {index} must be an object")
+            if item.get("kind") == "temporal_override":
+                if not item.get("override_id"):
+                    raise ValueError(
+                        f"graph_json.delete item {index} is missing 'override_id'"
+                    )
+                continue
             if "subject" not in item:
                 raise ValueError(f"graph_json.delete item {index} is missing 'subject'")
             if "predicate" not in item and "key" not in item:
@@ -492,6 +545,9 @@ class RememberGraphTool(Tool):
                     ),
                     "value": write.get("value"),
                     "object": write.get("object"),
+                    "override_id": write.get("override_id"),
+                    "effective_from": write.get("effective_from"),
+                    "effective_to": write.get("effective_to"),
                 },
                 **payload,
             })
@@ -509,6 +565,8 @@ class RememberGraphTool(Tool):
                     "predicate": delete.get("predicate") or delete.get("key") or "",
                     "value": delete.get("value"),
                     "object": delete.get("object"),
+                    "override_id": delete.get("override_id"),
+                    "effective_at": delete.get("effective_at"),
                 },
                 **payload,
             })
@@ -638,6 +696,13 @@ class GetEntityCardTool(Tool):
                     "type": "boolean",
                     "description": "Whether to include private/secret properties and relations. Default false.",
                 },
+                "as_of": {
+                    "type": "string",
+                    "description": (
+                        "Optional RFC 3339 timestamp with UTC offset for an effective-time "
+                        "view. Defaults to now."
+                    ),
+                },
             },
             "required": ["entity_id"],
         }
@@ -646,6 +711,7 @@ class GetEntityCardTool(Tool):
         self,
         entity_id: str | None = None,
         include_sensitive: bool = False,
+        as_of: str | None = None,
         **kwargs: Any,
     ) -> str:
         del kwargs
@@ -655,10 +721,16 @@ class GetEntityCardTool(Tool):
                 "status": "error",
                 "message": "entity_id is required.",
             })
+        if as_of:
+            try:
+                canonical_utc(as_of)
+            except ValueError as exc:
+                return _json({"status": "error", "message": str(exc)})
         card = self._backend.get_entity_card(
             entity_id=entity_id,
             request_user_id=ctx_request_user_id.get(),
             include_sensitive=include_sensitive,
+            as_of=as_of,
         )
         if card is None:
             return _json({
@@ -701,7 +773,9 @@ class SearchKnowledgeTool(Tool):
             "If the result status is predicate_not_found, inspect "
             "available_predicates and retry with a relevant predicate or without "
             "a predicate filter. If the entity is not found or ambiguous, refine the "
-            "query or ask one concise clarification instead of guessing."
+            "query or ask one concise clarification instead of guessing. Set "
+            "include_scheduled=true when the user asks about or wants to cancel a "
+            "future bounded fact; scheduled results include override_id."
         )
 
     @property
@@ -731,6 +805,20 @@ class SearchKnowledgeTool(Tool):
                     "type": "boolean",
                     "description": "Whether to include private/secret properties/relations. Default false.",
                 },
+                "as_of": {
+                    "type": "string",
+                    "description": (
+                        "Optional RFC 3339 timestamp with UTC offset for an effective-time "
+                        "view. Defaults to now."
+                    ),
+                },
+                "include_scheduled": {
+                    "type": "boolean",
+                    "description": (
+                        "Also return future temporal overrides separately. Use when "
+                        "reviewing, changing, or cancelling a future plan."
+                    ),
+                },
                 "limit": {
                     "type": "integer",
                     "description": "Maximum entities/properties/relations to return.",
@@ -747,6 +835,8 @@ class SearchKnowledgeTool(Tool):
         subject_entity_id: str | None = None,
         predicates: list[str] | None = None,
         include_sensitive: bool = False,
+        as_of: str | None = None,
+        include_scheduled: bool = False,
         limit: int = 10,
         **kwargs: Any,
     ) -> str:
@@ -758,7 +848,13 @@ class SearchKnowledgeTool(Tool):
         predicates = [p for p in (predicates or []) if p]
         canonical_predicates = [self._backend.resolve_predicate(p)[0] for p in predicates]
 
-        if not query and subject_entity_id is None and not predicates:
+        if as_of:
+            try:
+                canonical_utc(as_of)
+            except ValueError as exc:
+                return _json({"status": "error", "message": str(exc)})
+
+        if not query and subject_entity_id is None and not predicates and not include_scheduled:
             return _json({
                 "status": "error",
                 "message": "Provide query, subject_entity_id, or predicates.",
@@ -784,6 +880,7 @@ class SearchKnowledgeTool(Tool):
                 predicates=canonical_predicates,
                 request_user_id=request_user_id,
                 include_sensitive=include_sensitive,
+                as_of=as_of,
                 limit=limit,
             )
             entities = [result.card.entity for result in search_results]
@@ -805,6 +902,7 @@ class SearchKnowledgeTool(Tool):
                     entity_id=card_subject_id,
                     request_user_id=request_user_id,
                     include_sensitive=include_sensitive,
+                    as_of=as_of,
                 )
             properties, relations = _filter_card_items(
                 card,
@@ -816,6 +914,7 @@ class SearchKnowledgeTool(Tool):
             for card in self._backend.list_entity_cards(
                 request_user_id=request_user_id,
                 include_sensitive=include_sensitive,
+                as_of=as_of,
                 limit=limit,
             ):
                 card_properties, card_relations = _filter_card_items(
@@ -843,6 +942,7 @@ class SearchKnowledgeTool(Tool):
                 entity_id=card_subject_id,
                 request_user_id=request_user_id,
                 include_sensitive=True,
+                as_of=as_of,
             )
             inventory_properties, inventory_relations = _filter_card_items(
                 inventory_card,
@@ -864,6 +964,19 @@ class SearchKnowledgeTool(Tool):
             "properties": [item.to_dict() for item in properties],
             "relations": [item.to_dict() for item in relations],
         }
+        if include_scheduled:
+            scheduled_subject_id = card_subject_id
+            scheduled = self._backend.list_scheduled_temporal_items(
+                subject_entity_id=scheduled_subject_id,
+                predicates=canonical_predicates or None,
+                request_user_id=request_user_id,
+                include_sensitive=include_sensitive,
+                as_of=as_of,
+                limit=limit,
+            )
+            payload["scheduled_overrides"] = [item.to_dict() for item in scheduled]
+            if scheduled and payload["status"] in {"not_found", "predicate_not_found"}:
+                payload["status"] = "scheduled"
         if search_results:
             payload["search_results"] = [result.to_dict() for result in search_results]
         if canonical_predicates:

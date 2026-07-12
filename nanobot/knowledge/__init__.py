@@ -22,6 +22,7 @@ from nanobot.knowledge.card_generator import (
     EntityCardGenerationResult,
     EntityCardGenerator,
 )
+from nanobot.knowledge.current_view import KnowledgeCurrentViewResolver
 from nanobot.knowledge.doctor import (
     DoctorIssue,
     DoctorReport,
@@ -48,6 +49,12 @@ from nanobot.knowledge.predicates import (
 from nanobot.knowledge.resolver import EntityResolver
 from nanobot.knowledge.search import KnowledgeSearchCandidate, KnowledgeSearchEngine
 from nanobot.knowledge.store import KnowledgeStore
+from nanobot.knowledge.temporal import (
+    TemporalMutationResult,
+    TemporalOverride,
+    canonical_utc,
+    new_override_id,
+)
 from nanobot.knowledge.writer import KnowledgeWriter, WriteResult
 
 __all__ = [
@@ -73,6 +80,7 @@ __all__ = [
     "GraphWriteResult",
     "KnowledgeBackend",
     "KnowledgeChange",
+    "KnowledgeCurrentViewResolver",
     "KnowledgeDoctor",
     "KnowledgeStore",
     "KnowledgeSearchCandidate",
@@ -81,9 +89,13 @@ __all__ = [
     "PredicateSpec",
     "PredicateRecord",
     "WriteResult",
+    "TemporalMutationResult",
+    "TemporalOverride",
+    "canonical_utc",
     "derive_slot_key",
     "new_change_id",
     "new_entity_id",
     "new_item_id",
+    "new_override_id",
     "resolve_predicate",
 ]

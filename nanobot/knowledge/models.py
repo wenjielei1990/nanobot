@@ -183,6 +183,7 @@ class KnowledgeChange:
     target_id: str
     operation: str  # set | delete
     key: str
+    reason: str | None = None
     before: Any = None
     after: Any = None
     source_turn_id: str | None = None

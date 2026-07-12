@@ -11,6 +11,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any
 
+from nanobot.knowledge.current_view import KnowledgeCurrentViewResolver
 from nanobot.knowledge.models import (
     DEFAULT_NAMESPACE,
     DEFAULT_USER,
@@ -69,6 +70,10 @@ class KnowledgeItemResult:
     namespace_id: str
     owner_user_id: str
     updated_at: str
+    source: str = "baseline"
+    override_id: str | None = None
+    effective_from: str | None = None
+    effective_to: str | None = None
     subject: EntityResult | None = None
     object_entity: EntityResult | None = None
 
@@ -93,6 +98,10 @@ class EntityPropertyResult:
     namespace_id: str
     owner_user_id: str
     updated_at: str
+    source: str = "baseline"
+    override_id: str | None = None
+    effective_from: str | None = None
+    effective_to: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -110,6 +119,10 @@ class EntityRelationResult:
     namespace_id: str
     owner_user_id: str
     updated_at: str
+    source: str = "baseline"
+    override_id: str | None = None
+    effective_from: str | None = None
+    effective_to: str | None = None
     subject: EntityResult | None = None
     object_entity: EntityResult | None = None
 
@@ -226,6 +239,7 @@ class KnowledgeBackend:
         self._store = store
         self._writer = writer or KnowledgeWriter(store)
         self._resolver = EntityResolver(store)
+        self._current_view = KnowledgeCurrentViewResolver(store)
 
     def _write_property_or_relation(
         self,
@@ -309,6 +323,12 @@ class KnowledgeBackend:
             relations=relations or [],
             declared_predicates=declared_predicates,
         )
+        temporal_deletes = {
+            str(item.get("override_id") or ""): item
+            for item in (deletes or [])
+            if item.get("kind") == "temporal_override" and item.get("override_id")
+        }
+        consumed_temporal_deletes: dict[str, WriteResult] = {}
         write_results: list[WriteResult] = []
         for item in writes[: max(write_limit, 1)]:
             key = str(item.get("predicate") or item.get("key") or "").strip()
@@ -392,8 +412,69 @@ class KnowledgeBackend:
                     staged_result.status = "created"
                     staged_result.record = persisted
                     staged_result.message = ""
-            write_results.append(
-                self._write_property_or_relation(
+            if any(
+                item.get(field) not in (None, "")
+                for field in ("effective_from", "effective_to", "override_id")
+            ):
+                replacement_id = None
+                replacement_effective_at = None
+                if not item.get("override_id") and temporal_deletes:
+                    expected_subject = (
+                        spec.subject_types[0] if len(spec.subject_types) == 1 else None
+                    )
+                    resolved_subject = self._resolver.resolve(
+                        subject,
+                        request_user_id=request_user_id,
+                        expected_type=expected_subject,
+                        create=False,
+                    )
+                    for candidate_id, delete_item in temporal_deletes.items():
+                        if candidate_id in consumed_temporal_deletes:
+                            continue
+                        previous = self._store.get_temporal_override(candidate_id)
+                        if previous is None:
+                            continue
+                        if (
+                            previous.subject_entity_id == resolved_subject
+                            and previous.predicate == predicate
+                        ):
+                            replacement_id = candidate_id
+                            replacement_effective_at = delete_item.get("effective_at")
+                            break
+                write_result = self._writer.write_temporal_item(
+                    subject=subject,
+                    key=key,
+                    value=value,
+                    effective_from=item.get("effective_from"),
+                    effective_to=item.get("effective_to"),
+                    override_id=str(item.get("override_id") or "") or None,
+                    replaces_override_id=replacement_id,
+                    replacement_effective_at=(
+                        str(replacement_effective_at)
+                        if replacement_effective_at not in (None, "")
+                        else None
+                    ),
+                    request_user_id=request_user_id,
+                    source_turn_id=source_turn_id,
+                    source_item_id=source_item_id,
+                    allow_learned_predicate=False,
+                )
+                if replacement_id:
+                    if write_result.status == "written":
+                        consumed_temporal_deletes[replacement_id] = WriteResult(
+                            status="deleted",
+                            predicate=predicate,
+                            value={"temporal_status": "replaced"},
+                            message="replaced atomically",
+                        )
+                    else:
+                        consumed_temporal_deletes[replacement_id] = WriteResult(
+                            status="noop",
+                            predicate=predicate,
+                            message="replacement failed; original override was preserved",
+                        )
+            else:
+                write_result = self._write_property_or_relation(
                     subject=subject,
                     key=key,
                     value=value,
@@ -402,17 +483,31 @@ class KnowledgeBackend:
                     source_item_id=source_item_id,
                     allow_learned_predicate=False,
                 )
-            )
+            write_results.append(write_result)
         delete_results: list[WriteResult] = []
         for item in (deletes or [])[: max(write_limit, 1)]:
-            delete_results.append(
-                self._delete_graph_item(
+            if item.get("kind") == "temporal_override":
+                override_id = str(item.get("override_id") or "")
+                consumed = consumed_temporal_deletes.get(override_id)
+                if consumed is not None:
+                    delete_results.append(consumed)
+                else:
+                    delete_results.append(
+                        self._writer.cancel_temporal_item(
+                        override_id=str(item.get("override_id") or ""),
+                        effective_at=str(item.get("effective_at") or "") or None,
+                        request_user_id=request_user_id,
+                        )
+                    )
+            else:
+                delete_results.append(
+                    self._delete_graph_item(
                     item,
                     ref_map=ref_map,
                     declared_refs=declared_refs,
                     request_user_id=request_user_id,
+                    )
                 )
-            )
         return GraphWriteResult(
             predicates=predicate_results,
             entities=entity_results,
@@ -431,7 +526,7 @@ class KnowledgeBackend:
         writes: list[dict[str, Any]] = []
         for item in properties:
             predicate = str(item.get("key") or item.get("predicate") or "").strip()
-            writes.append({
+            write = {
                 "kind": "property",
                 "subject": str(
                     item.get("entity_ref")
@@ -446,12 +541,16 @@ class KnowledgeBackend:
                     declared_predicates=declared_predicates,
                 ),
                 "value": item.get("value"),
-            })
+            }
+            for temporal_field in ("effective_from", "effective_to", "override_id"):
+                if item.get(temporal_field) not in (None, ""):
+                    write[temporal_field] = item.get(temporal_field)
+            writes.append(write)
         for item in relations:
             predicate = str(
                 item.get("relation_type") or item.get("predicate") or ""
             ).strip()
-            writes.append({
+            write = {
                 "kind": "relation",
                 "subject": str(item.get("subject_ref") or item.get("subject") or ""),
                 "predicate": predicate,
@@ -461,7 +560,11 @@ class KnowledgeBackend:
                     declared_predicates=declared_predicates,
                 ),
                 "object": str(item.get("object_ref") or item.get("object") or ""),
-            })
+            }
+            for temporal_field in ("effective_from", "effective_to", "override_id"):
+                if item.get(temporal_field) not in (None, ""):
+                    write[temporal_field] = item.get(temporal_field)
+            writes.append(write)
         return writes
 
     @staticmethod
@@ -1169,6 +1272,7 @@ class KnowledgeBackend:
         request_user_id: str = DEFAULT_USER,
         namespace_ids: list[str] | None = None,
         include_sensitive: bool = False,
+        as_of: str | None = None,
         limit: int = 20,
     ) -> list[KnowledgeItemResult]:
         """List active knowledge items, optionally scoped to a subject and/or predicates."""
@@ -1188,11 +1292,12 @@ class KnowledgeBackend:
                 self.resolve_predicate(predicate)[0] for predicate in predicates if predicate
             ]
 
-        items = self._store.search_items(
+        items = self._current_view.list_items(
             subject_entity_id=resolved_subject_id,
             predicates=canonical_predicates,
             namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
             include_sensitive=include_sensitive,
+            as_of=as_of,
             limit=max(limit, 1),
         )
         return [self._item_result(item) for item in items]
@@ -1203,6 +1308,7 @@ class KnowledgeBackend:
         request_user_id: str = DEFAULT_USER,
         namespace_ids: list[str] | None = None,
         include_sensitive: bool = False,
+        as_of: str | None = None,
         limit: int = 50,
         item_limit: int | None = None,
     ) -> list[EntityCardResult]:
@@ -1230,9 +1336,10 @@ class KnowledgeBackend:
             if len(entities) >= limit:
                 break
 
-        items = self._store.search_items(
+        items = self._current_view.list_items(
             namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
             include_sensitive=include_sensitive,
+            as_of=as_of,
             limit=max(item_limit or max(limit * 20, 200), 1),
         )
         return self._entity_cards_from_items(entities, items)
@@ -1246,6 +1353,7 @@ class KnowledgeBackend:
         request_user_id: str = DEFAULT_USER,
         namespace_ids: list[str] | None = None,
         include_sensitive: bool = False,
+        as_of: str | None = None,
         limit: int = 10,
         candidate_limit: int | None = None,
         item_limit: int | None = None,
@@ -1256,6 +1364,7 @@ class KnowledgeBackend:
         engine = KnowledgeSearchEngine(
             self._store,
             predicate_records=self.list_predicates(include_learned=True, limit=500),
+            current_view=self._current_view,
         )
         candidates = engine.search(
             query=query,
@@ -1263,6 +1372,7 @@ class KnowledgeBackend:
             namespace_ids=namespaces,
             predicates=predicates,
             include_sensitive=include_sensitive,
+            as_of=as_of,
             limit=max(limit, 1),
             candidate_limit=candidate_limit,
         )
@@ -1279,9 +1389,10 @@ class KnowledgeBackend:
         if not entities:
             return []
 
-        items = self._store.search_items(
+        items = self._current_view.list_items(
             namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
             include_sensitive=include_sensitive,
+            as_of=as_of,
             limit=max(item_limit or max(len(entities) * 20, 200), 1),
         )
         cards = self._entity_cards_from_items(entities, items)
@@ -1311,19 +1422,47 @@ class KnowledgeBackend:
         request_user_id: str = DEFAULT_USER,
         namespace_ids: list[str] | None = None,
         include_sensitive: bool = False,
+        as_of: str | None = None,
         item_limit: int = 500,
     ) -> EntityCardResult | None:
         """Return one current-view entity card by stable entity id."""
         entity = self._store.get_entity(entity_id)
         if entity is None or entity.status != STATUS_ACTIVE:
             return None
-        items = self._store.search_items(
+        items = self._current_view.list_items(
             namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
             include_sensitive=include_sensitive,
+            as_of=as_of,
             limit=max(item_limit, 1),
         )
         cards = self._entity_cards_from_items([entity], items)
         return cards[0] if cards else None
+
+    def list_scheduled_temporal_items(
+        self,
+        *,
+        subject_entity_id: str | None = None,
+        predicates: list[str] | None = None,
+        request_user_id: str = DEFAULT_USER,
+        namespace_ids: list[str] | None = None,
+        include_sensitive: bool = False,
+        as_of: str | None = None,
+        limit: int = 20,
+    ) -> list[KnowledgeItemResult]:
+        """Return future overrides separately from the effective current view."""
+        overrides = self._store.search_temporal_overrides(
+            subject_entity_id=subject_entity_id,
+            predicates=predicates,
+            namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
+            include_sensitive=include_sensitive,
+            as_of=as_of,
+            mode="scheduled",
+            limit=max(limit, 1),
+        )
+        return [
+            self._item_result(self._store.temporal_override_to_item(override))
+            for override in overrides
+        ]
 
     def _entity_cards_from_items(
         self,
@@ -1406,12 +1545,13 @@ class KnowledgeBackend:
             namespace_id=item.namespace_id,
             owner_user_id=item.owner_user_id,
             updated_at=item.updated_at,
+            **self._temporal_result_fields(item),
             subject=self._entity_result(subject) if subject else None,
             object_entity=self._entity_result(object_entity) if object_entity else None,
         )
 
-    @staticmethod
-    def _property_result(item: KnowledgeItem) -> EntityPropertyResult:
+    @classmethod
+    def _property_result(cls, item: KnowledgeItem) -> EntityPropertyResult:
         return EntityPropertyResult(
             item_id=item.id,
             key=item.predicate,
@@ -1421,6 +1561,7 @@ class KnowledgeBackend:
             namespace_id=item.namespace_id,
             owner_user_id=item.owner_user_id,
             updated_at=item.updated_at,
+            **cls._temporal_result_fields(item),
         )
 
     def _relation_result(
@@ -1443,6 +1584,17 @@ class KnowledgeBackend:
             namespace_id=item.namespace_id,
             owner_user_id=item.owner_user_id,
             updated_at=item.updated_at,
+            **self._temporal_result_fields(item),
             subject=self._entity_result(subject) if subject else None,
             object_entity=self._entity_result(object_entity) if object_entity else None,
         )
+
+    @staticmethod
+    def _temporal_result_fields(item: KnowledgeItem) -> dict[str, Any]:
+        metadata = item.metadata or {}
+        return {
+            "source": str(metadata.get("source") or "baseline"),
+            "override_id": metadata.get("override_id"),
+            "effective_from": metadata.get("effective_from"),
+            "effective_to": metadata.get("effective_to"),
+        }

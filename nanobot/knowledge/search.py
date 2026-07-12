@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from nanobot.knowledge.current_view import KnowledgeCurrentViewResolver
 from nanobot.knowledge.models import (
     DEFAULT_NAMESPACE,
     Entity,
@@ -67,11 +68,13 @@ class KnowledgeSearchEngine:
         store: KnowledgeStore,
         *,
         predicate_records: list[PredicateRecord],
+        current_view: KnowledgeCurrentViewResolver | None = None,
     ) -> None:
         self._store = store
         self._predicate_records = {
             record.predicate: record for record in predicate_records
         }
+        self._current_view = current_view or KnowledgeCurrentViewResolver(store)
 
     def search(
         self,
@@ -81,6 +84,7 @@ class KnowledgeSearchEngine:
         namespace_ids: list[str] | None = None,
         predicates: list[str] | None = None,
         include_sensitive: bool = False,
+        as_of: str | None = None,
         limit: int = 10,
         candidate_limit: int = 50,
         entity_scan_limit: int = 1000,
@@ -104,9 +108,10 @@ class KnowledgeSearchEngine:
             entities_by_id[entity.id] = entity
             score_entity(entity, normalized, candidates)
 
-        visible_items = self._store.search_items(
+        visible_items = self._current_view.list_items(
             namespace_ids=namespace_ids,
             include_sensitive=include_sensitive,
+            as_of=as_of,
             limit=max(item_scan_limit, 1),
         )
         for item in visible_items:

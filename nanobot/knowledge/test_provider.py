@@ -39,6 +39,27 @@ def test_weather_query_injects_home_and_units(env):
     assert "Preferred temperature unit: fahrenheit" in block
 
 
+def test_weather_query_uses_effective_temporal_units(env):
+    writer, provider = env
+    _seed_home_and_units(writer)
+    result = writer.write_temporal_item(
+        subject="self",
+        key="preferences.temperature_unit",
+        value="celsius",
+        effective_from="2020-01-01T00:00:00Z",
+        effective_to="2099-01-01T00:00:00Z",
+    )
+    assert result.status == "written"
+
+    context = provider.get_context(user_text="weather today?")
+    units = next(
+        item.value
+        for item in context.items
+        if item.predicate == "preferences.temperature_unit"
+    )
+    assert units == "celsius"
+
+
 def test_non_weather_query_injects_nothing(env):
     writer, provider = env
     _seed_home_and_units(writer)

@@ -232,6 +232,12 @@ relation 也一样：`relations` 保存当前边，`knowledge_changes` 保存 se
 `set` 表示 upsert current view：不存在就创建，已存在就更新；真正不同的操作只有
 `delete`。
 
+V1 保持单一历史来源：`relations` 只保存当前有效边。替换或删除关系时，必须先向
+`knowledge_changes` 追加完整的 before/after snapshot，再更新或物理删除 current row。
+因此 current relation 不需要 `active/superseded/deleted` 生命周期状态，也不需要
+`supersedes_relation_id`；行存在即表示当前有效。Entity 自身仍可保留 `active/archived`
+状态，因为归档实体并不等同于关系或属性的版本历史。
+
 Entity property 本身只保留轻量指针：
 
 ```json

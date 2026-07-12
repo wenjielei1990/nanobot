@@ -12,6 +12,7 @@ import re
 from dataclasses import dataclass, field
 from typing import Any
 
+from nanobot.knowledge.current_view import KnowledgeCurrentViewResolver
 from nanobot.knowledge.models import DEFAULT_USER, KnowledgeItem
 from nanobot.knowledge.predicates import namespace_for
 from nanobot.knowledge.resolver import EntityResolver
@@ -77,6 +78,7 @@ class KnowledgeContextProvider:
     def __init__(self, store: KnowledgeStore) -> None:
         self._store = store
         self._resolver = EntityResolver(store)
+        self._current_view = KnowledgeCurrentViewResolver(store)
 
     def get_context(
         self,
@@ -110,11 +112,14 @@ class KnowledgeContextProvider:
         )
         if subject_id is None:  # entity doesn't exist yet — nothing to inject
             return None
-        fact = self._store.get_item(
+        facts = self._current_view.list_items(
             subject_entity_id=subject_id,
-            predicate=predicate,
-            namespace_id=namespace_for(predicate, request_user_id),
+            predicates=[predicate],
+            namespace_ids=[namespace_for(predicate, request_user_id)],
+            include_sensitive=True,
+            limit=1,
         )
+        fact = facts[0] if facts else None
         if fact is None:
             return None
         if not include_sensitive and fact.sensitivity in _PRIVATE:

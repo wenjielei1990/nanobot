@@ -62,6 +62,158 @@ def test_search_knowledge_description_explains_retrieval_boundary(backend):
     assert "refine the query" in description
 
 
+def test_remember_graph_description_explains_temporal_writes(backend):
+    description = RememberGraphTool(backend).description
+
+    assert "effective_from/effective_to" in description
+    assert "half-open [effective_from, effective_to)" in description
+    assert "next local midnight" in description
+    assert "never August 3 23:59:59" in description
+    assert "delete.temporal_overrides" in description
+    assert "work.status" in description
+    assert "presence.expected_daytime_location" in description
+    assert "travel.status" in description
+
+
+@pytest.mark.asyncio
+async def test_temporal_graph_write_search_and_cancel(backend):
+    remember = RememberGraphTool(backend)
+    search = SearchKnowledgeTool(backend)
+
+    write_payload = json.loads(
+        await remember.execute(
+            graph_json=json.dumps(
+                {
+                    "entities": [],
+                    "set": {
+                        "properties": [
+                            {
+                                "entity_ref": "self",
+                                "key": "work.status",
+                                "value": "parental_leave",
+                                "effective_from": "2099-07-10T00:00:00-07:00",
+                                "effective_to": "2099-08-11T00:00:00-07:00",
+                            }
+                        ]
+                    },
+                }
+            )
+        )
+    )
+    result = write_payload["results"][0]
+    assert result["status"] == "written"
+    assert result["source"] == "temporal_override"
+    assert result["effective_from"] == "2099-07-10T07:00:00.000000Z"
+    override_id = result["override_id"]
+    subject_id = result["subject_entity_id"]
+
+    scheduled_payload = json.loads(
+        await search.execute(
+            subject_entity_id=subject_id,
+            predicates=["work.status"],
+            include_sensitive=True,
+            include_scheduled=True,
+            as_of="2099-07-01T00:00:00Z",
+        )
+    )
+    assert scheduled_payload["properties"] == []
+    assert scheduled_payload["scheduled_overrides"][0]["override_id"] == override_id
+
+    active_payload = json.loads(
+        await search.execute(
+            subject_entity_id=subject_id,
+            predicates=["work.status"],
+            include_sensitive=True,
+            as_of="2099-07-20T00:00:00Z",
+        )
+    )
+    assert active_payload["properties"][0]["value"] == "parental_leave"
+    assert active_payload["properties"][0]["override_id"] == override_id
+
+    cancel_payload = json.loads(
+        await remember.execute(
+            graph_json=json.dumps(
+                {
+                    "entities": [],
+                    "delete": {
+                        "temporal_overrides": [
+                            {
+                                "override_id": override_id,
+                                "effective_at": "2099-07-05T00:00:00Z",
+                            }
+                        ]
+                    },
+                }
+            )
+        )
+    )
+    assert cancel_payload["delete_results"][0]["status"] == "deleted"
+    assert cancel_payload["delete_results"][0]["value"] == {
+        "temporal_status": "cancelled"
+    }
+
+
+@pytest.mark.asyncio
+async def test_temporal_graph_reschedule_is_atomic(backend):
+    tool = RememberGraphTool(backend)
+    first = json.loads(
+        await tool.execute(
+            graph_json=json.dumps(
+                {
+                    "entities": [],
+                    "set": {
+                        "properties": [
+                            {
+                                "entity_ref": "self",
+                                "key": "work.status",
+                                "value": "vacation",
+                                "effective_from": "2099-09-01T00:00:00Z",
+                                "effective_to": "2099-09-10T00:00:00Z",
+                            }
+                        ]
+                    },
+                }
+            )
+        )
+    )
+    old_id = first["results"][0]["override_id"]
+
+    replaced = json.loads(
+        await tool.execute(
+            graph_json=json.dumps(
+                {
+                    "entities": [],
+                    "set": {
+                        "properties": [
+                            {
+                                "entity_ref": "self",
+                                "key": "work.status",
+                                "value": "vacation",
+                                "effective_from": "2099-09-02T00:00:00Z",
+                                "effective_to": "2099-09-12T00:00:00Z",
+                            }
+                        ]
+                    },
+                    "delete": {
+                        "temporal_overrides": [
+                            {
+                                "override_id": old_id,
+                                "effective_at": "2099-08-20T00:00:00Z",
+                            }
+                        ]
+                    },
+                }
+            )
+        )
+    )
+
+    assert replaced["results"][0]["status"] == "written"
+    assert replaced["results"][0]["override_id"] != old_id
+    assert replaced["delete_results"][0]["value"] == {
+        "temporal_status": "replaced"
+    }
+
+
 @pytest.mark.asyncio
 async def test_remember_graph_records_explicit_entities_and_edges(backend):
     tool = RememberGraphTool(backend)

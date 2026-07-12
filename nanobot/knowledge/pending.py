@@ -26,6 +26,11 @@ class PendingItem:
     owner_user_id: str
     source_turn_id: str | None = None
     source_item_id: str | None = None
+    effective_from: str | None = None
+    effective_to: str | None = None
+    override_id: str | None = None
+    replaces_override_id: str | None = None
+    replacement_effective_at: str | None = None
 
 
 class PendingStore:

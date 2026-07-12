@@ -308,6 +308,8 @@ def _knowledge_change_snapshot(snapshot, *, include_sensitive: bool) -> object:
     redacted = dict(snapshot)
     if "value" in redacted:
         redacted["value"] = "[redacted]"
+    if "value_json" in redacted:
+        redacted["value_json"] = "[redacted]"
     if "object_entity_id" in redacted:
         redacted["object_entity_id"] = "[redacted]"
     redacted["redacted"] = True
@@ -322,6 +324,7 @@ def _serialize_knowledge_change(change, *, include_sensitive: bool) -> dict[str,
         "target_id": change.target_id,
         "operation": change.operation,
         "key": change.key,
+        "reason": change.reason,
         "before": _knowledge_change_snapshot(
             change.before,
             include_sensitive=include_sensitive,
@@ -555,8 +558,10 @@ def load_knowledge_payload(
             reverse=True,
         )
         entity_by_id = {entity.id: entity for entity in entities}
+        from nanobot.knowledge.current_view import KnowledgeCurrentViewResolver
+
         items = sorted(
-            store.search_items(
+            KnowledgeCurrentViewResolver(store).list_items(
                 include_sensitive=include_sensitive,
                 limit=max(limit, 1),
             ),

@@ -78,6 +78,46 @@ def _norm_strip(raw: str) -> str | None:
     return v or None
 
 
+def _norm_work_status(raw: str) -> str | None:
+    value = raw.strip().lower().replace("-", "_").replace(" ", "_")
+    aliases = {
+        "working": "working",
+        "工作": "working",
+        "上班": "working",
+        "parental_leave": "parental_leave",
+        "maternity_leave": "parental_leave",
+        "paternity_leave": "parental_leave",
+        "产假": "parental_leave",
+        "育儿假": "parental_leave",
+        "vacation": "vacation",
+        "休假": "vacation",
+        "sick_leave": "sick_leave",
+        "病假": "sick_leave",
+        "unemployed": "unemployed",
+        "待业": "unemployed",
+        "retired": "retired",
+        "退休": "retired",
+        "other": "other",
+    }
+    return aliases.get(value)
+
+
+def _norm_travel_status(raw: str) -> str | None:
+    value = raw.strip().lower().replace("-", "_").replace(" ", "_")
+    aliases = {
+        "not_traveling": "not_traveling",
+        "not_travelling": "not_traveling",
+        "未出行": "not_traveling",
+        "planned": "planned",
+        "计划出行": "planned",
+        "traveling": "traveling",
+        "travelling": "traveling",
+        "出差": "traveling",
+        "旅行中": "traveling",
+    }
+    return aliases.get(value)
+
+
 def _norm_email(raw: str) -> str | None:
     text = raw.strip().lower()
     if re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", text):
@@ -364,6 +404,42 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         description="Job title, role, or position for a person.",
         subject_types=("person",),
     ),
+    "work.status": _spec(
+        "work.status",
+        "string",
+        SINGLE_PROPERTY,
+        "private",
+        description="Current or bounded work/employment status for a person.",
+        values=(
+            "working",
+            "parental_leave",
+            "vacation",
+            "sick_leave",
+            "unemployed",
+            "retired",
+            "other",
+        ),
+        normalize=_norm_work_status,
+        subject_types=("person",),
+    ),
+    "presence.expected_daytime_location": _edge(
+        "presence.expected_daytime_location",
+        SINGLE_EDGE,
+        "place",
+        sensitivity="private",
+        description="Place where a person is expected to be during the daytime.",
+        subject_types=("person",),
+    ),
+    "travel.status": _spec(
+        "travel.status",
+        "string",
+        SINGLE_PROPERTY,
+        "private",
+        description="Current or scheduled travel status for a person.",
+        values=("not_traveling", "planned", "traveling"),
+        normalize=_norm_travel_status,
+        subject_types=("person",),
+    ),
     "healthcare.primary_care_doctor": _edge(
         "healthcare.primary_care_doctor",
         SINGLE_EDGE,
@@ -507,6 +583,13 @@ PREDICATE_ALIASES_BY_CANONICAL = {
         "emergency_contact",
     ],
     "work.title": ["job title", "title", "role", "position", "职位", "职务"],
+    "work.status": ["work status", "employment status", "工作状态"],
+    "presence.expected_daytime_location": [
+        "expected daytime location",
+        "daytime location",
+        "白天位置",
+    ],
+    "travel.status": ["travel status", "trip status", "出行状态", "出差状态"],
     "healthcare.primary_care_doctor": [
         "primary care doctor",
         "primary care physician",

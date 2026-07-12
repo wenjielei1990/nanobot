@@ -16,8 +16,9 @@ from __future__ import annotations
 import json
 import re
 import sqlite3
+from contextlib import contextmanager
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterator
 
 from nanobot.knowledge.models import (
     DEFAULT_NAMESPACE,
@@ -39,12 +40,21 @@ from nanobot.knowledge.predicates import (
     CURATED_PREDICATES,
     MULTI_EDGE,
     MULTI_LITERAL,
+    SINGLE_EDGE,
+    SINGLE_PROPERTY,
     canonicalize_learned_predicate_key,
     derive_slot_key,
+    namespace_for,
     normalize_predicate_key,
     predicate_aliases_by_canonical,
     predicate_spec_from_record,
     resolve_predicate,
+)
+from nanobot.knowledge.temporal import (
+    TemporalMutationResult,
+    TemporalOverride,
+    canonical_utc,
+    new_override_id,
 )
 
 _PRIVATE = ("private", "secret")
@@ -102,6 +112,35 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_relations_one_active
 CREATE INDEX IF NOT EXISTS ix_relations_lookup
   ON knowledge_relations(namespace_id, subject_entity_id, relation_type, status);
 
+CREATE TABLE IF NOT EXISTS knowledge_temporal_overrides (
+  id TEXT PRIMARY KEY,
+  owner_user_id TEXT NOT NULL,
+  namespace_id TEXT NOT NULL,
+  kind TEXT NOT NULL,
+  subject_entity_id TEXT NOT NULL,
+  predicate TEXT NOT NULL,
+  slot_key TEXT NOT NULL,
+  value_json TEXT,
+  object_entity_id TEXT,
+  effective_from TEXT NOT NULL,
+  effective_to TEXT NOT NULL,
+  sensitivity TEXT NOT NULL,
+  source_turn_id TEXT,
+  source_item_id TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  CHECK(kind IN ('property', 'relation')),
+  CHECK(effective_from < effective_to)
+);
+
+CREATE INDEX IF NOT EXISTS ix_temporal_override_overlap
+  ON knowledge_temporal_overrides(
+    namespace_id, subject_entity_id, slot_key, effective_from, effective_to
+  );
+
+CREATE INDEX IF NOT EXISTS ix_temporal_override_effective
+  ON knowledge_temporal_overrides(namespace_id, effective_from, effective_to);
+
 CREATE TABLE IF NOT EXISTS knowledge_predicates (
   predicate TEXT NOT NULL,
   namespace_id TEXT NOT NULL,
@@ -128,6 +167,7 @@ CREATE TABLE IF NOT EXISTS knowledge_changes (
   target_id TEXT NOT NULL,
   operation TEXT NOT NULL,
   key TEXT NOT NULL,
+  reason TEXT,
   before_json TEXT,
   after_json TEXT,
   source_turn_id TEXT,
@@ -159,8 +199,14 @@ _PREDICATE_COLUMNS = (
     "inverse_predicate auto_inverse created_at source_turn_id"
 ).split()
 
+_TEMPORAL_COLUMNS = (
+    "id owner_user_id namespace_id kind subject_entity_id predicate slot_key "
+    "value_json object_entity_id effective_from effective_to sensitivity "
+    "source_turn_id source_item_id created_at updated_at"
+).split()
+
 _CHANGE_COLUMNS = (
-    "id target_type target_id operation key before_json after_json "
+    "id target_type target_id operation key reason before_json after_json "
     "source_turn_id source_item_id actor_user_id created_at"
 ).split()
 
@@ -169,11 +215,34 @@ class KnowledgeStore:
 
     def __init__(self, db_path: str | Path) -> None:
         self._path = str(db_path)
-        self._conn = sqlite3.connect(self._path)
+        self._conn = sqlite3.connect(self._path, timeout=5.0)
         self._conn.row_factory = sqlite3.Row
+        self._conn.execute("PRAGMA busy_timeout = 5000")
         self._conn.executescript(_SCHEMA)
+        self._ensure_schema_columns()
         self._conn.commit()
         self._seed_curated_predicates()
+
+    def _ensure_schema_columns(self) -> None:
+        """Apply forward-only additive columns needed by the current schema."""
+        columns = {
+            str(row["name"])
+            for row in self._conn.execute("PRAGMA table_info(knowledge_changes)")
+        }
+        if "reason" not in columns:
+            self._conn.execute("ALTER TABLE knowledge_changes ADD COLUMN reason TEXT")
+
+    @contextmanager
+    def _immediate_transaction(self) -> Iterator[None]:
+        """Serialize check-then-write operations across SQLite connections."""
+        self._conn.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+        except Exception:
+            self._conn.rollback()
+            raise
+        else:
+            self._conn.commit()
 
     def _seed_curated_predicates(self) -> None:
         """Mirror curated predicates into SQLite for runtime discovery."""
@@ -609,6 +678,527 @@ class KnowledgeStore:
         results.extend(self._row_to_relation_item(row) for row in rows)
         return sorted(results, key=lambda f: f.updated_at, reverse=True)[:limit]
 
+    # --- temporal overrides ---------------------------------------------
+
+    def upsert_temporal_override(
+        self,
+        override: TemporalOverride,
+    ) -> TemporalOverride:
+        """Create or correct one bounded override in an immediate transaction."""
+        self._validate_temporal_override(override)
+        now = canonical_utc()
+        override.effective_from = canonical_utc(override.effective_from)
+        override.effective_to = canonical_utc(override.effective_to)
+        if override.effective_from >= override.effective_to:
+            raise ValueError("effective_from must be before effective_to")
+
+        expected_namespace = namespace_for(override.predicate, override.owner_user_id)
+        if override.namespace_id != expected_namespace:
+            raise ValueError(
+                f"temporal override namespace must be {expected_namespace!r} "
+                f"for {override.predicate!r}"
+            )
+        override.slot_key = derive_slot_key(
+            override.predicate,
+            override.object_entity_id,
+            override.value,
+        )
+
+        with self._immediate_transaction():
+            prior = self._get_temporal_override_row(override.id) if override.id else None
+            if prior is not None:
+                previous = self._row_to_temporal_override(prior)
+                self._validate_temporal_correction(previous, override)
+                override.created_at = previous.created_at
+                reason = "correction"
+            else:
+                override.id = override.id or new_override_id()
+                override.created_at = override.created_at or now
+                reason = "created"
+
+            overlap = self._conn.execute(
+                "SELECT id FROM knowledge_temporal_overrides "
+                "WHERE namespace_id = ? AND subject_entity_id = ? AND slot_key = ? "
+                "AND effective_to > ? AND effective_from < ? AND id != ? LIMIT 1",
+                (
+                    override.namespace_id,
+                    override.subject_entity_id,
+                    override.slot_key,
+                    override.effective_from,
+                    override.effective_to,
+                    override.id,
+                ),
+            ).fetchone()
+            if overlap is not None:
+                raise ValueError(
+                    "temporal override overlaps an existing interval "
+                    f"for slot {override.slot_key!r}"
+                )
+
+            override.updated_at = now
+            self._conn.execute(
+                f"INSERT OR REPLACE INTO knowledge_temporal_overrides "
+                f"({','.join(_TEMPORAL_COLUMNS)}) "
+                f"VALUES ({','.join('?' for _ in _TEMPORAL_COLUMNS)})",
+                self._temporal_row(override),
+            )
+            self._insert_change(
+                KnowledgeChange(
+                    id="",
+                    target_type="temporal_override",
+                    target_id=override.id,
+                    operation="set",
+                    key=override.predicate,
+                    reason=reason,
+                    before=(
+                        self._row_to_temporal_override(prior).snapshot()
+                        if prior is not None
+                        else None
+                    ),
+                    after=override.snapshot(),
+                    source_turn_id=override.source_turn_id,
+                    source_item_id=override.source_item_id,
+                    actor_user_id=override.owner_user_id,
+                    created_at=now,
+                )
+            )
+        return override
+
+    def get_temporal_override(self, override_id: str) -> TemporalOverride | None:
+        row = self._get_temporal_override_row(override_id)
+        return self._row_to_temporal_override(row) if row is not None else None
+
+    def replace_temporal_override(
+        self,
+        old_override_id: str,
+        replacement: TemporalOverride,
+        *,
+        effective_at: str | None = None,
+        actor_user_id: str = DEFAULT_USER,
+    ) -> tuple[TemporalOverride, TemporalMutationResult]:
+        """Atomically cancel/shorten one override and create its replacement."""
+        self._validate_temporal_override(replacement)
+        replacement.effective_from = canonical_utc(replacement.effective_from)
+        replacement.effective_to = canonical_utc(replacement.effective_to)
+        if replacement.effective_from >= replacement.effective_to:
+            raise ValueError("effective_from must be before effective_to")
+        expected_namespace = namespace_for(
+            replacement.predicate,
+            replacement.owner_user_id,
+        )
+        if replacement.namespace_id != expected_namespace:
+            raise ValueError(
+                f"temporal override namespace must be {expected_namespace!r} "
+                f"for {replacement.predicate!r}"
+            )
+        replacement.slot_key = derive_slot_key(
+            replacement.predicate,
+            replacement.object_entity_id,
+            replacement.value,
+        )
+        instant = canonical_utc(effective_at)
+        now = canonical_utc()
+
+        with self._immediate_transaction():
+            row = self._get_temporal_override_row(old_override_id)
+            if row is None:
+                raise ValueError(f"temporal override {old_override_id!r} does not exist")
+            old = self._row_to_temporal_override(row)
+            if old.owner_user_id != actor_user_id:
+                raise ValueError("temporal override does not belong to this user")
+            if (
+                old.namespace_id,
+                old.subject_entity_id,
+                old.slot_key,
+            ) != (
+                replacement.namespace_id,
+                replacement.subject_entity_id,
+                replacement.slot_key,
+            ):
+                raise ValueError("replacement must target the same temporal slot")
+            if instant >= old.effective_to:
+                raise ValueError("cannot replace an already expired override")
+
+            old_before = old.snapshot()
+            if instant <= old.effective_from:
+                self._conn.execute(
+                    "DELETE FROM knowledge_temporal_overrides WHERE id = ?",
+                    (old.id,),
+                )
+                old_result = TemporalMutationResult(status="cancelled", override=old)
+                old_operation = "delete"
+                old_reason = "cancelled"
+                old_after = None
+            else:
+                old.effective_to = instant
+                old.updated_at = now
+                self._conn.execute(
+                    "UPDATE knowledge_temporal_overrides "
+                    "SET effective_to = ?, updated_at = ? WHERE id = ?",
+                    (instant, now, old.id),
+                )
+                old_result = TemporalMutationResult(status="ended_early", override=old)
+                old_operation = "set"
+                old_reason = "ended_early"
+                old_after = old.snapshot()
+
+            overlap = self._conn.execute(
+                "SELECT id FROM knowledge_temporal_overrides "
+                "WHERE namespace_id = ? AND subject_entity_id = ? AND slot_key = ? "
+                "AND effective_to > ? AND effective_from < ? LIMIT 1",
+                (
+                    replacement.namespace_id,
+                    replacement.subject_entity_id,
+                    replacement.slot_key,
+                    replacement.effective_from,
+                    replacement.effective_to,
+                ),
+            ).fetchone()
+            if overlap is not None:
+                raise ValueError(
+                    "replacement overlaps an existing interval "
+                    f"for slot {replacement.slot_key!r}"
+                )
+
+            replacement.id = replacement.id or new_override_id()
+            replacement.created_at = replacement.created_at or now
+            replacement.updated_at = now
+            self._conn.execute(
+                f"INSERT INTO knowledge_temporal_overrides "
+                f"({','.join(_TEMPORAL_COLUMNS)}) "
+                f"VALUES ({','.join('?' for _ in _TEMPORAL_COLUMNS)})",
+                self._temporal_row(replacement),
+            )
+            self._insert_change(
+                KnowledgeChange(
+                    id="",
+                    target_type="temporal_override",
+                    target_id=old.id,
+                    operation=old_operation,
+                    key=old.predicate,
+                    reason=old_reason,
+                    before=old_before,
+                    after=old_after,
+                    source_turn_id=old.source_turn_id,
+                    source_item_id=old.source_item_id,
+                    actor_user_id=actor_user_id,
+                    created_at=now,
+                )
+            )
+            self._insert_change(
+                KnowledgeChange(
+                    id="",
+                    target_type="temporal_override",
+                    target_id=replacement.id,
+                    operation="set",
+                    key=replacement.predicate,
+                    reason="created",
+                    before=None,
+                    after=replacement.snapshot(),
+                    source_turn_id=replacement.source_turn_id,
+                    source_item_id=replacement.source_item_id,
+                    actor_user_id=actor_user_id,
+                    created_at=now,
+                )
+            )
+        return replacement, old_result
+
+    def search_temporal_overrides(
+        self,
+        *,
+        subject_entity_id: str | None = None,
+        predicates: list[str] | None = None,
+        namespace_ids: list[str] | None = None,
+        include_sensitive: bool = False,
+        owner_user_id: str | None = None,
+        as_of: str | None = None,
+        mode: str = "effective",
+        include_history: bool = False,
+        limit: int = 100,
+    ) -> list[TemporalOverride]:
+        """List effective, scheduled, or all retained override rows."""
+        if mode not in {"effective", "scheduled", "all"}:
+            raise ValueError("temporal search mode must be effective, scheduled, or all")
+        instant = canonical_utc(as_of)
+        sql = ["SELECT * FROM knowledge_temporal_overrides WHERE 1 = 1"]
+        params: list[Any] = []
+        if mode == "effective" and include_history:
+            sql.append("AND effective_from <= ? AND ? < effective_to")
+            params.extend([instant, instant])
+        elif mode == "scheduled":
+            sql.append("AND effective_from > ?")
+            params.append(instant)
+        if subject_entity_id is not None:
+            sql.append("AND subject_entity_id = ?")
+            params.append(subject_entity_id)
+        if predicates:
+            sql.append(f"AND predicate IN ({','.join('?' for _ in predicates)})")
+            params.extend(predicates)
+        if namespace_ids:
+            sql.append(f"AND namespace_id IN ({','.join('?' for _ in namespace_ids)})")
+            params.extend(namespace_ids)
+        if owner_user_id is not None:
+            sql.append("AND owner_user_id = ?")
+            params.append(owner_user_id)
+        if not include_sensitive:
+            sql.append(f"AND sensitivity NOT IN ({','.join('?' for _ in _PRIVATE)})")
+            params.extend(_PRIVATE)
+        sql.append("ORDER BY effective_from ASC, id ASC LIMIT ?")
+        params.append(max(limit, 1))
+        rows = self._conn.execute(" ".join(sql), params).fetchall()
+        overrides = {
+            row["id"]: self._row_to_temporal_override(row)
+            for row in rows
+        }
+        if mode == "effective":
+            for override in self._fold_temporal_history():
+                if override.id in overrides:
+                    continue
+                if not (override.effective_from <= instant < override.effective_to):
+                    continue
+                if subject_entity_id and override.subject_entity_id != subject_entity_id:
+                    continue
+                if predicates and override.predicate not in predicates:
+                    continue
+                if namespace_ids and override.namespace_id not in namespace_ids:
+                    continue
+                if owner_user_id and override.owner_user_id != owner_user_id:
+                    continue
+                if not include_sensitive and override.sensitivity in _PRIVATE:
+                    continue
+                overrides[override.id] = override
+        return sorted(
+            overrides.values(),
+            key=lambda item: (item.effective_from, item.id),
+        )[: max(limit, 1)]
+
+    def temporal_override_to_item(self, override: TemporalOverride) -> KnowledgeItem:
+        record = self.get_predicate_record(override.predicate)
+        value_type = (
+            record.value_type
+            if record is not None
+            else ("entity_ref" if override.object_entity_id else "string")
+        )
+        return override.to_item(value_type=value_type)
+
+    def cancel_temporal_override(
+        self,
+        override_id: str,
+        *,
+        effective_at: str | None = None,
+        actor_user_id: str = DEFAULT_USER,
+    ) -> TemporalMutationResult:
+        """Cancel a scheduled override or shorten an already-active interval."""
+        instant = canonical_utc(effective_at)
+        now = canonical_utc()
+        with self._immediate_transaction():
+            row = self._get_temporal_override_row(override_id)
+            if row is None:
+                return TemporalMutationResult(status="not_found", message="override not found")
+            override = self._row_to_temporal_override(row)
+            if override.owner_user_id != actor_user_id:
+                return TemporalMutationResult(
+                    status="not_found",
+                    message="override not found for this user",
+                )
+            before = override.snapshot()
+            if instant <= override.effective_from:
+                self._insert_change(
+                    KnowledgeChange(
+                        id="",
+                        target_type="temporal_override",
+                        target_id=override.id,
+                        operation="delete",
+                        key=override.predicate,
+                        reason="cancelled",
+                        before=before,
+                        after=None,
+                        source_turn_id=override.source_turn_id,
+                        source_item_id=override.source_item_id,
+                        actor_user_id=actor_user_id,
+                        created_at=now,
+                    )
+                )
+                self._conn.execute(
+                    "DELETE FROM knowledge_temporal_overrides WHERE id = ?",
+                    (override.id,),
+                )
+                return TemporalMutationResult(status="cancelled", override=override)
+            if instant < override.effective_to:
+                override.effective_to = instant
+                override.updated_at = now
+                self._conn.execute(
+                    "UPDATE knowledge_temporal_overrides "
+                    "SET effective_to = ?, updated_at = ? WHERE id = ?",
+                    (instant, now, override.id),
+                )
+                self._insert_change(
+                    KnowledgeChange(
+                        id="",
+                        target_type="temporal_override",
+                        target_id=override.id,
+                        operation="set",
+                        key=override.predicate,
+                        reason="ended_early",
+                        before=before,
+                        after=override.snapshot(),
+                        source_turn_id=override.source_turn_id,
+                        source_item_id=override.source_item_id,
+                        actor_user_id=actor_user_id,
+                        created_at=now,
+                    )
+                )
+                return TemporalMutationResult(status="ended_early", override=override)
+            return TemporalMutationResult(status="already_expired", override=override)
+
+    def delete_expired_temporal_overrides(self, *, as_of: str | None = None) -> int:
+        """Move expired rows out of the retained table while preserving history."""
+        instant = canonical_utc(as_of)
+        recorded_at = canonical_utc()
+        removed = 0
+        with self._immediate_transaction():
+            rows = self._conn.execute(
+                "SELECT * FROM knowledge_temporal_overrides WHERE effective_to <= ? "
+                "ORDER BY effective_to, id",
+                (instant,),
+            ).fetchall()
+            for row in rows:
+                override = self._row_to_temporal_override(row)
+                self._insert_change(
+                    KnowledgeChange(
+                        id="",
+                        target_type="temporal_override",
+                        target_id=override.id,
+                        operation="delete",
+                        key=override.predicate,
+                        reason="expired",
+                        before=override.snapshot(),
+                        after=None,
+                        source_turn_id=override.source_turn_id,
+                        source_item_id=override.source_item_id,
+                        actor_user_id="knowledge_doctor",
+                        created_at=recorded_at,
+                    )
+                )
+                self._conn.execute(
+                    "DELETE FROM knowledge_temporal_overrides WHERE id = ?",
+                    (override.id,),
+                )
+                removed += 1
+        return removed
+
+    def _validate_temporal_override(self, override: TemporalOverride) -> None:
+        if override.kind not in {"property", "relation"}:
+            raise ValueError("temporal override kind must be property or relation")
+        if not override.effective_to:
+            raise ValueError("temporal override requires effective_to")
+        if not override.effective_from:
+            override.effective_from = canonical_utc()
+        if self.get_entity(override.subject_entity_id) is None:
+            raise ValueError("temporal override subject must reference an entity")
+        if override.kind == "relation":
+            if not override.object_entity_id or self.get_entity(override.object_entity_id) is None:
+                raise ValueError("temporal relation object must reference an entity")
+        elif override.object_entity_id is not None:
+            raise ValueError("temporal property cannot have an object entity")
+
+        record = self.get_predicate_record(override.predicate)
+        if record is None:
+            raise ValueError(f"predicate {override.predicate!r} is not registered")
+        if record.cardinality not in {SINGLE_PROPERTY, SINGLE_EDGE}:
+            raise ValueError("unsupported_temporal_cardinality")
+        expected_kind = "relation" if record.cardinality == SINGLE_EDGE else "property"
+        if override.kind != expected_kind:
+            raise ValueError(
+                f"{override.predicate} temporal item must be {expected_kind}"
+            )
+
+    @staticmethod
+    def _validate_temporal_correction(
+        prior: TemporalOverride,
+        updated: TemporalOverride,
+    ) -> None:
+        immutable = (
+            "owner_user_id",
+            "namespace_id",
+            "kind",
+            "subject_entity_id",
+            "predicate",
+        )
+        for field in immutable:
+            if getattr(prior, field) != getattr(updated, field):
+                raise ValueError(f"temporal correction cannot change {field}")
+
+    def _get_temporal_override_row(self, override_id: str) -> sqlite3.Row | None:
+        if not override_id:
+            return None
+        return self._conn.execute(
+            "SELECT * FROM knowledge_temporal_overrides WHERE id = ?",
+            (override_id,),
+        ).fetchone()
+
+    def _fold_temporal_history(self) -> list[TemporalOverride]:
+        """Rebuild final effective intervals from append-only temporal changes."""
+        rows = self._conn.execute(
+            "SELECT rowid, * FROM knowledge_changes "
+            "WHERE target_type = ? ORDER BY created_at ASC, rowid ASC",
+            ("temporal_override",),
+        ).fetchall()
+        snapshots: dict[str, dict[str, Any]] = {}
+        for row in rows:
+            change = self._row_to_change(row)
+            if change.operation == "set" and isinstance(change.after, dict):
+                snapshots[change.target_id] = change.after
+                continue
+            if change.operation != "delete":
+                continue
+            if change.reason == "expired" and isinstance(change.before, dict):
+                snapshots[change.target_id] = change.before
+            elif change.reason in {"cancelled", "user_delete"}:
+                snapshots.pop(change.target_id, None)
+        results: list[TemporalOverride] = []
+        for snapshot in snapshots.values():
+            override = self._temporal_snapshot_to_override(snapshot)
+            if override is not None:
+                results.append(override)
+        return results
+
+    @staticmethod
+    def _temporal_snapshot_to_override(snapshot: Any) -> TemporalOverride | None:
+        if not isinstance(snapshot, dict):
+            return None
+        required = (
+            "id",
+            "namespace_id",
+            "owner_user_id",
+            "kind",
+            "subject_entity_id",
+            "predicate",
+            "slot_key",
+            "effective_from",
+            "effective_to",
+        )
+        if any(not snapshot.get(field) for field in required):
+            return None
+        return TemporalOverride(
+            id=str(snapshot["id"]),
+            owner_user_id=str(snapshot["owner_user_id"]),
+            namespace_id=str(snapshot["namespace_id"]),
+            kind=str(snapshot["kind"]),
+            subject_entity_id=str(snapshot["subject_entity_id"]),
+            predicate=str(snapshot["predicate"]),
+            slot_key=str(snapshot["slot_key"]),
+            value=snapshot.get("value_json"),
+            object_entity_id=snapshot.get("object_entity_id"),
+            effective_from=str(snapshot["effective_from"]),
+            effective_to=str(snapshot["effective_to"]),
+            sensitivity=str(snapshot.get("sensitivity") or "normal"),
+            source_turn_id=snapshot.get("source_turn_id"),
+            source_item_id=snapshot.get("source_item_id"),
+            created_at=str(snapshot.get("created_at") or ""),
+            updated_at=str(snapshot.get("updated_at") or ""),
+        )
+
     def delete_item(self, item_id: str) -> None:
         """Delete a current-view property or relation by current fact id."""
         if self._delete_property(item_id):
@@ -694,6 +1284,16 @@ class KnowledgeStore:
         if self._hard_delete_property(item_id):
             return True
         with self._conn:
+            temporal_cursor = self._conn.execute(
+                "DELETE FROM knowledge_temporal_overrides WHERE id = ?",
+                (item_id,),
+            )
+            if temporal_cursor.rowcount:
+                self._conn.execute(
+                    "DELETE FROM knowledge_changes WHERE target_type = ? AND target_id = ?",
+                    ("temporal_override", item_id),
+                )
+                return True
             cursor = self._conn.execute(
                 "DELETE FROM knowledge_relations WHERE id = ?",
                 (item_id,),
@@ -731,6 +1331,23 @@ class KnowledgeStore:
         entity = self.get_entity(entity_id)
         property_count = len(entity.properties) if entity is not None else 0
         with self._conn:
+            temporal_rows = self._conn.execute(
+                "SELECT id FROM knowledge_temporal_overrides "
+                "WHERE subject_entity_id = ? OR object_entity_id = ?",
+                (entity_id, entity_id),
+            ).fetchall()
+            temporal_ids = [str(row["id"]) for row in temporal_rows]
+            self._conn.execute(
+                "DELETE FROM knowledge_temporal_overrides "
+                "WHERE subject_entity_id = ? OR object_entity_id = ?",
+                (entity_id, entity_id),
+            )
+            if temporal_ids:
+                self._conn.execute(
+                    f"DELETE FROM knowledge_changes WHERE target_type = ? "
+                    f"AND target_id IN ({','.join('?' for _ in temporal_ids)})",
+                    ["temporal_override", *temporal_ids],
+                )
             relation_cursor = self._conn.execute(
                 "DELETE FROM knowledge_relations "
                 "WHERE subject_entity_id = ? OR object_entity_id = ?",
@@ -1198,6 +1815,48 @@ class KnowledgeStore:
         )
 
     @staticmethod
+    def _temporal_row(override: TemporalOverride) -> tuple:
+        return (
+            override.id,
+            override.owner_user_id,
+            override.namespace_id,
+            override.kind,
+            override.subject_entity_id,
+            override.predicate,
+            override.slot_key,
+            json.dumps(override.value, ensure_ascii=False),
+            override.object_entity_id,
+            override.effective_from,
+            override.effective_to,
+            override.sensitivity,
+            override.source_turn_id,
+            override.source_item_id,
+            override.created_at,
+            override.updated_at,
+        )
+
+    @staticmethod
+    def _row_to_temporal_override(r: sqlite3.Row) -> TemporalOverride:
+        return TemporalOverride(
+            id=r["id"],
+            owner_user_id=r["owner_user_id"],
+            namespace_id=r["namespace_id"],
+            kind=r["kind"],
+            subject_entity_id=r["subject_entity_id"],
+            predicate=r["predicate"],
+            slot_key=r["slot_key"],
+            value=json.loads(r["value_json"]) if r["value_json"] is not None else None,
+            object_entity_id=r["object_entity_id"],
+            effective_from=r["effective_from"],
+            effective_to=r["effective_to"],
+            sensitivity=r["sensitivity"],
+            source_turn_id=r["source_turn_id"],
+            source_item_id=r["source_item_id"],
+            created_at=r["created_at"] or "",
+            updated_at=r["updated_at"] or "",
+        )
+
+    @staticmethod
     def _predicate_row(p: PredicateRecord) -> tuple:
         return (
             p.predicate,
@@ -1247,6 +1906,7 @@ class KnowledgeStore:
             c.target_id,
             c.operation,
             c.key,
+            c.reason,
             json.dumps(c.before, ensure_ascii=False),
             json.dumps(c.after, ensure_ascii=False),
             c.source_turn_id,
@@ -1263,6 +1923,7 @@ class KnowledgeStore:
             target_id=r["target_id"],
             operation=r["operation"],
             key=r["key"],
+            reason=r["reason"],
             before=json.loads(r["before_json"]) if r["before_json"] else None,
             after=json.loads(r["after_json"]) if r["after_json"] else None,
             source_turn_id=r["source_turn_id"],

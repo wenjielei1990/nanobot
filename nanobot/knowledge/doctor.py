@@ -12,6 +12,7 @@ import re
 from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
+from nanobot.knowledge.current_view import KnowledgeCurrentViewResolver
 from nanobot.knowledge.models import Entity, KnowledgeItem, PredicateRecord
 from nanobot.knowledge.store import KnowledgeStore
 
@@ -91,6 +92,7 @@ class KnowledgeDoctor:
         self._entity_limit = max(entity_limit, 1)
         self._item_limit = max(item_limit, 1)
         self._predicate_limit = max(predicate_limit, 1)
+        self._current_view = KnowledgeCurrentViewResolver(store)
 
     def run(
         self,
@@ -100,7 +102,7 @@ class KnowledgeDoctor:
     ) -> DoctorReport:
         """Run all V1 checks and return a filtered report."""
         entities = self._store.search_entities(limit=self._entity_limit)
-        items = self._store.search_items(
+        items = self._current_view.list_items(
             include_sensitive=True,
             limit=self._item_limit,
         )
@@ -140,6 +142,10 @@ class KnowledgeDoctor:
             )
         )
         return DoctorReport(filtered)
+
+    def cleanup_expired_temporal_overrides(self, *, as_of: str | None = None) -> int:
+        """Remove expired retained rows after recording their terminal changelog."""
+        return self._store.delete_expired_temporal_overrides(as_of=as_of)
 
     def _duplicate_entity_issues(self, entities: list[Entity]) -> list[DoctorIssue]:
         by_label: dict[tuple[str, str, str], list[Entity]] = {}
