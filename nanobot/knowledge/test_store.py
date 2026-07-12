@@ -484,6 +484,21 @@ def test_store_seeds_curated_predicates_and_resolves_alias(store):
     assert by_predicate["preferences.language"].value_type == "string"
     assert by_predicate["preferences.distance_unit"].values == ["miles", "kilometers"]
     assert by_predicate["preferences.weight_unit"].values == ["pounds", "kilograms"]
+    assert {
+        "vehicle.make",
+        "vehicle.model",
+        "vehicle.model_year",
+        "vehicle.color",
+        "vehicle.odometer",
+        "vehicle.odometer_unit",
+        "vehicle.license_plate",
+        "vehicle.vin",
+    } <= by_predicate.keys()
+    assert by_predicate["vehicle.model_year"].value_type == "number"
+    assert by_predicate["vehicle.odometer"].value_type == "number"
+    assert by_predicate["vehicle.odometer_unit"].values == ["miles", "kilometers"]
+    assert by_predicate["vehicle.license_plate"].default_sensitivity == "private"
+    assert by_predicate["vehicle.vin"].default_sensitivity == "private"
 
     predicate, spec = store.resolve_predicate("儿医")
     assert predicate == "healthcare.pediatrician"
@@ -549,6 +564,16 @@ def test_store_seeds_curated_predicates_and_resolves_alias(store):
     assert predicate == "preferences.distance_unit"
     assert spec is not None
     assert spec.values == ("miles", "kilometers")
+
+    predicate, spec = store.resolve_predicate("行驶里程")
+    assert predicate == "vehicle.odometer"
+    assert spec is not None
+    assert spec.value_type == "number"
+
+    predicate, spec = store.resolve_predicate("车架号")
+    assert predicate == "vehicle.vin"
+    assert spec is not None
+    assert spec.sensitivity == "private"
 
 
 def test_store_seeds_curated_entity_types_and_resolves_aliases(store):

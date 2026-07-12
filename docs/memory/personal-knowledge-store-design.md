@@ -825,7 +825,7 @@ vs `temperature_unit` vs `unit_preference`），读取就 miss；但全封闭 al
 
 | | 谁定义 | 严格度 | 用于 |
 |---|---|---|---|
-| **Tier 1 curated** | 代码 registry | 强（value_type / sensitivity / 枚举 / normalizer 全钉死） | 高价值通用事实：profile、address、residence、work、family、preferences |
+| **Tier 1 curated** | 代码 registry | 强（value_type / sensitivity / 枚举 / normalizer 全钉死） | 高价值通用事实：profile、address、residence、work、family、vehicle、preferences |
 | **Tier 2 learned** | agent 运行时创建，落 DB registry | 弱（通用 string、默认 sensitivity、无 normalizer） | 长尾、agent 自学的新事实 |
 
 Tier 1 保证关键字段**零漂移**；Tier 2 给 agent **自主造 key / entity** 的能力。

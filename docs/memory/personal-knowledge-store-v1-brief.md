@@ -291,6 +291,15 @@ relationship.friend          # multi_edge
 relationship.coworker        # multi_edge
 relationship.neighbor        # multi_edge
 
+vehicle.make                 # single_property
+vehicle.model                # single_property
+vehicle.model_year           # single_property
+vehicle.color                # single_property
+vehicle.odometer             # single_property
+vehicle.odometer_unit        # single_property
+vehicle.license_plate        # single_property, private
+vehicle.vin                  # single_property, private
+
 preferences.temperature_unit # single_property
 ```
 

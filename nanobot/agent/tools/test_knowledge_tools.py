@@ -49,6 +49,11 @@ def test_remember_graph_description_exposes_predicate_catalog(backend):
     assert "work.title" in description
     assert "healthcare.primary_care_doctor" in description
     assert "healthcare.pharmacy" in description
+    assert "vehicle.make" in description
+    assert "vehicle.model_year" in description
+    assert "vehicle.odometer" in description
+    assert "vehicle.license_plate" in description
+    assert "vehicle.vin" in description
     assert "preferences.distance_unit" in description
     assert "preferences.weight_unit" in description
     assert "child or patient entity to its pediatrician entity" in description

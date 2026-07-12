@@ -320,6 +320,77 @@ def test_update_supersedes_prior_property(writer):
     assert result.item.supersedes_item_id is not None
 
 
+def test_vehicle_predicates_normalize_common_facts(writer):
+    vehicle_id = _entity(writer, "Family Car", entity_type="vehicle")
+
+    make = writer.write_item(subject=vehicle_id, key="汽车品牌", value="Toyota")
+    model = writer.write_item(subject=vehicle_id, key="车型", value="RAV4")
+    year = writer.write_item(subject=vehicle_id, key="年款", value="2024")
+    color = writer.write_item(subject=vehicle_id, key="车辆颜色", value="Deep Blue")
+    odometer = writer.write_item(subject=vehicle_id, key="行驶里程", value="42,100")
+    unit = writer.write_item(subject=vehicle_id, key="里程单位", value="mi")
+    plate = writer.write_item(subject=vehicle_id, key="车牌号", value="abc 123")
+    vin = writer.write_item(
+        subject=vehicle_id,
+        key="VIN",
+        value="1hg cm82633a004352",
+    )
+
+    assert make.item.value == "Toyota"
+    assert model.item.value == "RAV4"
+    assert year.item.value == 2024
+    assert year.item.value_type == "number"
+    assert color.item.value == "Deep Blue"
+    assert odometer.item.value == 42100
+    assert odometer.item.value_type == "number"
+    assert unit.item.value == "miles"
+    assert plate.item.value == "ABC 123"
+    assert plate.item.sensitivity == "private"
+    assert vin.item.value == "1HGCM82633A004352"
+    assert vin.item.sensitivity == "private"
+
+
+def test_vehicle_odometer_update_supersedes_and_preserves_history(writer):
+    vehicle_id = _entity(writer, "Family Car", entity_type="vehicle")
+    first = writer.write_item(
+        subject=vehicle_id,
+        key="vehicle.odometer",
+        value=42100,
+    )
+    second = writer.write_item(
+        subject=vehicle_id,
+        key="vehicle.odometer",
+        value="42,250.5",
+    )
+
+    history = writer.store.history(
+        subject_entity_id=vehicle_id,
+        predicate="vehicle.odometer",
+    )
+    assert second.item.value == 42250.5
+    assert second.item.supersedes_item_id == first.item.id
+    assert [item.value for item in history] == [42250.5, 42100]
+
+
+@pytest.mark.parametrize(
+    ("key", "value"),
+    [
+        ("vehicle.model_year", "24"),
+        ("vehicle.model_year", "2201"),
+        ("vehicle.odometer", "-1"),
+        ("vehicle.odometer", "forty thousand"),
+        ("vehicle.odometer_unit", "meters"),
+        ("vehicle.vin", "NOT-A-VIN"),
+    ],
+)
+def test_vehicle_predicates_reject_invalid_values(writer, key, value):
+    vehicle_id = _entity(writer, "Family Car", entity_type="vehicle")
+
+    result = writer.write_item(subject=vehicle_id, key=key, value=value)
+
+    assert result.status == "needs_clarification"
+
+
 def test_work_title_and_unit_preferences_normalize(writer):
     title = writer.write_item(subject="self", key="job title", value="Engineer")
     language = writer.write_item(subject="self", key="language", value="中文")

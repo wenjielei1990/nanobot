@@ -338,6 +338,9 @@ contact.phone            phone       multi_literal    private  A phone number as
 address.city             address     single_property  normal   City component of an entity's address.
 family.child             entity_ref  multi_edge       normal   Relation from a parent entity to a child.
 residence.place          entity_ref  single_edge      private  Relation from a resident entity to where it lives.
+vehicle.model_year       number      single_property  normal   Four-digit model year of a vehicle.
+vehicle.odometer         number      single_property  normal   Current odometer reading; updates preserve history.
+vehicle.vin              string      single_property  private  Seventeen-character vehicle identification number.
 ```
 
 这两张表主要负责减少命名漂移。Predicate registry 不保存 `subject_types/object_type`，

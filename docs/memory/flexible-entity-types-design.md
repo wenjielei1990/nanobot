@@ -455,7 +455,9 @@ Follow-up 增加显式 `create_new: true` declaration。默认行为不变：
 
 ---
 
-## 6. Pet 建模
+## 6. Curated Entity 建模
+
+### 6.1 Pet
 
 Pet 使用 curated `animal` type；`pet` 是角色关系，不是 type：
 
@@ -471,6 +473,32 @@ animal:mochi --residence.place--> place:home
 
 `animal.*`、`care.pet` 和 `residence.place` 的 descriptions/examples 应覆盖这些用法，但
 Backend 不维护 animal/person/place 的组合白名单。
+
+### 6.2 Vehicle Predicate Pack
+
+`vehicle` 进入 curated entity types 后，以下高频字段同时进入 curated predicate registry，
+避免 Agent 为每辆车重复创建近义 learned predicates：
+
+| Predicate | Value Type | Sensitivity | 说明 |
+|---|---|---|---|
+| `vehicle.make` | string | normal | 品牌或制造商，例如 Toyota |
+| `vehicle.model` | string | normal | 车型，例如 RAV4 |
+| `vehicle.model_year` | number | normal | 四位 model year |
+| `vehicle.color` | string | normal | 车身颜色 |
+| `vehicle.odometer` | number | normal | 当前非负里程表读数 |
+| `vehicle.odometer_unit` | enum | normal | `miles` 或 `kilometers` |
+| `vehicle.license_plate` | string | private | 当前车牌，规范化为大写 |
+| `vehicle.vin` | string | private | 17 位 VIN，规范化为大写 |
+
+所有字段都是 `single_property`。`vehicle.odometer` 的新读数 supersede 当前 active value，
+旧读数通过 change history 保留；value 和 unit 分开，避免把 `42100 miles` 存成不可计算字符串。
+
+Backend 只校验 model year、非负数字、单位枚举和 VIN 格式，不强制里程单调递增。现实中存在
+录入纠错、仪表更换和单位修正，单调性异常未来由 Knowledge Doctor advisory 报告更合适。
+
+车牌和 VIN 属于个人资产标识，默认 `private`，但不是认证凭据，因此不使用 `secret`
+confirmation。Predicate description/examples 说明典型 vehicle subject，runtime 仍不建立
+predicate/entity type compatibility matrix。
 
 ---
 
@@ -511,6 +539,7 @@ Backend 不维护 animal/person/place 的组合白名单。
 - 清理 curated definitions 中的 `subject_types/object_type`。
 - 更新 relation descriptions，说明典型 endpoint 语义。
 - 为容易混淆的 predicates 增加 examples。
+- 增加常用 curated `vehicle.*` property predicates 和 deterministic normalizers。
 - learned predicate 没有 description 时返回 clarification。
 
 ### 7.5 Knowledge Doctor

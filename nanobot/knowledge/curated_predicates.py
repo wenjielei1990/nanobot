@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from datetime import date
-from typing import Callable
+from typing import Any, Callable
 
 # Cardinality: how many active items a (subject, predicate) may hold at once.
 # single_* -> only one (a new value supersedes the old); multi_* -> many coexist.
@@ -31,7 +31,7 @@ class PredicateSpec:
     description: str = ""
     examples: tuple[str, ...] = ()
     values: tuple[str, ...] | None = None  # enum of allowed values, if any
-    normalize: Callable[[str], str | None] = lambda v: v.strip()
+    normalize: Callable[[str], Any | None] = lambda v: v.strip()
     # For entity_ref predicates whose inverse is durable knowledge too.
     inverse_predicate: str | None = None
     # Backend repair fallback: create the inverse only if the model omitted it.
@@ -175,6 +175,34 @@ def _norm_weight_unit(raw: str) -> str | None:
     return None
 
 
+def _norm_nonnegative_number(raw: str) -> int | float | None:
+    text = raw.strip().replace(",", "").replace("_", "")
+    if not re.fullmatch(r"\d+(?:\.\d+)?", text):
+        return None
+    value = float(text) if "." in text else int(text)
+    return value if value >= 0 else None
+
+
+def _norm_vehicle_model_year(raw: str) -> int | None:
+    text = raw.strip()
+    if not re.fullmatch(r"\d{4}", text):
+        return None
+    year = int(text)
+    return year if 1886 <= year <= 2100 else None
+
+
+def _norm_vehicle_plate(raw: str) -> str | None:
+    text = re.sub(r"\s+", " ", raw.strip().upper())
+    if not text or len(text) > 24 or not any(char.isalnum() for char in text):
+        return None
+    return text
+
+
+def _norm_vehicle_vin(raw: str) -> str | None:
+    text = re.sub(r"[\s-]+", "", raw.strip().upper())
+    return text if re.fullmatch(r"[A-HJ-NPR-Z0-9]{17}", text) else None
+
+
 def _norm_iso_date(raw: str) -> str | None:
     """Normalize full dates to YYYY-MM-DD; reject partial dates without a year."""
     text = raw.strip()
@@ -203,7 +231,7 @@ def _spec(
     description: str,
     examples: tuple[str, ...] = (),
     values: tuple[str, ...] | None = None,
-    normalize: Callable[[str], str | None] = _norm_strip,
+    normalize: Callable[[str], Any | None] = _norm_strip,
     inverse_predicate: str | None = None,
     auto_inverse: bool = False,
 ) -> PredicateSpec:
@@ -481,6 +509,80 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         MULTI_EDGE,
         description="Neighbor relation between entities.",
     ),
+    "vehicle.make": _spec(
+        "vehicle.make",
+        "string",
+        SINGLE_PROPERTY,
+        "normal",
+        description="Manufacturer or make of a vehicle, such as Toyota or Ford.",
+        examples=('vehicle:family_car vehicle.make = "Toyota"',),
+    ),
+    "vehicle.model": _spec(
+        "vehicle.model",
+        "string",
+        SINGLE_PROPERTY,
+        "normal",
+        description="Model designation of a vehicle, such as RAV4 or Model Y.",
+        examples=('vehicle:family_car vehicle.model = "RAV4"',),
+    ),
+    "vehicle.model_year": _spec(
+        "vehicle.model_year",
+        "number",
+        SINGLE_PROPERTY,
+        "normal",
+        description="Four-digit model year of a vehicle.",
+        examples=("vehicle:family_car vehicle.model_year = 2024",),
+        normalize=_norm_vehicle_model_year,
+    ),
+    "vehicle.color": _spec(
+        "vehicle.color",
+        "string",
+        SINGLE_PROPERTY,
+        "normal",
+        description="Exterior color of a vehicle.",
+        examples=('vehicle:family_car vehicle.color = "blue"',),
+    ),
+    "vehicle.odometer": _spec(
+        "vehicle.odometer",
+        "number",
+        SINGLE_PROPERTY,
+        "normal",
+        description=(
+            "Current non-negative odometer reading of a vehicle; a newer reading "
+            "supersedes the active value while preserving history. Store its unit "
+            "separately in vehicle.odometer_unit."
+        ),
+        examples=("vehicle:family_car vehicle.odometer = 42100",),
+        normalize=_norm_nonnegative_number,
+    ),
+    "vehicle.odometer_unit": _spec(
+        "vehicle.odometer_unit",
+        "string",
+        SINGLE_PROPERTY,
+        "normal",
+        description="Distance unit used by a vehicle's odometer reading.",
+        examples=('vehicle:family_car vehicle.odometer_unit = "miles"',),
+        values=("miles", "kilometers"),
+        normalize=_norm_distance_unit,
+    ),
+    "vehicle.license_plate": _spec(
+        "vehicle.license_plate",
+        "string",
+        SINGLE_PROPERTY,
+        "private",
+        description="Current registration or license plate assigned to a vehicle.",
+        examples=('vehicle:family_car vehicle.license_plate = "ABC 123"',),
+        normalize=_norm_vehicle_plate,
+    ),
+    "vehicle.vin": _spec(
+        "vehicle.vin",
+        "string",
+        SINGLE_PROPERTY,
+        "private",
+        description="Seventeen-character vehicle identification number (VIN).",
+        examples=('vehicle:family_car vehicle.vin = "1HGCM82633A004352"',),
+        normalize=_norm_vehicle_vin,
+    ),
     "preferences.temperature_unit": _spec(
         "preferences.temperature_unit",
         "string",
@@ -575,6 +677,49 @@ PREDICATE_ALIASES_BY_CANONICAL = {
     "relationship.friend": ["friend", "朋友"],
     "relationship.coworker": ["coworker", "co-worker", "colleague", "collegue", "同事"],
     "relationship.neighbor": ["neighbor", "neighbour", "邻居"],
+    "vehicle.make": [
+        "vehicle make",
+        "car make",
+        "vehicle manufacturer",
+        "车辆品牌",
+        "汽车品牌",
+        "厂牌",
+    ],
+    "vehicle.model": ["vehicle model", "car model", "车型", "车辆型号"],
+    "vehicle.model_year": [
+        "vehicle year",
+        "model year",
+        "car year",
+        "车辆年份",
+        "年款",
+    ],
+    "vehicle.color": ["vehicle color", "car color", "车身颜色", "车辆颜色"],
+    "vehicle.odometer": [
+        "odometer",
+        "odometer reading",
+        "vehicle mileage",
+        "car mileage",
+        "行驶里程",
+        "里程数",
+    ],
+    "vehicle.odometer_unit": [
+        "odometer unit",
+        "mileage unit",
+        "里程单位",
+    ],
+    "vehicle.license_plate": [
+        "license plate",
+        "plate number",
+        "registration plate",
+        "车牌",
+        "车牌号",
+    ],
+    "vehicle.vin": [
+        "vin",
+        "vehicle identification number",
+        "车辆识别码",
+        "车架号",
+    ],
     "preferences.temperature_unit": ["temperature unit", "units", "temperature_unit"],
     "preferences.language": ["language", "preferred language", "语言", "首选语言"],
     "preferences.distance_unit": ["distance unit", "距离单位"],
