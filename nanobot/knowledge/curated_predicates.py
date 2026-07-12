@@ -29,13 +29,9 @@ class PredicateSpec:
     cardinality: str
     sensitivity: str
     description: str = ""
+    examples: tuple[str, ...] = ()
     values: tuple[str, ...] | None = None  # enum of allowed values, if any
     normalize: Callable[[str], str | None] = lambda v: v.strip()
-    # For entity_ref (edge) predicates: the entity_type the object should be
-    # (e.g. residence.place -> "place"). None for property predicates.
-    object_type: str | None = None
-    # Entity types allowed as the item subject. Empty means unconstrained.
-    subject_types: tuple[str, ...] = ()
     # For entity_ref predicates whose inverse is durable knowledge too.
     inverse_predicate: str | None = None
     # Backend repair fallback: create the inverse only if the model omitted it.
@@ -157,7 +153,15 @@ def _norm_distance_unit(raw: str) -> str | None:
     t = raw.strip().lower()
     if t in {"mile", "miles", "mi", "英里"}:
         return "miles"
-    if t in {"kilometer", "kilometers", "kilometre", "kilometres", "km", "公里", "千米"}:
+    if t in {
+        "kilometer",
+        "kilometers",
+        "kilometre",
+        "kilometres",
+        "km",
+        "公里",
+        "千米",
+    }:
         return "kilometers"
     return None
 
@@ -197,10 +201,9 @@ def _spec(
     sensitivity: str,
     *,
     description: str,
+    examples: tuple[str, ...] = (),
     values: tuple[str, ...] | None = None,
     normalize: Callable[[str], str | None] = _norm_strip,
-    object_type: str | None = None,
-    subject_types: tuple[str, ...] = (),
     inverse_predicate: str | None = None,
     auto_inverse: bool = False,
 ) -> PredicateSpec:
@@ -210,10 +213,9 @@ def _spec(
         cardinality=cardinality,
         sensitivity=sensitivity,
         description=description,
+        examples=examples,
         values=values,
         normalize=normalize,
-        object_type=object_type,
-        subject_types=subject_types,
         inverse_predicate=inverse_predicate,
         auto_inverse=auto_inverse,
     )
@@ -222,11 +224,10 @@ def _spec(
 def _edge(
     predicate: str,
     cardinality: str,
-    object_type: str,
     *,
     description: str,
+    examples: tuple[str, ...] = (),
     sensitivity: str = "normal",
-    subject_types: tuple[str, ...] = ("person",),
     inverse_predicate: str | None = None,
     auto_inverse: bool = False,
 ) -> PredicateSpec:
@@ -236,9 +237,8 @@ def _edge(
         cardinality,
         sensitivity,
         description=description,
+        examples=examples,
         normalize=_norm_passthrough,
-        object_type=object_type,
-        subject_types=subject_types,
         inverse_predicate=inverse_predicate,
         auto_inverse=auto_inverse,
     )
@@ -250,8 +250,7 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         "string",
         SINGLE_PROPERTY,
         "normal",
-        description="Stable display/full name for a person or organization.",
-        subject_types=("person", "organization"),
+        description="Stable display or full name associated with an entity.",
     ),
     "profile.birth_date": _spec(
         "profile.birth_date",
@@ -260,15 +259,13 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         "private",
         description="Full birth date for a person, stored as YYYY-MM-DD.",
         normalize=_norm_iso_date,
-        subject_types=("person",),
     ),
     "profile.nickname": _spec(
         "profile.nickname",
         "string",
         MULTI_LITERAL,
         "normal",
-        description="Nickname, short name, or alternate familiar name for a person.",
-        subject_types=("person",),
+        description="Nickname, short name, or alternate familiar name for an entity.",
     ),
     "profile.gender": _spec(
         "profile.gender",
@@ -278,71 +275,62 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         description="Gender marker for a person when explicitly stated.",
         values=("male", "female", "other"),
         normalize=_norm_gender,
-        subject_types=("person",),
     ),
     "profile.timezone": _spec(
         "profile.timezone",
         "string",
         SINGLE_PROPERTY,
         "normal",
-        description="Timezone associated with a person or place.",
-        subject_types=("person", "place"),
+        description="Timezone associated with an entity.",
     ),
     "account.user_id": _spec(
         "account.user_id",
         "string",
         SINGLE_PROPERTY,
         "private",
-        description="Internal requester/account id mapped to a person entity.",
-        subject_types=("person",),
+        description="Internal requester or account id mapped to an entity.",
     ),
     "address.street": _spec(
         "address.street",
         "address",
         SINGLE_PROPERTY,
         "private",
-        description="Street address line for a place.",
-        subject_types=("place",),
+        description="Street address line associated with an entity.",
     ),
     "address.city": _spec(
         "address.city",
         "address",
         SINGLE_PROPERTY,
         "normal",
-        description="City component of a place address.",
-        subject_types=("place",),
+        description="City component of an entity's address.",
     ),
     "address.state": _spec(
         "address.state",
         "address",
         SINGLE_PROPERTY,
         "normal",
-        description="State, province, or region component of a place address.",
-        subject_types=("place",),
+        description="State, province, or region component of an entity's address.",
     ),
     "address.zip": _spec(
         "address.zip",
         "address",
         SINGLE_PROPERTY,
         "private",
-        description="Postal or ZIP code component of a place address.",
-        subject_types=("place",),
+        description="Postal or ZIP code component of an entity's address.",
     ),
     "address.country": _spec(
         "address.country",
         "address",
         SINGLE_PROPERTY,
         "normal",
-        description="Country component of a place address.",
-        subject_types=("place",),
+        description="Country component of an entity's address.",
     ),
     "place.since": _spec(
         "place.since",
         "date",
         SINGLE_PROPERTY,
         "normal",
-        description="Date since which a place relationship or place fact has applied.",
-        subject_types=("place",),
+        description="Date since which a place relationship or location fact has applied.",
     ),
     "contact.phone": _spec(
         "contact.phone",
@@ -351,7 +339,6 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         "private",
         description="Phone number for a person, place, or organization.",
         normalize=_norm_phone,
-        subject_types=("person", "place", "organization"),
     ),
     "contact.email": _spec(
         "contact.email",
@@ -360,7 +347,6 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         "private",
         description="Email address for a person, place, or organization.",
         normalize=_norm_email,
-        subject_types=("person", "place", "organization"),
     ),
     "contact.website": _spec(
         "contact.website",
@@ -369,40 +355,38 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         "normal",
         description="Website URL for a person, place, or organization.",
         normalize=_norm_url,
-        subject_types=("person", "place", "organization"),
     ),
     "contact.emergency_contact": _edge(
         "contact.emergency_contact",
         MULTI_EDGE,
-        "person",
         sensitivity="private",
-        description="Emergency contact for a person.",
+        description="Relation from an entity to an emergency contact entity.",
+        examples=("person:self -> person:contact",),
     ),
     "residence.place": _edge(
         "residence.place",
         SINGLE_EDGE,
-        "place",
-        description="Primary home/residence place for a person.",
+        description="Relation from a resident entity to the entity representing where it lives.",
+        examples=("person:self -> place:home", "animal:pet -> place:home"),
     ),
     "work.organization": _edge(
         "work.organization",
         SINGLE_EDGE,
-        "organization",
-        description="Organization a person works for.",
+        description="Relation from an entity to the organization it works for.",
+        examples=("person:self -> organization:employer",),
     ),
     "work.place": _edge(
         "work.place",
         SINGLE_EDGE,
-        "place",
-        description="Physical workplace, clinic, office, or work location.",
+        description="Relation from an entity to its physical workplace or work location.",
+        examples=("person:self -> place:office",),
     ),
     "work.title": _spec(
         "work.title",
         "string",
         SINGLE_PROPERTY,
         "normal",
-        description="Job title, role, or position for a person.",
-        subject_types=("person",),
+        description="Job title, role, or position associated with an entity.",
     ),
     "work.status": _spec(
         "work.status",
@@ -420,15 +404,13 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
             "other",
         ),
         normalize=_norm_work_status,
-        subject_types=("person",),
     ),
     "presence.expected_daytime_location": _edge(
         "presence.expected_daytime_location",
         SINGLE_EDGE,
-        "place",
         sensitivity="private",
-        description="Place where a person is expected to be during the daytime.",
-        subject_types=("person",),
+        description="Relation from an entity to another entity representing its expected daytime location.",
+        examples=("person:self -> place:home", "person:self -> organization:office"),
     ),
     "travel.status": _spec(
         "travel.status",
@@ -438,77 +420,66 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         description="Current or scheduled travel status for a person.",
         values=("not_traveling", "planned", "traveling"),
         normalize=_norm_travel_status,
-        subject_types=("person",),
     ),
     "healthcare.primary_care_doctor": _edge(
         "healthcare.primary_care_doctor",
         SINGLE_EDGE,
-        "person",
         sensitivity="private",
-        description="A person's primary care doctor.",
+        description="Relation from a patient entity to its primary care provider entity.",
     ),
     "healthcare.pediatrician": _edge(
         "healthcare.pediatrician",
         SINGLE_EDGE,
-        "person",
         sensitivity="private",
-        description="A child's pediatrician or primary child healthcare provider.",
+        description="Relation from a child or patient entity to its pediatrician entity.",
     ),
     "healthcare.dentist": _edge(
         "healthcare.dentist",
         SINGLE_EDGE,
-        "person",
         sensitivity="private",
-        description="A person's dentist or primary dental care provider.",
+        description="Relation from a patient entity to its dentist entity.",
     ),
     "healthcare.pharmacy": _edge(
         "healthcare.pharmacy",
         SINGLE_EDGE,
-        "place",
         sensitivity="private",
-        description="A person's preferred pharmacy.",
+        description="Relation from an entity to its preferred pharmacy entity.",
     ),
     "family.spouse": _edge(
         "family.spouse",
         SINGLE_EDGE,
-        "person",
-        description="Spouse or partner relationship for a person.",
+        description="Spouse or partner relation between entities.",
         inverse_predicate="family.spouse",
         auto_inverse=True,
     ),
     "family.parent": _edge(
         "family.parent",
         MULTI_EDGE,
-        "person",
-        description="Parent relationship from a person to one of their parents.",
+        description="Parent relation from an entity to one of its parents.",
         inverse_predicate="family.child",
         auto_inverse=True,
     ),
     "family.child": _edge(
         "family.child",
         MULTI_EDGE,
-        "person",
-        description="Child relationship from a person to one of their children.",
+        description="Child relation from an entity to one of its children.",
         inverse_predicate="family.parent",
         auto_inverse=True,
     ),
     "relationship.friend": _edge(
         "relationship.friend",
         MULTI_EDGE,
-        "person",
-        description="Friend relationship between people.",
+        description="Friend relation between entities.",
     ),
     "relationship.coworker": _edge(
         "relationship.coworker",
         MULTI_EDGE,
-        "person",
-        description="Coworker or colleague relationship between people.",
+        description="Coworker or colleague relation between entities.",
     ),
     "relationship.neighbor": _edge(
         "relationship.neighbor",
         MULTI_EDGE,
-        "person",
-        description="Neighbor relationship between people.",
+        description="Neighbor relation between entities.",
     ),
     "preferences.temperature_unit": _spec(
         "preferences.temperature_unit",
@@ -518,7 +489,6 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         description="Preferred temperature unit for weather and temperature answers.",
         values=("celsius", "fahrenheit"),
         normalize=_norm_temp_unit,
-        subject_types=("person",),
     ),
     "preferences.language": _spec(
         "preferences.language",
@@ -527,7 +497,6 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         "normal",
         description="Preferred assistant or communication language.",
         normalize=_norm_language,
-        subject_types=("person",),
     ),
     "preferences.distance_unit": _spec(
         "preferences.distance_unit",
@@ -537,7 +506,6 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         description="Preferred distance unit for routes and distance answers.",
         values=("miles", "kilometers"),
         normalize=_norm_distance_unit,
-        subject_types=("person",),
     ),
     "preferences.weight_unit": _spec(
         "preferences.weight_unit",
@@ -547,7 +515,6 @@ CURATED_PREDICATES: dict[str, PredicateSpec] = {
         description="Preferred weight unit for health, shopping, and measurements.",
         values=("pounds", "kilograms"),
         normalize=_norm_weight_unit,
-        subject_types=("person",),
     ),
 }
 

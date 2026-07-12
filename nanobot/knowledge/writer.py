@@ -1,9 +1,9 @@
-"""Knowledge item write path: resolve → normalize/classify → policy → store.
+"""Knowledge item write path: validate endpoints → normalize → policy → store.
 
-This is the explicit-write upper entry (brief §7–9). The LLM supplies only
-``subject`` / ``key`` / ``value``; everything else (entity ids, canonical
-predicate, value normalization, value_type, sensitivity, namespace) is derived
-server-side.
+This is the explicit-write upper entry (brief §7–9). Agent-facing callers resolve
+graph declarations before reaching this layer. The writer accepts entity ids
+(plus the reserved ``self`` ref), then derives canonical predicate, value
+normalization, sensitivity, and namespace server-side.
 """
 
 from __future__ import annotations
@@ -13,7 +13,7 @@ from typing import Any
 
 from nanobot.knowledge.models import DEFAULT_USER, KnowledgeItem
 from nanobot.knowledge.pending import PendingItem, PendingStore
-from nanobot.knowledge.policy import classify_sensitivity, decide
+from nanobot.knowledge.policy import decide
 from nanobot.knowledge.predicates import (
     SINGLE_EDGE,
     SINGLE_PROPERTY,
@@ -24,17 +24,7 @@ from nanobot.knowledge.resolver import EntityResolver
 from nanobot.knowledge.store import KnowledgeStore
 from nanobot.knowledge.temporal import TemporalOverride
 
-ENTITY_COMPOUND_PREFIXES = frozenset({
-    "family.child",
-    "family.parent",
-    "family.spouse",
-    "relationship.friend",
-    "relationship.coworker",
-    "relationship.neighbor",
-    "work.organization",
-    "healthcare.pediatrician",
-    "healthcare.dentist",
-})
+_SELF_REFS = {"self", "me", "myself", "我", "本人"}
 
 
 @dataclass
@@ -52,7 +42,9 @@ class WriteResult:
 class KnowledgeWriter:
     """Turn a normalized property/relation write into a stored knowledge item."""
 
-    def __init__(self, store: KnowledgeStore, *, pending: PendingStore | None = None) -> None:
+    def __init__(
+        self, store: KnowledgeStore, *, pending: PendingStore | None = None
+    ) -> None:
         self._store = store
         self._resolver = EntityResolver(store)
         self._pending = pending or PendingStore()
@@ -62,44 +54,12 @@ class KnowledgeWriter:
         """Underlying store used by this writer."""
         return self._store
 
-    @staticmethod
-    def _expected_subject_type(spec: PredicateSpec | None) -> str | None:
-        if spec is not None and len(spec.subject_types) == 1:
-            return spec.subject_types[0]
-        return None
-
-    def _validate_subject_type(
-        self, subject_id: str, predicate: str, spec: PredicateSpec | None
-    ) -> WriteResult | None:
-        if spec is None or not spec.subject_types:
-            return None
-        entity = self._store.get_entity(subject_id)
-        if entity is not None and entity.entity_type in spec.subject_types:
-            return None
-        got = entity.entity_type if entity is not None else "missing"
-        return WriteResult(
-            status="needs_clarification",
-            predicate=predicate,
-            message=(
-                f"{predicate} expects subject type {spec.subject_types}, "
-                f"got {got}"
-            ),
-        )
-
-    def _validate_object_type(
-        self, object_id: str, predicate: str, spec: PredicateSpec
-    ) -> WriteResult | None:
-        if spec.object_type is None:
-            return None
-        entity = self._store.get_entity(object_id)
-        if entity is not None and entity.entity_type == spec.object_type:
-            return None
-        got = entity.entity_type if entity is not None else "missing"
-        return WriteResult(
-            status="needs_clarification",
-            predicate=predicate,
-            message=f"{predicate} expects object type {spec.object_type}, got {got}",
-        )
+    def _resolve_endpoint(self, value: object, *, request_user_id: str) -> str | None:
+        """Resolve only explicit ids or the reserved self ref for a write."""
+        text = str(value or "").strip()
+        if text.lower() in _SELF_REFS:
+            return self._resolver.resolve_self(request_user_id, create=True)
+        return text if text and self._store.get_entity(text) is not None else None
 
     def _apply_profile_to_entity(
         self,
@@ -198,7 +158,6 @@ class KnowledgeWriter:
         request_user_id: str = DEFAULT_USER,
         source_turn_id: str | None = None,
         source_item_id: str | None = None,
-        allow_learned_predicate: bool = True,
     ) -> WriteResult:
         prepared = self._prepare_item(
             subject=subject,
@@ -207,7 +166,6 @@ class KnowledgeWriter:
             request_user_id=request_user_id,
             source_turn_id=source_turn_id,
             source_item_id=source_item_id,
-            allow_learned_predicate=allow_learned_predicate,
         )
         if isinstance(prepared, WriteResult):
             return prepared
@@ -222,6 +180,7 @@ class KnowledgeWriter:
             pending_id = self._put_pending(item, request_user_id=request_user_id)
             return WriteResult(
                 status="needs_confirmation",
+                item=item,
                 pending_id=pending_id,
                 predicate=item.predicate,
                 value=item.value,
@@ -261,7 +220,6 @@ class KnowledgeWriter:
         request_user_id: str = DEFAULT_USER,
         source_turn_id: str | None = None,
         source_item_id: str | None = None,
-        allow_learned_predicate: bool = False,
     ) -> WriteResult:
         """Write one bounded temporal property/relation using shared validation."""
         prepared = self._prepare_item(
@@ -271,7 +229,6 @@ class KnowledgeWriter:
             request_user_id=request_user_id,
             source_turn_id=source_turn_id,
             source_item_id=source_item_id,
-            allow_learned_predicate=allow_learned_predicate,
         )
         if isinstance(prepared, WriteResult):
             return prepared
@@ -323,6 +280,7 @@ class KnowledgeWriter:
             )
             return WriteResult(
                 status="needs_confirmation",
+                item=item,
                 pending_id=pending_id,
                 predicate=item.predicate,
                 value=item.value,
@@ -330,20 +288,20 @@ class KnowledgeWriter:
 
         try:
             candidate = TemporalOverride(
-                    id=override_id or "",
-                    subject_entity_id=item.subject_entity_id,
-                    predicate=item.predicate,
-                    kind="relation" if item.object_entity_id else "property",
-                    value=item.value,
-                    object_entity_id=item.object_entity_id,
-                    effective_from=effective_from or "",
-                    effective_to=effective_to,
-                    sensitivity=item.sensitivity,
-                    namespace_id=item.namespace_id,
-                    owner_user_id=item.owner_user_id,
-                    source_turn_id=item.source_turn_id,
-                    source_item_id=item.source_item_id,
-                )
+                id=override_id or "",
+                subject_entity_id=item.subject_entity_id,
+                predicate=item.predicate,
+                kind="relation" if item.object_entity_id else "property",
+                value=item.value,
+                object_entity_id=item.object_entity_id,
+                effective_from=effective_from or "",
+                effective_to=effective_to,
+                sensitivity=item.sensitivity,
+                namespace_id=item.namespace_id,
+                owner_user_id=item.owner_user_id,
+                source_turn_id=item.source_turn_id,
+                source_item_id=item.source_item_id,
+            )
             if replaces_override_id:
                 override, mutation = self._store.replace_temporal_override(
                     replaces_override_id,
@@ -415,82 +373,58 @@ class KnowledgeWriter:
         request_user_id: str,
         source_turn_id: str | None,
         source_item_id: str | None,
-        allow_learned_predicate: bool,
     ) -> tuple[KnowledgeItem, PredicateSpec | None] | WriteResult:
         """Resolve and normalize a candidate without choosing its storage layer."""
         predicate, spec = self._store.resolve_predicate(key)
         namespace = namespace_for(predicate, request_user_id)
-        subject_id = self._resolver.resolve(
-            subject,
-            request_user_id=request_user_id,
-            expected_type=self._expected_subject_type(spec),
-        )
+        subject_id = self._resolve_endpoint(subject, request_user_id=request_user_id)
         if subject_id is None:
             return WriteResult(
-                status="needs_clarification", predicate=predicate,
-                message=f"could not resolve subject {subject!r} for {predicate}",
+                status="needs_clarification",
+                predicate=predicate,
+                message=(
+                    f"write subject {subject!r} must be an entity_id, a resolved graph ref, "
+                    "or the reserved self ref"
+                ),
             )
-        subject_error = self._validate_subject_type(subject_id, predicate, spec)
-        if subject_error is not None:
-            return subject_error
 
         object_id: str | None = None
         if spec is not None and spec.value_type == "entity_ref":
-            # Edge write: the value names the target entity, so resolve/create it.
-            object_id = self._resolver.resolve(
-                str(value), request_user_id=request_user_id, expected_type=spec.object_type
-            )
+            object_id = self._resolve_endpoint(value, request_user_id=request_user_id)
             if object_id is None:
                 return WriteResult(
-                    status="needs_clarification", predicate=predicate,
-                    message=f"could not resolve object {value!r} for {predicate}",
+                    status="needs_clarification",
+                    predicate=predicate,
+                    message=(
+                        f"write object {value!r} must be an entity_id, a resolved graph ref, "
+                        "or the reserved self ref"
+                    ),
                 )
-            object_error = self._validate_object_type(object_id, predicate, spec)
-            if object_error is not None:
-                return object_error
             store_value, value_type, sensitivity = None, "entity_ref", spec.sensitivity
         elif spec is not None:
             # Curated property: normalize + validate against the spec.
             canonical = spec.normalize(str(value))
             if canonical is None or (spec.values and canonical not in spec.values):
                 return WriteResult(
-                    status="needs_clarification", predicate=predicate, value=value,
+                    status="needs_clarification",
+                    predicate=predicate,
+                    value=value,
                     message=f"could not interpret {value!r} for {predicate}",
                 )
-            store_value, value_type, sensitivity = canonical, spec.value_type, spec.sensitivity
+            store_value, value_type, sensitivity = (
+                canonical,
+                spec.value_type,
+                spec.sensitivity,
+            )
         else:
-            if not allow_learned_predicate:
-                return WriteResult(
-                    status="needs_clarification",
-                    predicate=predicate,
-                    value=value,
-                    message=(
-                        f"predicate {predicate!r} is not registered; declare it "
-                        "in graph predicates[] before using it"
-                    ),
-                )
-            if any(
-                predicate.startswith(f"{prefix}.")
-                for prefix in ENTITY_COMPOUND_PREFIXES
-            ):
-                return WriteResult(
-                    status="needs_clarification",
-                    predicate=predicate,
-                    value=value,
-                    message=(
-                        f"{predicate} looks like a compound entity key; write "
-                        "the relationship edge plus profile properties on the target entity"
-                    ),
-                )
-            # Learned property: keep the value, classify sensitivity conservatively.
-            store_value, value_type = value, "string"
-            sensitivity = classify_sensitivity(predicate, value)
-            self._store.ensure_learned_predicate(
-                predicate,
-                owner_user_id=request_user_id,
-                value_type=value_type,
-                default_sensitivity=sensitivity,
-                source_turn_id=source_turn_id,
+            return WriteResult(
+                status="needs_clarification",
+                predicate=predicate,
+                value=value,
+                message=(
+                    f"predicate {predicate!r} is not registered; declare it "
+                    "with a description in graph predicates[] before using it"
+                ),
             )
 
         return (
@@ -550,20 +484,20 @@ class KnowledgeWriter:
         if candidate.effective_to:
             try:
                 pending_override = TemporalOverride(
-                        id=candidate.override_id or "",
-                        subject_entity_id=candidate.subject_entity_id,
-                        predicate=candidate.predicate,
-                        kind="relation" if candidate.object_entity_id else "property",
-                        value=candidate.value,
-                        object_entity_id=candidate.object_entity_id,
-                        effective_from=candidate.effective_from or "",
-                        effective_to=candidate.effective_to,
-                        sensitivity=candidate.sensitivity,
-                        namespace_id=candidate.namespace_id,
-                        owner_user_id=candidate.owner_user_id,
-                        source_turn_id=candidate.source_turn_id,
-                        source_item_id=candidate.source_item_id,
-                    )
+                    id=candidate.override_id or "",
+                    subject_entity_id=candidate.subject_entity_id,
+                    predicate=candidate.predicate,
+                    kind="relation" if candidate.object_entity_id else "property",
+                    value=candidate.value,
+                    object_entity_id=candidate.object_entity_id,
+                    effective_from=candidate.effective_from or "",
+                    effective_to=candidate.effective_to,
+                    sensitivity=candidate.sensitivity,
+                    namespace_id=candidate.namespace_id,
+                    owner_user_id=candidate.owner_user_id,
+                    source_turn_id=candidate.source_turn_id,
+                    source_item_id=candidate.source_item_id,
+                )
                 if candidate.replaces_override_id:
                     override, _ = self._store.replace_temporal_override(
                         candidate.replaces_override_id,
@@ -589,11 +523,16 @@ class KnowledgeWriter:
             )
         item = self._store.upsert_item(
             KnowledgeItem(
-                subject_entity_id=candidate.subject_entity_id, predicate=candidate.predicate,
-                value=candidate.value, value_type=candidate.value_type,
-                object_entity_id=candidate.object_entity_id, sensitivity=candidate.sensitivity,
-                namespace_id=candidate.namespace_id, owner_user_id=candidate.owner_user_id,
-                source_turn_id=candidate.source_turn_id, source_item_id=candidate.source_item_id,
+                subject_entity_id=candidate.subject_entity_id,
+                predicate=candidate.predicate,
+                value=candidate.value,
+                value_type=candidate.value_type,
+                object_entity_id=candidate.object_entity_id,
+                sensitivity=candidate.sensitivity,
+                namespace_id=candidate.namespace_id,
+                owner_user_id=candidate.owner_user_id,
+                source_turn_id=candidate.source_turn_id,
+                source_item_id=candidate.source_item_id,
             )
         )
         _, spec = self._store.resolve_predicate(
@@ -608,5 +547,8 @@ class KnowledgeWriter:
             source_item_id=candidate.source_item_id,
         )
         return WriteResult(
-            status="written", item=item, predicate=candidate.predicate, value=candidate.value
+            status="written",
+            item=item,
+            predicate=candidate.predicate,
+            value=candidate.value,
         )

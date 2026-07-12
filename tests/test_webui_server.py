@@ -465,6 +465,7 @@ def test_load_knowledge_payload_does_not_create_missing_database(
         "temporal_active": 0,
         "temporal_scheduled": 0,
         "temporal_expired": 0,
+        "entity_types": 0,
         "predicates": 0,
         "changes": 0,
     }

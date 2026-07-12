@@ -11,9 +11,6 @@ from uuid import uuid4
 DEFAULT_USER = "default"
 DEFAULT_NAMESPACE = "household:default"
 
-# Entity types V1 recognizes (brief §3).
-ENTITY_TYPES = ("person", "place", "organization", "custom")
-
 # KnowledgeItem status lifecycle.
 STATUS_ACTIVE = "active"
 STATUS_SUPERSEDED = "superseded"
@@ -47,7 +44,7 @@ def new_change_id() -> str:
 
 @dataclass
 class Entity:
-    """A stable node in the graph — a person, place, organization, or custom entity.
+    """A stable typed node in the graph.
 
     Knowledge items hang off entities (as subject or object). The id is generated and
     opaque (e.g. ``person:ab12…``); human labels like "dad" / "妈妈" / "home"
@@ -55,7 +52,7 @@ class Entity:
     """
 
     id: str
-    entity_type: str  # person | place | organization | custom
+    entity_type: str
     canonical_name: str = ""  # display name, e.g. "Example Parent", "Home"
     aliases: list[str] = field(default_factory=list)  # match keys: ["dad", "爸爸"]
     description: str = ""
@@ -107,7 +104,9 @@ class KnowledgeItem:
     # Literal value for a PROPERTY item ("Example City", "fahrenheit", a list).
     # Left None for a relation item (the payload is the object instead).
     value: Any = None
-    value_type: str = "string"  # string | number | address | date | entity_ref | json | ...
+    value_type: str = (
+        "string"  # string | number | address | date | entity_ref | json | ...
+    )
     # For a RELATION item, the target entity the subject points to (e.g. place:abc123).
     # None means this is a property item.
     object_entity_id: str | None = None
@@ -147,13 +146,28 @@ class KnowledgeItem:
 
 
 @dataclass
+class EntityTypeRecord:
+    """A curated or learned entity type registry row."""
+
+    entity_type: str
+    namespace_id: str = DEFAULT_NAMESPACE
+    tier: str = "curated"  # curated | learned
+    owner_user_id: str | None = DEFAULT_USER
+    description: str = ""
+    aliases: list[str] = field(default_factory=list)
+    status: str = "active"  # active | archived | deprecated
+    source_turn_id: str | None = None
+    source_item_id: str | None = None
+    created_at: str = ""
+
+
+@dataclass
 class PredicateRecord:
     """A predicate registry row.
 
     Curated predicates are seeded from code into SQLite so tools can expose the
     current inventory to the model. Learned predicates are registered when the
-    user writes a clear item with a non-curated key; V1 learned predicates are
-    literal properties only.
+    Agent explicitly declares a new semantic key before first use.
     """
 
     predicate: str
@@ -163,11 +177,10 @@ class PredicateRecord:
     value_type: str = "string"
     cardinality: str = "single_property"
     default_sensitivity: str = "normal"
-    object_type: str | None = None
-    subject_types: list[str] = field(default_factory=list)
     values: list[str] = field(default_factory=list)
     aliases: list[str] = field(default_factory=list)
     description: str = ""
+    examples: list[str] = field(default_factory=list)
     inverse_predicate: str | None = None
     auto_inverse: bool = False
     created_at: str = ""

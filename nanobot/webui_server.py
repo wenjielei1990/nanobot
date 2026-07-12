@@ -213,7 +213,9 @@ def _serialize_knowledge_entity(entity) -> dict[str, object]:
     }
 
 
-def _serialize_knowledge_property(item, entity_by_id: dict[str, object]) -> dict[str, object]:
+def _serialize_knowledge_property(
+    item, entity_by_id: dict[str, object]
+) -> dict[str, object]:
     """Render a current entity property with ids and human labels separated."""
     subject = entity_by_id.get(item.subject_entity_id)
     subject_label = getattr(subject, "canonical_name", "") if subject else ""
@@ -243,10 +245,14 @@ def _serialize_knowledge_property(item, entity_by_id: dict[str, object]) -> dict
     }
 
 
-def _serialize_knowledge_relation(item, entity_by_id: dict[str, object]) -> dict[str, object]:
+def _serialize_knowledge_relation(
+    item, entity_by_id: dict[str, object]
+) -> dict[str, object]:
     """Render a current relation edge with ids and human labels separated."""
     subject = entity_by_id.get(item.subject_entity_id)
-    object_entity = entity_by_id.get(item.object_entity_id) if item.object_entity_id else None
+    object_entity = (
+        entity_by_id.get(item.object_entity_id) if item.object_entity_id else None
+    )
     subject_label = getattr(subject, "canonical_name", "") if subject else ""
     object_label = getattr(object_entity, "canonical_name", "") if object_entity else ""
     return {
@@ -308,7 +314,9 @@ def _serialize_temporal_override(
         "slot_key": override.slot_key,
         "value": "[redacted]" if redacted else override.value,
         "object_entity_id": (
-            "[redacted]" if redacted and override.object_entity_id else override.object_entity_id
+            "[redacted]"
+            if redacted and override.object_entity_id
+            else override.object_entity_id
         ),
         "object_label": (
             "[redacted]"
@@ -340,15 +348,30 @@ def _serialize_knowledge_predicate(predicate) -> dict[str, object]:
         "value_type": predicate.value_type,
         "cardinality": predicate.cardinality,
         "default_sensitivity": predicate.default_sensitivity,
-        "object_type": predicate.object_type,
-        "subject_types": list(predicate.subject_types),
         "values": list(predicate.values),
         "aliases": list(predicate.aliases),
         "description": predicate.description,
+        "examples": list(predicate.examples),
         "inverse_predicate": predicate.inverse_predicate,
         "auto_inverse": predicate.auto_inverse,
         "created_at": predicate.created_at,
         "source_turn_id": predicate.source_turn_id,
+    }
+
+
+def _serialize_knowledge_entity_type(entity_type) -> dict[str, object]:
+    """Render an entity type registry row for the local debug UI."""
+    return {
+        "entity_type": entity_type.entity_type,
+        "namespace_id": entity_type.namespace_id,
+        "tier": entity_type.tier,
+        "owner_user_id": entity_type.owner_user_id,
+        "description": entity_type.description,
+        "aliases": list(entity_type.aliases),
+        "status": entity_type.status,
+        "source_turn_id": entity_type.source_turn_id,
+        "source_item_id": entity_type.source_item_id,
+        "created_at": entity_type.created_at,
     }
 
 
@@ -370,7 +393,9 @@ def _knowledge_change_snapshot(snapshot, *, include_sensitive: bool) -> object:
     return redacted
 
 
-def _serialize_knowledge_change(change, *, include_sensitive: bool) -> dict[str, object]:
+def _serialize_knowledge_change(
+    change, *, include_sensitive: bool
+) -> dict[str, object]:
     """Render one append-only knowledge change row for the local debug UI."""
     return {
         "change_id": change.id,
@@ -412,9 +437,7 @@ def _knowledge_doctor_latest_path(workspace: Path) -> Path:
 
 
 def _knowledge_doctor_report_path(workspace: Path, generated_at: str) -> Path:
-    safe_timestamp = (
-        generated_at.replace(":", "").replace("+", "-").replace(".", "-")
-    )
+    safe_timestamp = generated_at.replace(":", "").replace("+", "-").replace(".", "-")
     return _knowledge_doctor_dir(workspace) / "reports" / f"{safe_timestamp}.json"
 
 
@@ -565,6 +588,7 @@ def load_knowledge_payload(
             "relations": [],
             "entity_cards": [],
             "temporal_overrides": [],
+            "entity_types": [],
             "predicates": [],
             "changes": [],
             "counts": {
@@ -576,6 +600,7 @@ def load_knowledge_payload(
                 "temporal_active": 0,
                 "temporal_scheduled": 0,
                 "temporal_expired": 0,
+                "entity_types": 0,
                 "predicates": 0,
                 "changes": 0,
             },
@@ -597,6 +622,7 @@ def load_knowledge_payload(
             "relations": [],
             "entity_cards": [],
             "temporal_overrides": [],
+            "entity_types": [],
             "predicates": [],
             "changes": [],
             "counts": {
@@ -608,6 +634,7 @@ def load_knowledge_payload(
                 "temporal_active": 0,
                 "temporal_scheduled": 0,
                 "temporal_expired": 0,
+                "entity_types": 0,
                 "predicates": 0,
                 "changes": 0,
             },
@@ -672,6 +699,11 @@ def load_knowledge_payload(
             include_learned=True,
             limit=max(limit, 1),
         )
+        entity_types = store.list_entity_types(
+            include_learned=True,
+            include_deprecated=True,
+            limit=max(limit, 1),
+        )
         changes = store.list_changes(limit=max(limit, 1))
         return {
             "enabled": True,
@@ -681,18 +713,19 @@ def load_knowledge_payload(
             "include_sensitive": include_sensitive,
             "entities": [_serialize_knowledge_entity(entity) for entity in entities],
             "properties": [
-                _serialize_knowledge_property(item, entity_by_id)
-                for item in properties
+                _serialize_knowledge_property(item, entity_by_id) for item in properties
             ],
             "relations": [
-                _serialize_knowledge_relation(item, entity_by_id)
-                for item in relations
+                _serialize_knowledge_relation(item, entity_by_id) for item in relations
             ],
             "entity_cards": [card.to_dict() for card in entity_cards],
             "temporal_overrides": temporal_rows,
+            "entity_types": [
+                _serialize_knowledge_entity_type(entity_type)
+                for entity_type in entity_types
+            ],
             "predicates": [
-                _serialize_knowledge_predicate(predicate)
-                for predicate in predicates
+                _serialize_knowledge_predicate(predicate) for predicate in predicates
             ],
             "changes": [
                 _serialize_knowledge_change(
@@ -716,6 +749,7 @@ def load_knowledge_payload(
                 "temporal_expired": sum(
                     row["temporal_status"] == "expired" for row in temporal_rows
                 ),
+                "entity_types": len(entity_types),
                 "predicates": len(predicates),
                 "changes": len(changes),
             },
@@ -744,7 +778,9 @@ def _source_item_preview(source_item) -> str:
         return _short_preview(source_item.content)
     if source_item.content is None:
         return ""
-    return _short_preview(json.dumps(_json_safe(source_item.content), ensure_ascii=False))
+    return _short_preview(
+        json.dumps(_json_safe(source_item.content), ensure_ascii=False)
+    )
 
 
 def _serialize_memory_session(session) -> dict[str, object]:
@@ -761,7 +797,9 @@ def _serialize_memory_session(session) -> dict[str, object]:
     }
 
 
-def _serialize_source_item(source_item, session_by_id: dict[str, object]) -> dict[str, object]:
+def _serialize_source_item(
+    source_item, session_by_id: dict[str, object]
+) -> dict[str, object]:
     """Render a source turn row for the local debug UI."""
     session = session_by_id.get(source_item.session_id or "")
     session_key = getattr(session, "name", None) or source_item.session_id
@@ -953,8 +991,18 @@ def _safe_knowledge_item_write(
         "predicate": predicate,
         "source_item_id": source_item_id,
     }
-    for field in ("predicate_source", "sensitivity", "item_id", "subject_entity_id", "object_entity_id"):
-        value = entry.get(field) if field != "predicate_source" else input_payload.get(field)
+    for field in (
+        "predicate_source",
+        "sensitivity",
+        "item_id",
+        "subject_entity_id",
+        "object_entity_id",
+    ):
+        value = (
+            entry.get(field)
+            if field != "predicate_source"
+            else input_payload.get(field)
+        )
         if isinstance(value, str) and value:
             result[field] = value
     return result
@@ -1019,7 +1067,9 @@ def _related_knowledge_writes(target_turns: list[object]) -> list[dict[str, obje
                     {
                         "tool": tool_name,
                         "operation": "result",
-                        "kind": "graph" if tool_name == "remember_graph" else "confirmation",
+                        "kind": "graph"
+                        if tool_name == "remember_graph"
+                        else "confirmation",
                         "status": "unparseable_result",
                         "source_item_id": source_item_id,
                     }
@@ -1107,10 +1157,14 @@ def _serialize_compression_run(summary: dict[str, object], trace) -> dict[str, o
         if isinstance(turn, dict)
     ]
     produced_texts = [
-        text for text in (_compression_item_text(item) for item in produced_items) if text
+        text
+        for text in (_compression_item_text(item) for item in produced_items)
+        if text
     ]
     filtered_texts = [
-        text for text in (_compression_item_text(item) for item in filtered_items) if text
+        text
+        for text in (_compression_item_text(item) for item in filtered_items)
+        if text
     ]
     target_source_ids = [
         str(turn.get("source_item_id"))
@@ -1862,7 +1916,9 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Invalid JSON body"})
             return None
         if not isinstance(payload, dict):
-            self._send_json(HTTPStatus.BAD_REQUEST, {"error": "JSON body must be an object"})
+            self._send_json(
+                HTTPStatus.BAD_REQUEST, {"error": "JSON body must be an object"}
+            )
             return None
         return payload
 
@@ -1871,7 +1927,9 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
         if payload is None:
             return
         try:
-            result = hard_delete_knowledge_entity_payload(str(payload.get("entity_id", "")))
+            result = hard_delete_knowledge_entity_payload(
+                str(payload.get("entity_id", ""))
+            )
         except ValueError as exc:
             self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
             return
@@ -2026,10 +2084,9 @@ class DebugWebUiHandler(SimpleHTTPRequestHandler):
             return
         if parsed.path == "/debug/knowledge":
             query = parse_qs(parsed.query)
-            include_sensitive = (
-                (query.get("include_sensitive") or ["false"])[0].strip().lower()
-                in {"1", "true", "yes"}
-            )
+            include_sensitive = (query.get("include_sensitive") or ["false"])[
+                0
+            ].strip().lower() in {"1", "true", "yes"}
             self._send_json(
                 HTTPStatus.OK,
                 load_knowledge_payload(include_sensitive=include_sensitive),

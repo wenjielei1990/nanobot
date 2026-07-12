@@ -73,8 +73,8 @@ def predicate_aliases_by_canonical() -> dict[str, list[str]]:
 def predicate_spec_from_record(record: PredicateRecord) -> PredicateSpec:
     """Build a runtime spec from a registry row.
 
-    Curated predicates keep their Python normalizers. Learned V1 predicates use
-    lightweight literal normalization and cannot create arbitrary relation items.
+    Curated predicates keep their Python normalizers. Learned predicates use
+    lightweight normalization based on their declared value shape.
     """
     curated = CURATED_PREDICATES.get(record.predicate)
     if curated is not None:
@@ -90,10 +90,9 @@ def predicate_spec_from_record(record: PredicateRecord) -> PredicateSpec:
         cardinality=record.cardinality,
         sensitivity=record.default_sensitivity,
         description=record.description,
+        examples=tuple(record.examples),
         values=tuple(record.values) if record.values else None,
         normalize=normalize,
-        object_type=record.object_type,
-        subject_types=tuple(record.subject_types),
         inverse_predicate=record.inverse_predicate,
         auto_inverse=record.auto_inverse,
     )

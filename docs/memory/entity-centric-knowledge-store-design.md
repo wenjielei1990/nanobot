@@ -3,6 +3,7 @@
 状态：草案  
 日期：2026-07-08  
 背景文档：`docs/memory/personal-knowledge-store-v1-brief.md`
+Entity type/predicate 解耦规则：`docs/memory/flexible-entity-types-design.md`
 
 ---
 
@@ -275,22 +276,37 @@ V1 可以只保留两张简单注册表。
 
 ```text
 entity_type_registry
-  name TEXT PRIMARY KEY
+  name TEXT
+  namespace_id TEXT
   description TEXT
+  aliases JSON
   tier TEXT              # curated | learned
+  owner_user_id TEXT
+  status TEXT            # active | archived | deprecated
+
+  PRIMARY KEY (name, namespace_id)
 ```
 
 示例：
 
 ```text
 person        A human individual, including users, family members, friends, and providers.
+animal        A pet or other animal.
 place         A physical location such as home, office, clinic, or store.
 organization  A company, school, clinic group, or other institution.
+vehicle       A motor vehicle owned, leased, or regularly used by a person.
 ```
 
 如果现有 entity type 不合适，LLM 可以创建 learned entity type，但必须写入
-`entity_type_registry`，并提供短 description。不要把不确定的东西都塞进一个
-`custom` 桶里；`custom` 会让后续搜索和更新失去语义。
+`entity_type_registry`，并提供短 description。`concept/event/project/work/product` 等暂不
+预置；需要时先作为 learned type，后续根据真实使用统计决定是否晋升 curated。
+
+V1 learned type 与 entity 一样写入 `household:default`。不使用 `object` 作为 entity type，
+避免和 relation 的 `object_entity_id/object_ref` 术语冲突；实物场景使用
+`physical_object` 或更具体的 learned type。
+
+不提供 active `custom` fallback。Agent 能给出清晰类别时创建 learned type；无法给出有意义
+类别时 clarification。已有 `custom:*` entity 只做 legacy read compatibility，不允许继续创建。
 
 #### Predicate Registry
 
@@ -302,26 +318,32 @@ V1 同样保持极简：
 ```text
 predicate_registry
   name TEXT PRIMARY KEY
-  kind TEXT              # property | relation
+  value_type TEXT        # string | number | date | entity_ref | ...
+  cardinality TEXT       # single_property | multi_literal | single_edge | multi_edge
   description TEXT
+  examples JSON
+  aliases JSON
   sensitivity TEXT       # public | normal | private | secret
   tier TEXT              # curated | learned
+  values JSON
+  inverse_predicate TEXT
+  auto_inverse BOOLEAN
 ```
 
 示例：
 
 ```text
-profile.birth_date       property  private  curated  A person's full birth date, YYYY-MM-DD.
-profile.gender           property  normal   curated  A person's gender marker when explicitly stated.
-contact.phone            property  private  curated  A phone number for a person, place, or organization.
-address.city             property  normal   curated  City component of a place address.
-family.child             relation  normal   curated  Relation from a person to one of their children.
-healthcare.pediatrician  relation  private  curated  Relation from a child/person to their pediatrician.
+profile.birth_date       date        single_property  private  A full birth date, YYYY-MM-DD.
+contact.phone            phone       multi_literal    private  A phone number associated with an entity.
+address.city             address     single_property  normal   City component of an entity's address.
+family.child             entity_ref  multi_edge       normal   Relation from a parent entity to a child.
+residence.place          entity_ref  single_edge      private  Relation from a resident entity to where it lives.
 ```
 
-这两张表主要负责减少命名漂移。`sensitivity` 值必须统一，因为它会影响确认、
-prompt 注入和 debug 脱敏策略。更强的校验字段，例如 value type、subject/object
-type、inverse relation，可以后续再加，或者暂时保留在代码里的 curated definitions 中。
+这两张表主要负责减少命名漂移。Predicate registry 不保存 `subject_types/object_type`，
+也不维护 predicate/entity type compatibility matrix。`value_type/cardinality/sensitivity`
+属于 Backend 结构约束；典型 subject/object 只写在 description/examples 中，供 LLM 理解，
+不作为 type gate。
 
 ---
 
@@ -339,8 +361,8 @@ LLM 写入或更新 entity property 前，应该先看 `predicate_registry`。
 
 1. 如果 registry 里已有合适字段，优先复用。
 2. 如果只有近义词，复用已有 canonical key，不新造。
-3. 如果确实没有合适字段，创建一个新的 learned predicate row，并写一个短 description
-   和 sensitivity。
+3. 如果确实没有合适字段，声明新的 learned predicate，并提供 description、sensitivity，
+   必要时提供 examples。
 
 例子：
 
@@ -350,10 +372,11 @@ registry 已有：profile.birth_date
 => 使用 profile.birth_date，不创建 birthday / dob
 ```
 
-### 5.2 类型模板
+### 5.2 常用字段示例
 
-每种 entity type 有一组常用字段模板。模板可以从
-`entity_type_registry + predicate_registry` 组合生成，也可以先写在代码里。
+Tool description 可以给常见 entity type 展示一组高频 predicate 示例，帮助 LLM 选择。
+这些示例不是白名单，也不由 Backend 组合成 type/predicate matrix；任何 entity type 都可以
+使用语义合适、结构匹配的 predicate。
 
 `person` 常用字段：
 
@@ -525,8 +548,10 @@ server 负责：
 
 1. resolve `entities[]` 中的 refs。
 2. canonicalize property key。
-3. 对照 `entity_type_registry` 和 `predicate_registry` 做轻量校验。
-4. 如果 patch 声明 learned entity type / learned predicate，先写 registry。
+3. 对照 `entity_type_registry` 校验声明 type；对照 `predicate_registry` 校验
+   value_type/cardinality/sensitivity，不校验 entity type compatibility。
+4. 暂存 patch 声明的 learned entity type / learned predicate，只在成功 entity/write 实际
+   使用后落 registry。
 5. 敏感字段走 confirmation。
 6. 根据 `set` / `delete` 追加 `knowledge_changes`。
 7. 更新 `properties_json` / `relations` / notes / narrative links current view。
@@ -535,8 +560,9 @@ server 负责：
 
 ## 7. Entity Resolution
 
-LLM 可以在 patch 里使用自然名字，但最终 `Baby Example -> person:...` 必须由后端 resolver
-决定。这个逻辑可以复用现有 `nanobot/knowledge/resolver.py` 的思路。
+自然名字只用于 `entities[]` declaration 和读路径搜索。`set/delete` 的 subject/object 必须是
+已存在 entity ID、本批成功声明的 graph ref，或系统保留的 `self` ref；写路径不能直接用
+自然名字 endpoint。
 
 推荐 patch 结构是 entity declaration first：
 
@@ -562,12 +588,17 @@ Resolver 规则：
 
 1. 如果 entity declaration 带 `entity_id`，后端验证 entity 存在且 type 匹配。
 2. `self` / `me` 解析到当前 `request_user_id` 对应的 person。
-3. `home` / `我家` 解析到 household home place。
-4. 如果有 `name` / `aliases` / `type`，按 canonical name、alias、description 搜索。
-5. 唯一匹配时绑定到已有 entity。
-6. 多个候选时返回 candidates，让 LLM 或用户澄清。
-7. 没有匹配、且 patch 明确是在创建新 entity 时，创建 entity。
-8. 没有匹配、但语义像是在更新已有 entity 时，不盲目创建，返回 clarification。
+3. 如果 declaration 有 `name` / `aliases` / `type`，按 canonical name 和 alias 搜索。
+4. 唯一同类型匹配时绑定到已有 entity。
+5. 同名存在其他类型或同类型多个候选时返回 candidates/clarification。
+6. 没有匹配、且 declaration 明确提供已注册或 staged type 时，创建 entity。
+7. `set/delete` 构建前先生成 ref-to-ID map；任何未命中 endpoint 都拒绝写入。
+8. 不根据 predicate 推断 type，不在 write item 阶段隐式创建 entity。
+
+当前核心实现对第 5 条没有强制创建出口。与 LocationResolver 同一个 follow-up CL 将增加
+用户确认式 `create_new: true`：现实中确有两个同名 entity 时，不论 type 相同或不同，确认后
+都可创建新的稳定 ID；默认复用/clarification/ambiguous 行为保持不变，后续写入使用 ID/ref
+消歧。
 
 这样 LLM 负责提出建模意图，后端负责稳定解析和最终写入。
 

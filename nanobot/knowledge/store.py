@@ -20,6 +20,11 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, Iterator
 
+from nanobot.knowledge.entity_types import (
+    CURATED_ENTITY_TYPES,
+    canonicalize_entity_type_key,
+    normalize_entity_type_key,
+)
 from nanobot.knowledge.models import (
     DEFAULT_NAMESPACE,
     DEFAULT_USER,
@@ -27,6 +32,7 @@ from nanobot.knowledge.models import (
     STATUS_DELETED,
     STATUS_SUPERSEDED,
     Entity,
+    EntityTypeRecord,
     KnowledgeChange,
     KnowledgeItem,
     PredicateRecord,
@@ -83,6 +89,23 @@ CREATE TABLE IF NOT EXISTS knowledge_entities (
 
 CREATE INDEX IF NOT EXISTS ix_entities_namespace_type
   ON knowledge_entities(namespace_id, entity_type, status);
+
+CREATE TABLE IF NOT EXISTS knowledge_entity_types (
+  entity_type TEXT NOT NULL,
+  namespace_id TEXT NOT NULL,
+  tier TEXT NOT NULL,
+  owner_user_id TEXT,
+  description TEXT,
+  aliases TEXT,
+  status TEXT NOT NULL,
+  source_turn_id TEXT,
+  source_item_id TEXT,
+  created_at TEXT,
+  PRIMARY KEY (entity_type, namespace_id)
+);
+
+CREATE INDEX IF NOT EXISTS ix_entity_types_namespace_status
+  ON knowledge_entity_types(namespace_id, status, tier);
 
 CREATE TABLE IF NOT EXISTS knowledge_relations (
   id TEXT PRIMARY KEY,
@@ -154,6 +177,7 @@ CREATE TABLE IF NOT EXISTS knowledge_predicates (
   values_json TEXT,
   aliases TEXT,
   description TEXT,
+  examples_json TEXT,
   inverse_predicate TEXT,
   auto_inverse INTEGER,
   created_at TEXT,
@@ -187,6 +211,11 @@ _ENTITY_COLUMNS = (
     "created_at updated_at"
 ).split()
 
+_ENTITY_TYPE_COLUMNS = (
+    "entity_type namespace_id tier owner_user_id description aliases status "
+    "source_turn_id source_item_id created_at"
+).split()
+
 _RELATION_COLUMNS = (
     "id owner_user_id namespace_id subject_entity_id relation_type slot_key "
     "object_entity_id confidence sensitivity status source_turn_id source_item_id "
@@ -195,8 +224,8 @@ _RELATION_COLUMNS = (
 
 _PREDICATE_COLUMNS = (
     "predicate namespace_id tier owner_user_id value_type cardinality "
-    "default_sensitivity object_type subject_types values_json aliases description "
-    "inverse_predicate auto_inverse created_at source_turn_id"
+    "default_sensitivity values_json aliases description examples_json inverse_predicate "
+    "auto_inverse created_at source_turn_id"
 ).split()
 
 _TEMPORAL_COLUMNS = (
@@ -210,6 +239,7 @@ _CHANGE_COLUMNS = (
     "source_turn_id source_item_id actor_user_id created_at"
 ).split()
 
+
 class KnowledgeStore:
     """Entity-card CRUD with relation edges and append-only change history."""
 
@@ -221,16 +251,26 @@ class KnowledgeStore:
         self._conn.executescript(_SCHEMA)
         self._ensure_schema_columns()
         self._conn.commit()
+        self._seed_curated_entity_types()
+        self._register_legacy_custom_type()
         self._seed_curated_predicates()
 
     def _ensure_schema_columns(self) -> None:
         """Apply forward-only additive columns needed by the current schema."""
-        columns = {
+        change_columns = {
             str(row["name"])
             for row in self._conn.execute("PRAGMA table_info(knowledge_changes)")
         }
-        if "reason" not in columns:
+        if "reason" not in change_columns:
             self._conn.execute("ALTER TABLE knowledge_changes ADD COLUMN reason TEXT")
+        predicate_columns = {
+            str(row["name"])
+            for row in self._conn.execute("PRAGMA table_info(knowledge_predicates)")
+        }
+        if "examples_json" not in predicate_columns:
+            self._conn.execute(
+                "ALTER TABLE knowledge_predicates ADD COLUMN examples_json TEXT"
+            )
 
     @contextmanager
     def _immediate_transaction(self) -> Iterator[None]:
@@ -257,18 +297,181 @@ class KnowledgeStore:
                     value_type=spec.value_type,
                     cardinality=spec.cardinality,
                     default_sensitivity=spec.sensitivity,
-                    object_type=spec.object_type,
-                    subject_types=list(spec.subject_types),
                     values=list(spec.values or []),
                     aliases=aliases.get(predicate, []),
                     description=spec.description,
+                    examples=list(spec.examples),
                     inverse_predicate=spec.inverse_predicate,
                     auto_inverse=spec.auto_inverse,
                 )
             )
 
+    def _seed_curated_entity_types(self) -> None:
+        """Seed the active system entity type catalog without overwriting rows."""
+        for spec in CURATED_ENTITY_TYPES.values():
+            self.register_entity_type(
+                EntityTypeRecord(
+                    entity_type=spec.entity_type,
+                    namespace_id=DEFAULT_NAMESPACE,
+                    tier="curated",
+                    owner_user_id="system",
+                    description=spec.description,
+                    aliases=list(spec.aliases),
+                )
+            )
+
+    def _register_legacy_custom_type(self) -> None:
+        """Keep existing custom entities readable without exposing custom for creation."""
+        row = self._conn.execute(
+            "SELECT 1 FROM knowledge_entities WHERE entity_type = 'custom' LIMIT 1"
+        ).fetchone()
+        if row is None:
+            return
+        self.register_entity_type(
+            EntityTypeRecord(
+                entity_type="custom",
+                namespace_id=DEFAULT_NAMESPACE,
+                tier="learned",
+                owner_user_id="system",
+                description="Deprecated legacy fallback entity type.",
+                status="deprecated",
+            )
+        )
+
     def close(self) -> None:
         self._conn.close()
+
+    # --- entity types ----------------------------------------------------
+
+    def register_entity_type(self, record: EntityTypeRecord) -> EntityTypeRecord:
+        """Insert a type definition once; existing definitions are immutable in V1."""
+        canonical = canonicalize_entity_type_key(record.entity_type)
+        if not canonical:
+            raise ValueError("entity type must be a lowercase snake_case key")
+        existing = self.get_entity_type_record(
+            canonical,
+            namespace_id=record.namespace_id,
+        )
+        if existing is not None:
+            return existing
+        incoming_aliases = {
+            normalize_entity_type_key(alias)
+            for alias in record.aliases
+            if normalize_entity_type_key(alias)
+        }
+        for registered in self.list_entity_types(
+            namespace_id=record.namespace_id,
+            include_learned=True,
+            include_deprecated=False,
+            limit=1000,
+        ):
+            registered_names = {
+                registered.entity_type,
+                *(
+                    normalize_entity_type_key(alias)
+                    for alias in registered.aliases
+                    if normalize_entity_type_key(alias)
+                ),
+            }
+            if canonical in registered_names or incoming_aliases & registered_names:
+                raise ValueError(
+                    f"entity type {canonical!r} or one of its aliases conflicts "
+                    f"with registered type {registered.entity_type!r}"
+                )
+        record.entity_type = canonical
+        record.created_at = record.created_at or utcnow()
+        self._conn.execute(
+            f"INSERT INTO knowledge_entity_types ({','.join(_ENTITY_TYPE_COLUMNS)}) "
+            f"VALUES ({','.join('?' for _ in _ENTITY_TYPE_COLUMNS)})",
+            self._entity_type_row(record),
+        )
+        self._conn.commit()
+        return record
+
+    def get_entity_type_record(
+        self,
+        entity_type: str,
+        *,
+        namespace_id: str = DEFAULT_NAMESPACE,
+    ) -> EntityTypeRecord | None:
+        """Return an exact canonical registry row, including deprecated rows."""
+        canonical = canonicalize_entity_type_key(entity_type)
+        if not canonical:
+            return None
+        row = self._conn.execute(
+            "SELECT * FROM knowledge_entity_types "
+            "WHERE entity_type = ? AND namespace_id = ?",
+            (canonical, namespace_id),
+        ).fetchone()
+        return self._row_to_entity_type(row) if row else None
+
+    def list_entity_types(
+        self,
+        *,
+        namespace_id: str = DEFAULT_NAMESPACE,
+        include_learned: bool = True,
+        include_deprecated: bool = False,
+        limit: int = 100,
+    ) -> list[EntityTypeRecord]:
+        """List entity types visible to Agent tools."""
+        sql = ["SELECT * FROM knowledge_entity_types WHERE namespace_id = ?"]
+        params: list[Any] = [namespace_id]
+        if not include_learned:
+            sql.append("AND tier = 'curated'")
+        if not include_deprecated:
+            sql.append("AND status = 'active'")
+        sql.append(
+            "ORDER BY CASE tier WHEN 'curated' THEN 0 ELSE 1 END, entity_type LIMIT ?"
+        )
+        params.append(max(limit, 1))
+        rows = self._conn.execute(" ".join(sql), params).fetchall()
+        return [self._row_to_entity_type(row) for row in rows]
+
+    def resolve_entity_type(
+        self,
+        key: str,
+        *,
+        namespace_id: str = DEFAULT_NAMESPACE,
+    ) -> EntityTypeRecord | None:
+        """Resolve an active canonical type or alias."""
+        normalized = normalize_entity_type_key(key)
+        exact = self.get_entity_type_record(normalized, namespace_id=namespace_id)
+        if exact is not None and exact.status == "active":
+            return exact
+        for record in self.list_entity_types(
+            namespace_id=namespace_id,
+            include_learned=True,
+            include_deprecated=False,
+            limit=500,
+        ):
+            if any(
+                normalize_entity_type_key(alias) == normalized
+                for alias in record.aliases
+            ):
+                return record
+        return None
+
+    def archive_entity_type(
+        self,
+        entity_type: str,
+        *,
+        namespace_id: str = DEFAULT_NAMESPACE,
+    ) -> bool:
+        """Hide a learned type from new declarations without retyping its entities."""
+        record = self.get_entity_type_record(entity_type, namespace_id=namespace_id)
+        if record is None:
+            return False
+        if record.tier == "curated":
+            raise ValueError("curated entity types cannot be archived")
+        if record.status == "archived":
+            return False
+        self._conn.execute(
+            "UPDATE knowledge_entity_types SET status = 'archived' "
+            "WHERE entity_type = ? AND namespace_id = ?",
+            (record.entity_type, namespace_id),
+        )
+        self._conn.commit()
+        return True
 
     # --- predicates -------------------------------------------------------
 
@@ -279,7 +482,9 @@ class KnowledgeStore:
             record.predicate,
             namespace_id=record.namespace_id,
         )
-        record.created_at = existing.created_at if existing else (record.created_at or now)
+        record.created_at = (
+            existing.created_at if existing else (record.created_at or now)
+        )
         self._conn.execute(
             f"INSERT OR REPLACE INTO knowledge_predicates "
             f"({','.join(_PREDICATE_COLUMNS)}) "
@@ -404,7 +609,9 @@ class KnowledgeStore:
             entity.id = new_entity_id(entity.entity_type)
         entity.updated_at = now
         existing = self.get_entity(entity.id)
-        entity.created_at = existing.created_at if existing else (entity.created_at or now)
+        entity.created_at = (
+            existing.created_at if existing else (entity.created_at or now)
+        )
         if existing is not None:
             if not entity.properties and existing.properties:
                 entity.properties = dict(existing.properties)
@@ -477,7 +684,10 @@ class KnowledgeStore:
 
     def _validate_item_entities(self, fact: KnowledgeItem) -> None:
         """Ensure fact endpoints are stored entity ids, not raw labels."""
-        if not fact.subject_entity_id or self.get_entity(fact.subject_entity_id) is None:
+        if (
+            not fact.subject_entity_id
+            or self.get_entity(fact.subject_entity_id) is None
+        ):
             raise ValueError(
                 "fact.subject_entity_id must reference an existing entity: "
                 f"{fact.subject_entity_id!r}"
@@ -567,7 +777,12 @@ class KnowledgeStore:
             prior = self._conn.execute(
                 "SELECT * FROM knowledge_relations WHERE namespace_id = ? AND "
                 "subject_entity_id = ? AND slot_key = ? AND status = ?",
-                (fact.namespace_id, fact.subject_entity_id, fact.slot_key, STATUS_ACTIVE),
+                (
+                    fact.namespace_id,
+                    fact.subject_entity_id,
+                    fact.slot_key,
+                    STATUS_ACTIVE,
+                ),
             ).fetchone()
             if prior is not None:
                 prior_fact = self._row_to_relation_item(prior)
@@ -598,7 +813,9 @@ class KnowledgeStore:
                     target_id=fact.id,
                     operation="set",
                     key=fact.predicate,
-                    before=self._item_snapshot(prior_fact) if prior is not None else None,
+                    before=self._item_snapshot(prior_fact)
+                    if prior is not None
+                    else None,
                     after=self._item_snapshot(fact),
                     source_turn_id=fact.source_turn_id,
                     source_item_id=fact.source_item_id,
@@ -705,7 +922,9 @@ class KnowledgeStore:
         )
 
         with self._immediate_transaction():
-            prior = self._get_temporal_override_row(override.id) if override.id else None
+            prior = (
+                self._get_temporal_override_row(override.id) if override.id else None
+            )
             if prior is not None:
                 previous = self._row_to_temporal_override(prior)
                 self._validate_temporal_correction(previous, override)
@@ -802,7 +1021,9 @@ class KnowledgeStore:
         with self._immediate_transaction():
             row = self._get_temporal_override_row(old_override_id)
             if row is None:
-                raise ValueError(f"temporal override {old_override_id!r} does not exist")
+                raise ValueError(
+                    f"temporal override {old_override_id!r} does not exist"
+                )
             old = self._row_to_temporal_override(row)
             if old.owner_user_id != actor_user_id:
                 raise ValueError("temporal override does not belong to this user")
@@ -918,7 +1139,9 @@ class KnowledgeStore:
     ) -> list[TemporalOverride]:
         """List effective, scheduled, or all retained override rows."""
         if mode not in {"effective", "scheduled", "all"}:
-            raise ValueError("temporal search mode must be effective, scheduled, or all")
+            raise ValueError(
+                "temporal search mode must be effective, scheduled, or all"
+            )
         instant = canonical_utc(as_of)
         sql = ["SELECT * FROM knowledge_temporal_overrides WHERE 1 = 1"]
         params: list[Any] = []
@@ -946,17 +1169,17 @@ class KnowledgeStore:
         sql.append("ORDER BY effective_from ASC, id ASC LIMIT ?")
         params.append(max(limit, 1))
         rows = self._conn.execute(" ".join(sql), params).fetchall()
-        overrides = {
-            row["id"]: self._row_to_temporal_override(row)
-            for row in rows
-        }
+        overrides = {row["id"]: self._row_to_temporal_override(row) for row in rows}
         if mode == "effective":
             for override in self._fold_temporal_history():
                 if override.id in overrides:
                     continue
                 if not (override.effective_from <= instant < override.effective_to):
                     continue
-                if subject_entity_id and override.subject_entity_id != subject_entity_id:
+                if (
+                    subject_entity_id
+                    and override.subject_entity_id != subject_entity_id
+                ):
                     continue
                 if predicates and override.predicate not in predicates:
                     continue
@@ -994,7 +1217,9 @@ class KnowledgeStore:
         with self._immediate_transaction():
             row = self._get_temporal_override_row(override_id)
             if row is None:
-                return TemporalMutationResult(status="not_found", message="override not found")
+                return TemporalMutationResult(
+                    status="not_found", message="override not found"
+                )
             override = self._row_to_temporal_override(row)
             if override.owner_user_id != actor_user_id:
                 return TemporalMutationResult(
@@ -1097,7 +1322,10 @@ class KnowledgeStore:
         if self.get_entity(override.subject_entity_id) is None:
             raise ValueError("temporal override subject must reference an entity")
         if override.kind == "relation":
-            if not override.object_entity_id or self.get_entity(override.object_entity_id) is None:
+            if (
+                not override.object_entity_id
+                or self.get_entity(override.object_entity_id) is None
+            ):
                 raise ValueError("temporal relation object must reference an entity")
         elif override.object_entity_id is not None:
             raise ValueError("temporal property cannot have an object entity")
@@ -1468,7 +1696,9 @@ class KnowledgeStore:
         entity.metadata["description_source"] = "auto"
 
     def _build_auto_description(self, entity: Entity) -> str:
-        name = entity.canonical_name or (entity.aliases[0] if entity.aliases else entity.id)
+        name = entity.canonical_name or (
+            entity.aliases[0] if entity.aliases else entity.id
+        )
         role = self._entity_role(entity)
         return f"{name}, {role}."
 
@@ -1582,7 +1812,10 @@ class KnowledgeStore:
                 namespace_id = str(record.get("namespace_id") or entity.namespace_id)
                 if namespace_set and namespace_id not in namespace_set:
                     continue
-                if owner_user_id is not None and record.get("owner_user_id") != owner_user_id:
+                if (
+                    owner_user_id is not None
+                    and record.get("owner_user_id") != owner_user_id
+                ):
                     continue
                 sensitivity = str(record.get("sensitivity") or "normal")
                 if not include_sensitive and sensitivity in _PRIVATE:
@@ -1590,7 +1823,9 @@ class KnowledgeStore:
                 facts.append(self._property_to_item(entity.id, slot_key, record))
         return sorted(facts, key=lambda f: f.updated_at, reverse=True)
 
-    def _find_property_by_id(self, item_id: str) -> tuple[Entity, str, dict[str, Any]] | None:
+    def _find_property_by_id(
+        self, item_id: str
+    ) -> tuple[Entity, str, dict[str, Any]] | None:
         for entity in self.search_entities(limit=10000):
             for slot_key, record in entity.properties.items():
                 if isinstance(record, dict) and record.get("id") == item_id:
@@ -1715,7 +1950,9 @@ class KnowledgeStore:
                 updated_at=str(snapshot.get("updated_at") or ""),
             )
         slot_key = str(snapshot.get("slot_key") or snapshot.get("predicate") or "")
-        subject_entity_id = str(snapshot.get("subject_entity_id") or snapshot.get("target_id") or "")
+        subject_entity_id = str(
+            snapshot.get("subject_entity_id") or snapshot.get("target_id") or ""
+        )
         if not subject_entity_id or not slot_key:
             return None
         return self._property_to_item(subject_entity_id, slot_key, snapshot)
@@ -1866,11 +2103,10 @@ class KnowledgeStore:
             p.value_type,
             p.cardinality,
             p.default_sensitivity,
-            p.object_type,
-            json.dumps(p.subject_types, ensure_ascii=False),
             json.dumps(p.values, ensure_ascii=False),
             json.dumps(p.aliases, ensure_ascii=False),
             p.description,
+            json.dumps(p.examples, ensure_ascii=False),
             p.inverse_predicate,
             1 if p.auto_inverse else 0,
             p.created_at,
@@ -1887,15 +2123,44 @@ class KnowledgeStore:
             value_type=r["value_type"] or "string",
             cardinality=r["cardinality"] or "single_property",
             default_sensitivity=r["default_sensitivity"] or "normal",
-            object_type=r["object_type"],
-            subject_types=json.loads(r["subject_types"] or "[]"),
             values=json.loads(r["values_json"] or "[]"),
             aliases=json.loads(r["aliases"] or "[]"),
             description=r["description"] or "",
+            examples=json.loads(r["examples_json"] or "[]"),
             inverse_predicate=r["inverse_predicate"],
             auto_inverse=bool(r["auto_inverse"]),
             created_at=r["created_at"] or "",
             source_turn_id=r["source_turn_id"],
+        )
+
+    @staticmethod
+    def _entity_type_row(record: EntityTypeRecord) -> tuple:
+        return (
+            record.entity_type,
+            record.namespace_id,
+            record.tier,
+            record.owner_user_id,
+            record.description,
+            json.dumps(record.aliases, ensure_ascii=False),
+            record.status,
+            record.source_turn_id,
+            record.source_item_id,
+            record.created_at,
+        )
+
+    @staticmethod
+    def _row_to_entity_type(row: sqlite3.Row) -> EntityTypeRecord:
+        return EntityTypeRecord(
+            entity_type=row["entity_type"],
+            namespace_id=row["namespace_id"],
+            tier=row["tier"],
+            owner_user_id=row["owner_user_id"],
+            description=row["description"] or "",
+            aliases=json.loads(row["aliases"] or "[]"),
+            status=row["status"] or "active",
+            source_turn_id=row["source_turn_id"],
+            source_item_id=row["source_item_id"],
+            created_at=row["created_at"] or "",
         )
 
     @staticmethod

@@ -12,13 +12,17 @@ from dataclasses import asdict, dataclass, field
 from typing import Any
 
 from nanobot.knowledge.current_view import KnowledgeCurrentViewResolver
+from nanobot.knowledge.entity_types import (
+    canonicalize_entity_type_key,
+    normalize_entity_type_key,
+)
 from nanobot.knowledge.models import (
     DEFAULT_NAMESPACE,
     DEFAULT_USER,
-    ENTITY_TYPES,
     SENSITIVITY_LEVELS,
     STATUS_ACTIVE,
     Entity,
+    EntityTypeRecord,
     KnowledgeItem,
     PredicateRecord,
 )
@@ -148,12 +152,8 @@ class EntityCardResult:
         return {
             "entity": self.entity.to_dict(),
             "properties": [item.to_dict() for item in self.properties],
-            "outgoing_relations": [
-                item.to_dict() for item in self.outgoing_relations
-            ],
-            "incoming_relations": [
-                item.to_dict() for item in self.incoming_relations
-            ],
+            "outgoing_relations": [item.to_dict() for item in self.outgoing_relations],
+            "incoming_relations": [item.to_dict() for item in self.incoming_relations],
             "counts": {
                 "properties": len(self.properties),
                 "outgoing_relations": len(self.outgoing_relations),
@@ -216,9 +216,23 @@ class GraphPredicateResult:
 
 
 @dataclass
+class GraphEntityTypeResult:
+    """One entity type declaration resolved or staged by a graph write."""
+
+    entity_type: str
+    status: str
+    record: EntityTypeRecord | None = None
+    message: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+
+@dataclass
 class GraphWriteResult:
     """Result of one explicit graph batch write."""
 
+    entity_types: list[GraphEntityTypeResult]
     predicates: list[GraphPredicateResult]
     entities: list[GraphEntityResult]
     writes: list[WriteResult]
@@ -250,7 +264,6 @@ class KnowledgeBackend:
         request_user_id: str = DEFAULT_USER,
         source_turn_id: str | None = None,
         source_item_id: str | None = None,
-        allow_learned_predicate: bool = True,
     ) -> WriteResult:
         """Write one normalized property/relation through the writer pipeline."""
         return self._writer.write_item(
@@ -260,12 +273,12 @@ class KnowledgeBackend:
             request_user_id=request_user_id,
             source_turn_id=source_turn_id,
             source_item_id=source_item_id,
-            allow_learned_predicate=allow_learned_predicate,
         )
 
     def remember_graph(
         self,
         *,
+        entity_types: list[dict[str, Any]] | None = None,
         predicates: list[dict[str, Any]] | None = None,
         entities: list[dict[str, Any]],
         properties: list[dict[str, Any]] | None = None,
@@ -283,6 +296,22 @@ class KnowledgeBackend:
         refs to entity ids, creates/updates declared entities, then routes each
         property/relation write through the validation/confirmation writer path.
         """
+        entity_type_results: list[GraphEntityTypeResult] = []
+        staged_entity_type_records: dict[str, EntityTypeRecord] = {}
+        staged_entity_type_results: dict[str, GraphEntityTypeResult] = {}
+        for item in entity_types or []:
+            result = self._stage_graph_entity_type(
+                item,
+                staged_entity_types=staged_entity_type_records,
+                request_user_id=request_user_id,
+                source_turn_id=source_turn_id,
+                source_item_id=source_item_id,
+            )
+            entity_type_results.append(result)
+            if result.status == "unused" and result.record is not None:
+                staged_entity_type_records[result.entity_type] = result.record
+                staged_entity_type_results[result.entity_type] = result
+
         preexisting_predicates = {
             record.predicate
             for record in self._store.list_predicates(include_learned=True, limit=1000)
@@ -290,7 +319,7 @@ class KnowledgeBackend:
         predicate_results: list[GraphPredicateResult] = []
         staged_predicate_records: dict[str, PredicateRecord] = {}
         staged_predicate_results: dict[str, GraphPredicateResult] = {}
-        for item in (predicates or []):
+        for item in predicates or []:
             result = self._stage_graph_predicate(
                 item,
                 request_user_id=request_user_id,
@@ -313,10 +342,24 @@ class KnowledgeBackend:
             result = self._resolve_graph_entity(
                 item,
                 request_user_id=request_user_id,
+                staged_entity_types=staged_entity_type_records,
             )
             entity_results.append(result)
             if result.entity is not None and result.ref:
                 ref_map[result.ref] = result.entity.entity_id
+                staged_type_result = staged_entity_type_results.get(
+                    result.entity.entity_type
+                )
+                if (
+                    staged_type_result is not None
+                    and staged_type_result.status == "unused"
+                ):
+                    persisted = self._store.register_entity_type(
+                        staged_entity_type_records[result.entity.entity_type]
+                    )
+                    staged_type_result.status = "created"
+                    staged_type_result.record = persisted
+                    staged_type_result.message = ""
 
         writes = self._graph_write_items(
             properties=properties or [],
@@ -336,9 +379,11 @@ class KnowledgeBackend:
                 key,
                 staged_predicate_records,
             )
-            predicate_source = str(
-                item.get("predicate_source") or item.get("predicateSource") or ""
-            ).strip().lower()
+            predicate_source = (
+                str(item.get("predicate_source") or item.get("predicateSource") or "")
+                .strip()
+                .lower()
+            )
             source_error = self._validate_graph_predicate_source(
                 predicate=predicate,
                 predicate_source=predicate_source,
@@ -353,7 +398,9 @@ class KnowledgeBackend:
                     WriteResult(
                         status="needs_clarification",
                         predicate=predicate,
-                        value=item.get("value") if "value" in item else item.get("object"),
+                        value=item.get("value")
+                        if "value" in item
+                        else item.get("object"),
                         message=(
                             f"predicate {predicate!r} is not registered; declare it "
                             "in graph predicates[] before using it"
@@ -370,28 +417,44 @@ class KnowledgeBackend:
                 write_results.append(kind_error)
                 continue
             subject_raw = str(item.get("subject") or "").strip()
-            if subject_raw in declared_refs and subject_raw not in ref_map:
+            subject = self._resolve_graph_write_endpoint(
+                subject_raw,
+                ref_map=ref_map,
+            )
+            if subject is None:
+                detail = (
+                    "declared entity ref did not resolve"
+                    if subject_raw in declared_refs
+                    else "write endpoints must be entity ids or declared graph refs"
+                )
                 write_results.append(
                     WriteResult(
                         status="needs_clarification",
                         predicate=key,
-                        message=f"entity ref {subject_raw!r} did not resolve",
+                        message=f"subject {subject_raw!r}: {detail}",
                     )
                 )
                 continue
-            subject = self._graph_ref_value(subject_raw, ref_map)
             if "object" in item and item.get("object") is not None:
                 object_raw = str(item.get("object") or "").strip()
-                if object_raw in declared_refs and object_raw not in ref_map:
+                value = self._resolve_graph_write_endpoint(
+                    object_raw,
+                    ref_map=ref_map,
+                )
+                if value is None:
+                    detail = (
+                        "declared entity ref did not resolve"
+                        if object_raw in declared_refs
+                        else "write endpoints must be entity ids or declared graph refs"
+                    )
                     write_results.append(
                         WriteResult(
                             status="needs_clarification",
                             predicate=key,
-                            message=f"entity ref {object_raw!r} did not resolve",
+                            message=f"object {object_raw!r}: {detail}",
                         )
                     )
                     continue
-                value = self._graph_ref_value(object_raw, ref_map)
             else:
                 value = item.get("value")
             if predicate in staged_predicate_records:
@@ -419,14 +482,9 @@ class KnowledgeBackend:
                 replacement_id = None
                 replacement_effective_at = None
                 if not item.get("override_id") and temporal_deletes:
-                    expected_subject = (
-                        spec.subject_types[0] if len(spec.subject_types) == 1 else None
-                    )
-                    resolved_subject = self._resolver.resolve(
+                    resolved_subject = self._write_endpoint_entity_id(
                         subject,
                         request_user_id=request_user_id,
-                        expected_type=expected_subject,
-                        create=False,
                     )
                     for candidate_id, delete_item in temporal_deletes.items():
                         if candidate_id in consumed_temporal_deletes:
@@ -457,7 +515,6 @@ class KnowledgeBackend:
                     request_user_id=request_user_id,
                     source_turn_id=source_turn_id,
                     source_item_id=source_item_id,
-                    allow_learned_predicate=False,
                 )
                 if replacement_id:
                     if write_result.status == "written":
@@ -481,7 +538,6 @@ class KnowledgeBackend:
                     request_user_id=request_user_id,
                     source_turn_id=source_turn_id,
                     source_item_id=source_item_id,
-                    allow_learned_predicate=False,
                 )
             write_results.append(write_result)
         delete_results: list[WriteResult] = []
@@ -494,21 +550,22 @@ class KnowledgeBackend:
                 else:
                     delete_results.append(
                         self._writer.cancel_temporal_item(
-                        override_id=str(item.get("override_id") or ""),
-                        effective_at=str(item.get("effective_at") or "") or None,
-                        request_user_id=request_user_id,
+                            override_id=str(item.get("override_id") or ""),
+                            effective_at=str(item.get("effective_at") or "") or None,
+                            request_user_id=request_user_id,
                         )
                     )
             else:
                 delete_results.append(
                     self._delete_graph_item(
-                    item,
-                    ref_map=ref_map,
-                    declared_refs=declared_refs,
-                    request_user_id=request_user_id,
+                        item,
+                        ref_map=ref_map,
+                        declared_refs=declared_refs,
+                        request_user_id=request_user_id,
                     )
                 )
         return GraphWriteResult(
+            entity_types=entity_type_results,
             predicates=predicate_results,
             entities=entity_results,
             writes=write_results,
@@ -603,6 +660,28 @@ class KnowledgeBackend:
             limit=limit,
         )
 
+    def list_entity_types(
+        self,
+        *,
+        include_learned: bool = True,
+        limit: int = 100,
+    ) -> list[EntityTypeRecord]:
+        """List active entity types visible to Agent tools."""
+        return self._store.list_entity_types(
+            include_learned=include_learned,
+            include_deprecated=False,
+            limit=limit,
+        )
+
+    def resolve_entity_type(self, key: str) -> EntityTypeRecord | None:
+        """Resolve an active entity type key or alias."""
+        return self._store.resolve_entity_type(key)
+
+    def get_entity_result(self, entity_id: str) -> EntityResult | None:
+        """Return a compact entity view for write-result self-checking."""
+        entity = self._store.get_entity(entity_id)
+        return self._entity_result(entity) if entity is not None else None
+
     def resolve_predicate(self, key: str) -> tuple[str, PredicateSpec | None]:
         """Resolve an agent-supplied predicate key through the backend registry."""
         return self._store.resolve_predicate(key)
@@ -614,6 +693,118 @@ class KnowledgeBackend:
     def hard_delete_entity(self, *, entity_id: str) -> dict[str, int]:
         """Physically delete an entity and all properties/relations attached to it."""
         return self._store.hard_delete_entity(entity_id)
+
+    def _stage_graph_entity_type(
+        self,
+        item: dict[str, Any],
+        *,
+        staged_entity_types: dict[str, EntityTypeRecord],
+        request_user_id: str,
+        source_turn_id: str | None,
+        source_item_id: str | None,
+    ) -> GraphEntityTypeResult:
+        raw = str(item.get("type") or item.get("entity_type") or "").strip()
+        if not raw:
+            return GraphEntityTypeResult(
+                entity_type="",
+                status="needs_clarification",
+                message="entity type is required",
+            )
+        existing = self._store.resolve_entity_type(raw)
+        if existing is not None:
+            return GraphEntityTypeResult(
+                entity_type=existing.entity_type,
+                status="existing",
+                record=existing,
+            )
+        canonical = canonicalize_entity_type_key(raw)
+        if not canonical:
+            return GraphEntityTypeResult(
+                entity_type=canonical or raw,
+                status="needs_clarification",
+                message="entity type must be a lowercase snake_case key",
+            )
+        if canonical == "custom":
+            return GraphEntityTypeResult(
+                entity_type=canonical,
+                status="needs_clarification",
+                message="custom is deprecated; declare a meaningful learned entity type",
+            )
+        staged = staged_entity_types.get(canonical)
+        if staged is not None:
+            return GraphEntityTypeResult(
+                entity_type=canonical,
+                status="existing",
+                record=staged,
+                message="reused the first declaration in this graph",
+            )
+        normalized_canonical = normalize_entity_type_key(canonical)
+        for staged_record in staged_entity_types.values():
+            staged_aliases = {
+                normalize_entity_type_key(alias) for alias in staged_record.aliases
+            }
+            if normalized_canonical in staged_aliases:
+                return GraphEntityTypeResult(
+                    entity_type=canonical,
+                    status="needs_clarification",
+                    message=(
+                        f"entity type {canonical!r} conflicts with an alias of "
+                        f"{staged_record.entity_type!r} in this graph"
+                    ),
+                )
+        description = str(item.get("description") or "").strip()
+        if not description:
+            return GraphEntityTypeResult(
+                entity_type=canonical,
+                status="needs_clarification",
+                message="learned entity types require a description",
+            )
+        aliases = self._graph_string_list(item.get("aliases"))
+        for alias in aliases:
+            alias_match = self._store.resolve_entity_type(alias)
+            if alias_match is not None and alias_match.entity_type != canonical:
+                return GraphEntityTypeResult(
+                    entity_type=canonical,
+                    status="needs_clarification",
+                    message=(
+                        f"entity type alias {alias!r} already resolves to "
+                        f"{alias_match.entity_type!r}"
+                    ),
+                )
+            normalized_alias = normalize_entity_type_key(alias)
+            for staged_record in staged_entity_types.values():
+                staged_names = {
+                    staged_record.entity_type,
+                    *(
+                        normalize_entity_type_key(item)
+                        for item in staged_record.aliases
+                    ),
+                }
+                if normalized_alias in staged_names:
+                    return GraphEntityTypeResult(
+                        entity_type=canonical,
+                        status="needs_clarification",
+                        message=(
+                            f"entity type alias {alias!r} conflicts with "
+                            f"{staged_record.entity_type!r} in this graph"
+                        ),
+                    )
+        record = EntityTypeRecord(
+            entity_type=canonical,
+            namespace_id=DEFAULT_NAMESPACE,
+            tier="learned",
+            owner_user_id=request_user_id,
+            description=description,
+            aliases=aliases,
+            source_turn_id=source_turn_id,
+            source_item_id=source_item_id,
+        )
+        return GraphEntityTypeResult(
+            entity_type=canonical,
+            status="unused",
+            record=record,
+            message="valid declaration; not persisted until an entity uses it",
+        )
 
     def _stage_graph_predicate(
         self,
@@ -650,13 +841,17 @@ class KnowledgeBackend:
         sensitivity = str(
             item.get("default_sensitivity") or item.get("sensitivity") or "normal"
         ).strip()
-        object_type = str(item.get("object_type") or "").strip() or None
-        subject_types = self._graph_string_list(item.get("subject_types"))
         values = self._graph_string_list(item.get("values"))
         aliases = self._graph_string_list(item.get("aliases"))
         description = str(item.get("description") or "").strip()
+        examples = self._graph_string_list(item.get("examples"))
 
-        allowed_cardinalities = {SINGLE_PROPERTY, MULTI_LITERAL, SINGLE_EDGE, MULTI_EDGE}
+        allowed_cardinalities = {
+            SINGLE_PROPERTY,
+            MULTI_LITERAL,
+            SINGLE_EDGE,
+            MULTI_EDGE,
+        }
         if cardinality not in allowed_cardinalities:
             return GraphPredicateResult(
                 predicate=predicate,
@@ -669,11 +864,11 @@ class KnowledgeBackend:
                 status="needs_clarification",
                 message=f"sensitivity must be one of {SENSITIVITY_LEVELS}",
             )
-        if any(entity_type not in ENTITY_TYPES for entity_type in subject_types):
+        if not description:
             return GraphPredicateResult(
                 predicate=predicate,
                 status="needs_clarification",
-                message=f"subject_types must use entity types {ENTITY_TYPES}",
+                message="learned predicates require a description",
             )
         if value_type == "entity_ref":
             if cardinality not in {SINGLE_EDGE, MULTI_EDGE}:
@@ -681,12 +876,6 @@ class KnowledgeBackend:
                     predicate=predicate,
                     status="needs_clarification",
                     message="entity_ref predicates must use single_edge or multi_edge",
-                )
-            if object_type not in ENTITY_TYPES:
-                return GraphPredicateResult(
-                    predicate=predicate,
-                    status="needs_clarification",
-                    message=f"object_type must be one of {ENTITY_TYPES}",
                 )
         elif cardinality not in {SINGLE_PROPERTY, MULTI_LITERAL}:
             return GraphPredicateResult(
@@ -703,11 +892,10 @@ class KnowledgeBackend:
             value_type=value_type,
             cardinality=cardinality,
             default_sensitivity=sensitivity,
-            object_type=object_type,
-            subject_types=subject_types,
             values=values,
             aliases=aliases,
             description=description,
+            examples=examples,
             source_turn_id=source_turn_id,
         )
         return GraphPredicateResult(
@@ -748,8 +936,10 @@ class KnowledgeBackend:
                     "based on predicate value_type"
                 ),
             )
-        target = "set.relations/delete.relations" if expected == "relation" else (
-            "set.properties/delete.properties"
+        target = (
+            "set.relations/delete.relations"
+            if expected == "relation"
+            else ("set.properties/delete.properties")
         )
         return WriteResult(
             status="needs_clarification",
@@ -769,6 +959,7 @@ class KnowledgeBackend:
         value: Any,
         request_user_id: str,
     ) -> WriteResult | None:
+        del subject, request_user_id
         if spec is None:
             return WriteResult(
                 status="needs_clarification",
@@ -776,53 +967,15 @@ class KnowledgeBackend:
                 value=value,
                 message=f"declared predicate {predicate!r} has no usable spec",
             )
-        expected_subject = spec.subject_types[0] if len(spec.subject_types) == 1 else None
-        subject_id = self._resolver.resolve(
-            subject,
-            request_user_id=request_user_id,
-            expected_type=expected_subject,
-        )
-        if subject_id is None:
-            return WriteResult(
-                status="needs_clarification",
-                predicate=predicate,
-                value=value,
-                message=f"could not resolve subject {subject!r} for {predicate}",
-            )
-        subject_entity = self._store.get_entity(subject_id)
-        if spec.subject_types and (
-            subject_entity is None or subject_entity.entity_type not in spec.subject_types
-        ):
-            got = subject_entity.entity_type if subject_entity is not None else "missing"
-            return WriteResult(
-                status="needs_clarification",
-                predicate=predicate,
-                value=value,
-                message=f"{predicate} expects subject type {spec.subject_types}, got {got}",
-            )
         if spec.value_type == "entity_ref":
-            object_id = self._resolver.resolve(
-                str(value),
-                request_user_id=request_user_id,
-                expected_type=spec.object_type,
-            )
-            if object_id is None:
-                return WriteResult(
-                    status="needs_clarification",
-                    predicate=predicate,
-                    value=value,
-                    message=f"could not resolve object {value!r} for {predicate}",
-                )
-            object_entity = self._store.get_entity(object_id)
-            if spec.object_type is not None and (
-                object_entity is None or object_entity.entity_type != spec.object_type
+            if str(value).lower() not in {"self", "me", "myself", "我", "本人"} and (
+                not isinstance(value, str) or self._store.get_entity(value) is None
             ):
-                got = object_entity.entity_type if object_entity is not None else "missing"
                 return WriteResult(
                     status="needs_clarification",
                     predicate=predicate,
                     value=value,
-                    message=f"{predicate} expects object type {spec.object_type}, got {got}",
+                    message=f"relation object {value!r} is not an existing entity id",
                 )
         else:
             canonical = spec.normalize(str(value))
@@ -869,25 +1022,28 @@ class KnowledgeBackend:
             or item.get("entity_ref")
             or ""
         ).strip()
-        if subject_raw in declared_refs and subject_raw not in ref_map:
+        subject = self._resolve_graph_write_endpoint(
+            subject_raw,
+            ref_map=ref_map,
+        )
+        if subject is None:
             return WriteResult(
                 status="needs_clarification",
                 predicate=predicate,
-                message=f"entity ref {subject_raw!r} did not resolve",
+                message=(
+                    f"delete subject {subject_raw!r} must be an entity id or "
+                    "declared graph ref"
+                ),
             )
-        subject = self._graph_ref_value(subject_raw, ref_map)
-        expected_subject = spec.subject_types[0] if len(spec.subject_types) == 1 else None
-        subject_id = self._resolver.resolve(
+        subject_id = self._write_endpoint_entity_id(
             subject,
             request_user_id=request_user_id,
-            expected_type=expected_subject,
-            create=False,
         )
         if subject_id is None:
             return WriteResult(
                 status="needs_clarification",
                 predicate=predicate,
-                message=f"could not resolve subject {subject_raw!r} for {predicate}",
+                message=f"delete subject {subject_raw!r} did not resolve",
             )
 
         namespace = namespace_for(predicate, request_user_id)
@@ -908,7 +1064,11 @@ class KnowledgeBackend:
                 spec=spec,
                 request_user_id=request_user_id,
             )
-            if len(candidates) > 1 and not item.get("object_ref") and not item.get("object"):
+            if (
+                len(candidates) > 1
+                and not item.get("object_ref")
+                and not item.get("object")
+            ):
                 return WriteResult(
                     status="needs_clarification",
                     predicate=predicate,
@@ -965,14 +1125,16 @@ class KnowledgeBackend:
         object_raw = str(item.get("object_ref") or item.get("object") or "").strip()
         if not object_raw:
             return candidates
-        if object_raw in declared_refs and object_raw not in ref_map:
+        del declared_refs, spec
+        object_value = self._resolve_graph_write_endpoint(
+            object_raw,
+            ref_map=ref_map,
+        )
+        if object_value is None:
             return []
-        object_value = self._graph_ref_value(object_raw, ref_map)
-        object_id = self._resolver.resolve(
+        object_id = self._write_endpoint_entity_id(
             object_value,
             request_user_id=request_user_id,
-            expected_type=spec.object_type,
-            create=False,
         )
         if object_id is None:
             return []
@@ -1058,8 +1220,7 @@ class KnowledgeBackend:
                 status="needs_clarification",
                 predicate=predicate,
                 message=(
-                    f"predicate {predicate!r} was marked existing but is not "
-                    "registered"
+                    f"predicate {predicate!r} was marked existing but is not registered"
                 ),
             )
         return WriteResult(
@@ -1076,26 +1237,44 @@ class KnowledgeBackend:
         item: dict[str, Any],
         *,
         request_user_id: str,
+        staged_entity_types: dict[str, EntityTypeRecord],
     ) -> GraphEntityResult:
         ref = str(item.get("ref") or item.get("name") or "").strip()
-        entity_type = str(item.get("type") or item.get("entity_type") or "").strip()
+        raw_entity_type = str(item.get("type") or item.get("entity_type") or "").strip()
         if not ref:
             return GraphEntityResult(
                 ref="",
                 status="needs_clarification",
                 message="entity ref is required",
             )
-        if entity_type not in ENTITY_TYPES:
+        type_record = self._resolve_graph_entity_type(
+            raw_entity_type,
+            staged_entity_types=staged_entity_types,
+        )
+        if type_record is None:
             return GraphEntityResult(
                 ref=ref,
                 status="needs_clarification",
-                message=f"entity type must be one of {ENTITY_TYPES}",
+                message=(
+                    f"entity type {raw_entity_type!r} is not registered; declare it "
+                    "in graph entity_types[] before using it"
+                ),
             )
+        entity_type = type_record.entity_type
 
         name = str(item.get("name") or "").strip()
         hint = name or ref
         declared_entity_id = str(item.get("entity_id") or "").strip()
-        if declared_entity_id:
+        if ref.lower() in {"self", "me", "myself", "我", "本人"}:
+            if entity_type != "person":
+                return GraphEntityResult(
+                    ref=ref,
+                    status="needs_clarification",
+                    message="the reserved self ref must use entity type 'person'",
+                )
+            entity_id = self._resolver.resolve_self(request_user_id, create=True)
+            entity = self._store.get_entity(entity_id) if entity_id else None
+        elif declared_entity_id:
             entity = self._store.get_entity(declared_entity_id)
             if entity is None:
                 return GraphEntityResult(
@@ -1135,19 +1314,16 @@ class KnowledgeBackend:
                             f"type {entity_type}"
                         ),
                     )
-                entity_id = self._resolver.resolve(
-                    hint,
-                    request_user_id=request_user_id,
-                    expected_type=entity_type,
-                    create=True,
-                )
-                if entity_id is None:
-                    return GraphEntityResult(
-                        ref=ref,
-                        status="needs_clarification",
-                        message=f"could not resolve entity {hint!r} as {entity_type}",
+                entity = self._store.upsert_entity(
+                    Entity(
+                        id="",
+                        entity_type=entity_type,
+                        canonical_name=hint,
+                        aliases=self._graph_aliases(item, fallback=hint),
+                        namespace_id=DEFAULT_NAMESPACE,
+                        owner_user_id=request_user_id,
                     )
-                entity = self._store.get_entity(entity_id)
+                )
         if entity is None:
             return GraphEntityResult(
                 ref=ref,
@@ -1189,6 +1365,28 @@ class KnowledgeBackend:
             entity=self._entity_result(entity),
         )
 
+    def _resolve_graph_entity_type(
+        self,
+        raw: str,
+        *,
+        staged_entity_types: dict[str, EntityTypeRecord],
+    ) -> EntityTypeRecord | None:
+        existing = self._store.resolve_entity_type(raw)
+        if existing is not None:
+            return existing
+        canonical = canonicalize_entity_type_key(raw)
+        direct = staged_entity_types.get(canonical)
+        if direct is not None:
+            return direct
+        normalized = normalize_entity_type_key(raw)
+        for record in staged_entity_types.values():
+            if any(
+                normalize_entity_type_key(alias) == normalized
+                for alias in record.aliases
+            ):
+                return record
+        return None
+
     def _exact_entity_matches(
         self,
         hint: str,
@@ -1204,7 +1402,10 @@ class KnowledgeBackend:
             namespace_id=DEFAULT_NAMESPACE,
             limit=500,
         ):
-            names = [entity.canonical_name.lower(), *(a.lower() for a in entity.aliases)]
+            names = [
+                entity.canonical_name.lower(),
+                *(a.lower() for a in entity.aliases),
+            ]
             if needle in names:
                 matches.append(entity)
         return matches
@@ -1213,6 +1414,30 @@ class KnowledgeBackend:
     def _graph_ref_value(value: Any, ref_map: dict[str, str]) -> str:
         text = str(value or "").strip()
         return ref_map.get(text, text)
+
+    def _resolve_graph_write_endpoint(
+        self,
+        raw: str,
+        *,
+        ref_map: dict[str, str],
+    ) -> str | None:
+        """Resolve a declaration-first endpoint without fuzzy name matching."""
+        text = str(raw or "").strip()
+        if text in ref_map:
+            return ref_map[text]
+        if text.lower() in {"self", "me", "myself", "我", "本人"}:
+            return "self"
+        return text if text and self._store.get_entity(text) is not None else None
+
+    def _write_endpoint_entity_id(
+        self,
+        endpoint: str,
+        *,
+        request_user_id: str,
+    ) -> str | None:
+        if endpoint == "self":
+            return self._resolver.resolve_self(request_user_id, create=True)
+        return endpoint if self._store.get_entity(endpoint) is not None else None
 
     @staticmethod
     def _graph_string_list(value: Any) -> list[str]:
@@ -1289,13 +1514,16 @@ class KnowledgeBackend:
         canonical_predicates = None
         if predicates:
             canonical_predicates = [
-                self.resolve_predicate(predicate)[0] for predicate in predicates if predicate
+                self.resolve_predicate(predicate)[0]
+                for predicate in predicates
+                if predicate
             ]
 
         items = self._current_view.list_items(
             subject_entity_id=resolved_subject_id,
             predicates=canonical_predicates,
-            namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
+            namespace_ids=namespace_ids
+            or self._visible_item_namespaces(request_user_id),
             include_sensitive=include_sensitive,
             as_of=as_of,
             limit=max(limit, 1),
@@ -1337,7 +1565,8 @@ class KnowledgeBackend:
                 break
 
         items = self._current_view.list_items(
-            namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
+            namespace_ids=namespace_ids
+            or self._visible_item_namespaces(request_user_id),
             include_sensitive=include_sensitive,
             as_of=as_of,
             limit=max(item_limit or max(limit * 20, 200), 1),
@@ -1380,7 +1609,8 @@ class KnowledgeBackend:
             return []
 
         entities = [
-            entity for entity in (
+            entity
+            for entity in (
                 self._store.get_entity(candidate.entity_id)
                 for candidate in candidates[:candidate_limit]
             )
@@ -1390,7 +1620,8 @@ class KnowledgeBackend:
             return []
 
         items = self._current_view.list_items(
-            namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
+            namespace_ids=namespace_ids
+            or self._visible_item_namespaces(request_user_id),
             include_sensitive=include_sensitive,
             as_of=as_of,
             limit=max(item_limit or max(len(entities) * 20, 200), 1),
@@ -1430,7 +1661,8 @@ class KnowledgeBackend:
         if entity is None or entity.status != STATUS_ACTIVE:
             return None
         items = self._current_view.list_items(
-            namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
+            namespace_ids=namespace_ids
+            or self._visible_item_namespaces(request_user_id),
             include_sensitive=include_sensitive,
             as_of=as_of,
             limit=max(item_limit, 1),
@@ -1453,7 +1685,8 @@ class KnowledgeBackend:
         overrides = self._store.search_temporal_overrides(
             subject_entity_id=subject_entity_id,
             predicates=predicates,
-            namespace_ids=namespace_ids or self._visible_item_namespaces(request_user_id),
+            namespace_ids=namespace_ids
+            or self._visible_item_namespaces(request_user_id),
             include_sensitive=include_sensitive,
             as_of=as_of,
             mode="scheduled",
@@ -1571,9 +1804,7 @@ class KnowledgeBackend:
     ) -> EntityRelationResult:
         subject = entity_by_id.get(item.subject_entity_id)
         object_entity = (
-            entity_by_id.get(item.object_entity_id)
-            if item.object_entity_id
-            else None
+            entity_by_id.get(item.object_entity_id) if item.object_entity_id else None
         )
         return EntityRelationResult(
             item_id=item.id,

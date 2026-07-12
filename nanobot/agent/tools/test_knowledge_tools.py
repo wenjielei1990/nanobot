@@ -8,6 +8,7 @@ import pytest
 
 from nanobot.agent.tools.factory import build_default_tools
 from nanobot.agent.tools.knowledge import (
+    ConfirmKnowledgeWriteTool,
     GetEntityCardTool,
     RememberGraphTool,
     SearchKnowledgeTool,
@@ -31,6 +32,9 @@ def test_remember_graph_description_exposes_predicate_catalog(backend):
 
     description = tool.description
 
+    assert "Available entity types:" in description
+    assert "vehicle" in description
+    assert "custom" not in description
     assert "Available predicate keys:" in description
     assert "healthcare.pediatrician" in description
     assert "healthcare.dentist" in description
@@ -47,7 +51,7 @@ def test_remember_graph_description_exposes_predicate_catalog(backend):
     assert "healthcare.pharmacy" in description
     assert "preferences.distance_unit" in description
     assert "preferences.weight_unit" in description
-    assert "pediatrician or primary child healthcare provider" in description
+    assert "child or patient entity to its pediatrician entity" in description
     assert "address.city" in description
     assert "string/date/number/json predicates must go in properties" in description
     assert "A -> B predicates are entity_ref relations" in description
@@ -60,6 +64,113 @@ def test_search_knowledge_description_explains_retrieval_boundary(backend):
     assert "Knowledge is authoritative" in description
     assert "use search_memory" in description
     assert "refine the query" in description
+
+
+def test_search_knowledge_entity_type_filter_has_no_static_enum(backend):
+    entity_type_schema = SearchKnowledgeTool(backend).parameters["properties"][
+        "entity_type"
+    ]
+
+    assert entity_type_schema["type"] == "string"
+    assert "enum" not in entity_type_schema
+
+
+@pytest.mark.asyncio
+async def test_remember_graph_declares_entity_type_and_echoes_endpoint_type(backend):
+    tool = RememberGraphTool(backend)
+    assert "coffee_appliance learned" not in tool.description
+    output = await tool.execute(
+        graph_json=json.dumps(
+            {
+                "entity_types": [
+                    {
+                        "type": "coffee_appliance",
+                        "description": "A countertop coffee-making appliance.",
+                        "aliases": ["coffee_device"],
+                    }
+                ],
+                "entities": [
+                    {
+                        "ref": "machine",
+                        "type": "coffee_device",
+                        "name": "Espresso Machine",
+                    }
+                ],
+                "set": {
+                    "properties": [
+                        {
+                            "entity_ref": "machine",
+                            "key": "profile.name",
+                            "value": "Espresso Machine",
+                        }
+                    ]
+                },
+            }
+        )
+    )
+    payload = json.loads(output)
+
+    assert payload["status"] == "written"
+    assert payload["entity_types"][0]["status"] == "created"
+    assert payload["results"][0]["subject"]["entity_type"] == "coffee_appliance"
+    assert payload["results"][0]["subject"]["canonical_name"] == "Espresso Machine"
+    assert "coffee_appliance learned" in tool.description
+
+
+@pytest.mark.asyncio
+async def test_secret_write_echoes_endpoint_before_and_after_confirmation(backend):
+    output = await RememberGraphTool(backend).execute(
+        graph_json=json.dumps(
+            {
+                "predicates": [
+                    {
+                        "predicate": "identity.government_id",
+                        "value_type": "string",
+                        "cardinality": "single_property",
+                        "sensitivity": "secret",
+                        "description": "A government-issued identity number.",
+                    }
+                ],
+                "set": {
+                    "properties": [
+                        {
+                            "entity_ref": "self",
+                            "key": "identity.government_id",
+                            "value": "EXAMPLE-123",
+                        }
+                    ]
+                },
+            }
+        )
+    )
+    pending = json.loads(output)["results"][0]
+
+    assert pending["status"] == "needs_confirmation"
+    assert pending["subject"]["entity_type"] == "person"
+    confirmed = json.loads(
+        await ConfirmKnowledgeWriteTool(backend).execute(
+            confirmation_id=pending["confirmation_id"]
+        )
+    )
+    assert confirmed["status"] == "written"
+    assert confirmed["subject"]["entity_type"] == "person"
+
+
+@pytest.mark.asyncio
+async def test_search_knowledge_canonicalizes_entity_type_alias(backend):
+    backend.remember_graph(
+        entities=[{"ref": "car", "type": "vehicle", "name": "Family Car"}],
+    )
+
+    output = await SearchKnowledgeTool(backend).execute(
+        query="Family Car",
+        entity_type="car",
+    )
+    payload = json.loads(output)
+
+    assert payload["status"] == "ok"
+    assert payload["resolved_entity_type"] == "vehicle"
+    assert payload["entities"][0]["entity_type"] == "vehicle"
 
 
 def test_remember_graph_description_explains_temporal_writes(backend):
@@ -209,9 +320,7 @@ async def test_temporal_graph_reschedule_is_atomic(backend):
 
     assert replaced["results"][0]["status"] == "written"
     assert replaced["results"][0]["override_id"] != old_id
-    assert replaced["delete_results"][0]["value"] == {
-        "temporal_status": "replaced"
-    }
+    assert replaced["delete_results"][0]["value"] == {"temporal_status": "replaced"}
 
 
 @pytest.mark.asyncio
@@ -252,7 +361,10 @@ async def test_remember_graph_records_explicit_entities_and_edges(backend):
     payload = json.loads(output)
 
     assert payload["status"] == "written"
-    assert [entity["status"] for entity in payload["entities"]] == ["resolved", "resolved"]
+    assert [entity["status"] for entity in payload["entities"]] == [
+        "resolved",
+        "resolved",
+    ]
     assert [item["predicate"] for item in payload["results"]] == [
         "profile.name",
         "family.child",
@@ -346,9 +458,7 @@ async def test_remember_graph_accepts_delete_patch_shape(backend):
                     {"ref": "child", "type": "person", "name": "Baby Example"},
                 ],
                 "delete": {
-                    "properties": [
-                        {"entity_ref": "child", "key": "profile.nickname"}
-                    ],
+                    "properties": [{"entity_ref": "child", "key": "profile.nickname"}],
                     "relations": [
                         {
                             "subject_ref": "self",
@@ -384,8 +494,6 @@ async def test_remember_graph_accepts_explicit_predicate_declarations(backend):
                         "value_type": "entity_ref",
                         "cardinality": "single_edge",
                         "sensitivity": "private",
-                        "subject_types": ["person"],
-                        "object_type": "person",
                         "description": "A person's house cleaner or cleaning service contact.",
                     }
                 ],
@@ -461,7 +569,10 @@ async def test_search_knowledge_returns_entity_and_properties(backend):
     assert payload["properties"][0]["value"] == "Example City"
     assert payload["relations"] == []
     assert payload["next_step"]["tool"] == "get_entity_card"
-    assert payload["next_step"]["arguments"]["entity_id"] == payload["entities"][0]["entity_id"]
+    assert (
+        payload["next_step"]["arguments"]["entity_id"]
+        == payload["entities"][0]["entity_id"]
+    )
     assert payload["search_results"][0]["entity"]["canonical_name"] == "Home"
     assert payload["search_results"][0]["score"] > 0
     assert "entity_name" in payload["search_results"][0]["matched_fields"]
@@ -533,9 +644,9 @@ async def test_get_entity_card_returns_current_card(backend):
     assert public_card["outgoing_relations"] == []
 
     sensitive_card = sensitive_payload["entity_card"]
-    assert [
-        item["relation_type"] for item in sensitive_card["outgoing_relations"]
-    ] == ["healthcare.pediatrician"]
+    assert [item["relation_type"] for item in sensitive_card["outgoing_relations"]] == [
+        "healthcare.pediatrician"
+    ]
     assert (
         sensitive_card["outgoing_relations"][0]["object_entity"]["canonical_name"]
         == "Dr. Jordan Example"

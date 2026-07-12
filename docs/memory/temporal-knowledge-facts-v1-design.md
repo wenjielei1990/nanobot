@@ -2,7 +2,10 @@
 
 状态：草案
 日期：2026-07-10
-相关文档：[Entity-Centric Knowledge Store](entity-centric-knowledge-store-design.md)
+相关文档：
+
+- [Entity-Centric Knowledge Store](entity-centric-knowledge-store-design.md)
+- [Flexible Entity Types](flexible-entity-types-design.md)
 
 ---
 
@@ -148,11 +151,15 @@ V1 temporal override 仅支持 `single_property` 和 `single_edge`。`multi_edge
 {
   "subject_ref": "self",
   "relation_type": "presence.expected_daytime_location",
-  "object_ref": "home",
+  "object_ref": "home_place",
   "effective_from": "2026-07-10T00:00:00-07:00",
   "effective_to": "2026-08-11T00:00:00-07:00"
 }
 ```
+
+其中 `self` 是系统保留 ref；`home_place` 必须来自同一个 graph 的 `entities[]` declaration，
+或改为已有 `place:*` entity ID。Temporal write 与普通 write 一样，不接受未声明自然语言裸名
+作为 subject/object endpoint。
 
 以上时间是 agent-facing 输入格式示例；Store 写入前必须将其转换为第 3 节规定的 canonical
 UTC 格式，返回值和 changelog 也只使用 canonical UTC。
@@ -166,6 +173,7 @@ UTC 格式，返回值和 changelog 也只使用 canonical UTC。
 - server 负责用户时区解释、canonical UTC 序列化、区间顺序和重叠校验。
 - server 使用 `namespace_for(predicate, request_user_id)` 派生 namespace，不接受 agent 自定义值。
 - Predicate registry 的 cardinality 必须是 `single_property` 或 `single_edge`。
+- subject/object 必须是 entity ID、已声明 graph ref 或系统 `self`；写入阶段不隐式创建 entity。
 - 休假和预期位置默认属于 `private`，但不需要 secret 级二次确认。
 
 ### 4.1 重叠检查与原子性
@@ -458,31 +466,36 @@ transaction-time/bitemporal 查询，超出 V1。
 ## 8. Daily Briefing 使用
 
 V1 将 Daily Briefing 依赖的三个 predicate 预置为 curated，避免 learned predicate 命名漂移，
-并让 tool schema 明确 property/relation 类型：
+并让 tool schema 明确 value shape、cardinality 和语义：
 
 ```text
 work.status
   value_type: string enum
   cardinality: single_property
-  subject_types: person
   sensitivity: private
   values: working | parental_leave | vacation | sick_leave |
           unemployed | retired | other
+  description: Current or scheduled work status associated with an entity.
 
 presence.expected_daytime_location
   value_type: entity_ref
   cardinality: single_edge
-  subject_types: person
-  object_type: place
   sensitivity: private
+  description: Relation from an entity to another entity that can be resolved
+               into its expected daytime location.
+  examples: person:self -> place:home |
+            person:self -> organization:office
 
 travel.status
   value_type: string enum
   cardinality: single_property
-  subject_types: person
   sensitivity: private
   values: not_traveling | planned | traveling
+  description: Current or scheduled travel status associated with an entity.
 ```
+
+Predicate registry 不保存或读取 `subject_types/object_type`。典型 endpoint 写在
+description/examples 中供 Agent 理解，不构成 Backend type gate。
 
 `work.status` 与现有 `work.organization`、`work.place`、`work.title` 共用一个命名空间，
 不再引入近义的 `employment.*` 前缀。
@@ -494,6 +507,21 @@ work.status
 presence.expected_daytime_location
 travel.status
 ```
+
+读取 `presence.expected_daytime_location` 后，不检查 object nominal type，而是调用共享：
+
+```text
+nanobot.knowledge.location_resolver.LocationResolver
+  .resolve(object_entity_id) -> ResolvedLocation | None
+```
+
+`LocationResolver` 及 Daily Briefing 接入属于 Entity Type Registry 核心 commit 之后的
+follow-up CL；当前 commit 只删除 predicate type contract 并保留这项明确的消费端要求。
+
+V1 resolver 优先使用完整 geo coordinates，否则组合 entity 上的
+`address.street/city/state/zip/country`。没有可用 location capability 时返回 `None`，Briefing
+记录诊断并 fallback 到 home/config location。Weather、commute 等其他消费端必须复用同一个
+resolver，不能各自实现 nominal type 检查或地址拼装。
 
 在产假期间，可以：
 

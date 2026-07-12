@@ -28,9 +28,9 @@ def test_doctor_detects_duplicate_entities_and_missing_summary(tmp_path):
         warning_report = KnowledgeDoctor(store).run()
         info_report = KnowledgeDoctor(store).run(include_info=True)
 
-        assert {
-            issue.kind for issue in warning_report.issues
-        } == {"duplicate_entity_candidate"}
+        assert {issue.kind for issue in warning_report.issues} == {
+            "duplicate_entity_candidate"
+        }
         duplicate = warning_report.issues[0]
         assert duplicate.severity == "warning"
         assert set(duplicate.entity_ids) == {"person:one", "person:two"}
@@ -62,8 +62,7 @@ def test_doctor_detects_missing_inverse_relation(tmp_path):
         report = KnowledgeDoctor(store).run()
 
         issue = next(
-            issue for issue in report.issues
-            if issue.kind == "missing_inverse_relation"
+            issue for issue in report.issues if issue.kind == "missing_inverse_relation"
         )
         assert issue.severity == "warning"
         assert issue.fact_ids == [relation.id]
@@ -78,7 +77,7 @@ def test_doctor_detects_missing_inverse_relation(tmp_path):
         store.close()
 
 
-def test_doctor_detects_predicate_type_and_sensitivity_issues(tmp_path):
+def test_doctor_detects_predicate_registration_and_sensitivity_issues(tmp_path):
     store = KnowledgeStore(tmp_path / "knowledge.db")
     try:
         store.upsert_entity(_entity("person:child", name="Example Child"))
@@ -91,7 +90,7 @@ def test_doctor_detects_predicate_type_and_sensitivity_issues(tmp_path):
                 sensitivity="normal",
             )
         )
-        address_city = store.upsert_item(
+        store.upsert_item(
             KnowledgeItem(
                 subject_entity_id="person:child",
                 predicate="address.city",
@@ -111,11 +110,10 @@ def test_doctor_detects_predicate_type_and_sensitivity_issues(tmp_path):
         report = KnowledgeDoctor(store).run()
         issues_by_kind = {issue.kind: issue for issue in report.issues}
 
-        assert (
-            issues_by_kind["sensitivity_weaker_than_predicate"].fact_ids
-            == [birth_date.id]
-        )
-        assert issues_by_kind["subject_type_mismatch"].fact_ids == [address_city.id]
+        assert issues_by_kind["sensitivity_weaker_than_predicate"].fact_ids == [
+            birth_date.id
+        ]
+        assert "subject_type_mismatch" not in issues_by_kind
         assert issues_by_kind["predicate_not_registered"].fact_ids == [custom.id]
     finally:
         store.close()

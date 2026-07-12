@@ -97,18 +97,22 @@ class KnowledgeContextProvider:
             if (subject_hint, predicate) in seen:
                 continue
             seen.add((subject_hint, predicate))
-            item = self._fetch(subject_hint, predicate, request_user_id, include_sensitive)
+            item = self._fetch(
+                subject_hint, predicate, request_user_id, include_sensitive
+            )
             if item is not None:
                 items.append(item)
         return KnowledgeContext(items=items)
 
     def _fetch(
-        self, subject_hint: str, predicate: str, request_user_id: str, include_sensitive: bool
+        self,
+        subject_hint: str,
+        predicate: str,
+        request_user_id: str,
+        include_sensitive: bool,
     ) -> KnowledgeContextItem | None:
-        _, spec = self._store.resolve_predicate(predicate)
-        expected = spec.subject_types[0] if spec and len(spec.subject_types) == 1 else None
         subject_id = self._resolver.resolve(
-            subject_hint, request_user_id=request_user_id, expected_type=expected, create=False
+            subject_hint, request_user_id=request_user_id, create=False
         )
         if subject_id is None:  # entity doesn't exist yet — nothing to inject
             return None

@@ -1,10 +1,10 @@
-"""Tests for the write_item write path: resolve, normalize, policy, pending,
-and the cold-start vertical slice (home address + temperature unit)."""
+"""Tests for declaration-first knowledge item writes."""
 
 from __future__ import annotations
 
 import pytest
 
+from nanobot.knowledge.models import Entity, PredicateRecord
 from nanobot.knowledge.store import KnowledgeStore
 from nanobot.knowledge.writer import KnowledgeWriter
 
@@ -16,80 +16,119 @@ def writer(tmp_path):
     store.close()
 
 
-# --- vertical slice: home address + temperature unit ------------------------
+def _entity(
+    writer: KnowledgeWriter,
+    name: str,
+    *,
+    entity_type: str = "person",
+) -> str:
+    entity = writer.store.upsert_entity(
+        Entity(id="", entity_type=entity_type, canonical_name=name, aliases=[name])
+    )
+    return entity.id
 
 
-def test_remember_home_address_creates_place_and_property(writer):
-    res = writer.write_item(subject="home", key="address.city", value="Example City")
-    assert res.status == "written"
-    assert res.item.predicate == "address.city"
-    assert res.item.value == "Example City"
-    assert res.item.subject_entity_id.startswith("place:")
-    assert res.item.namespace_id == "household:default"
+def test_write_requires_entity_id_or_reserved_self(writer):
+    _entity(writer, "Family Car", entity_type="vehicle")
+
+    result = writer.write_item(
+        subject="Family Car",
+        key="profile.nickname",
+        value="Road Trip Car",
+    )
+
+    assert result.status == "needs_clarification"
+    assert "entity_id" in result.message
 
 
-def test_remember_temperature_unit_normalizes_and_scopes_personal(writer):
-    # Chinese value normalizes; preference lands in the personal namespace.
-    res = writer.write_item(subject="self", key="temperature unit", value="华氏")
-    assert res.status == "written"
-    assert res.item.predicate == "preferences.temperature_unit"
-    assert res.item.value == "fahrenheit"
-    assert res.item.subject_entity_id.startswith("person:")
-    assert res.item.namespace_id == "personal:default"
+def test_property_write_accepts_existing_entity_id(writer):
+    home_id = _entity(writer, "Home", entity_type="place")
+
+    result = writer.write_item(
+        subject=home_id,
+        key="address.city",
+        value="Example City",
+    )
+
+    assert result.status == "written"
+    assert result.item.subject_entity_id == home_id
+    assert result.item.predicate == "address.city"
+    assert result.item.namespace_id == "household:default"
 
 
 def test_self_resolves_to_a_stable_person(writer):
-    a = writer.write_item(subject="self", key="preferences.temperature_unit", value="c")
-    b = writer.write_item(subject="me", key="profile.name", value="Example Parent")
-    assert a.item.subject_entity_id == b.item.subject_entity_id  # same person
-
-
-def test_self_resolves_to_a_stable_person_for_non_default_request_user(writer):
-    a = writer.write_item(
-        subject="self", key="profile.name", value="Example Friend", request_user_id="user_a"
+    first = writer.write_item(
+        subject="self",
+        key="preferences.temperature_unit",
+        value="华氏",
     )
-    b = writer.write_item(
-        subject="me", key="profile.timezone", value="America/Los_Angeles",
+    second = writer.write_item(
+        subject="me",
+        key="profile.name",
+        value="Example Parent",
+    )
+
+    assert first.status == "written"
+    assert first.item.value == "fahrenheit"
+    assert first.item.namespace_id == "personal:default"
+    assert first.item.subject_entity_id == second.item.subject_entity_id
+
+
+def test_self_is_stable_per_request_user(writer):
+    first = writer.write_item(
+        subject="self",
+        key="profile.name",
+        value="Example Friend",
         request_user_id="user_a",
     )
-    assert a.item.subject_entity_id == b.item.subject_entity_id
+    second = writer.write_item(
+        subject="me",
+        key="profile.timezone",
+        value="America/Los_Angeles",
+        request_user_id="user_a",
+    )
+
+    assert first.item.subject_entity_id == second.item.subject_entity_id
 
 
 def test_bad_enum_value_asks_for_clarification(writer):
-    res = writer.write_item(subject="self", key="preferences.temperature_unit", value="kelvin")
-    assert res.status == "needs_clarification"
+    result = writer.write_item(
+        subject="self",
+        key="preferences.temperature_unit",
+        value="kelvin",
+    )
+
+    assert result.status == "needs_clarification"
 
 
-def test_profile_gender_normalizes_chinese_baby_phrase(writer):
-    res = writer.write_item(subject="Baby Example", key="profile.gender", value="男宝宝")
-    assert res.status == "written"
-    assert res.item.predicate == "profile.gender"
-    assert res.item.value == "male"
-    assert res.item.subject_entity_id.startswith("person:")
-
-
-def test_profile_nickname_is_searchable_as_entity_alias(writer):
-    writer.write_item(subject="Example Child Fullname", key="profile.name", value="Example Child Fullname")
-    res = writer.write_item(
-        subject="Example Child Fullname",
+def test_profile_values_normalize_and_update_entity_aliases(writer):
+    child_id = _entity(writer, "Example Child Fullname")
+    gender = writer.write_item(
+        subject=child_id,
+        key="profile.gender",
+        value="男宝宝",
+    )
+    nickname = writer.write_item(
+        subject=child_id,
         key="profile.nickname",
         value="Baby Example",
     )
 
-    assert res.status == "written"
-    entity = writer._store.get_entity(res.item.subject_entity_id)
-    assert entity.canonical_name == "Example Child Fullname"
+    entity = writer.store.get_entity(child_id)
+    assert gender.item.value == "male"
+    assert nickname.status == "written"
     assert "Baby Example" in entity.aliases
 
 
 def test_profile_birth_date_requires_full_year(writer):
+    child_id = _entity(writer, "Example Child")
     partial = writer.write_item(
-        subject="Example Child Fullname",
+        subject=child_id,
         key="profile.birth_date",
         value="--06-03",
     )
     full = writer.write_item(
-        subject="Example Child Fullname",
+        subject=child_id,
         key="profile.birth_date",
         value="2024/06/03",
     )
@@ -100,282 +139,185 @@ def test_profile_birth_date_requires_full_year(writer):
     assert full.item.sensitivity == "private"
 
 
-def test_unknown_entity_compound_key_needs_clarification(writer):
-    res = writer.write_item(subject="self", key="family.child.favorite_food", value="milk")
+def test_unknown_predicate_requires_explicit_graph_declaration(writer):
+    result = writer.write_item(
+        subject="self",
+        key="favorite color",
+        value="blue",
+    )
 
-    assert res.status == "needs_clarification"
-    assert "compound entity key" in res.message
-
-
-# --- private vs secret writes -----------------------------------------------
-
-
-def test_private_curated_write_writes_directly_but_remains_private(writer):
-    res = writer.write_item(subject="home", key="address.street", value="1 Infinite Loop")
-
-    assert res.status == "written"
-    assert res.item.predicate == "address.street"
-    assert res.item.sensitivity == "private"
+    assert result.status == "needs_clarification"
+    assert "graph predicates[]" in result.message
+    assert writer.store.get_predicate_record("favorite_color") is None
 
 
-def test_learned_key_with_phone_value_writes_directly_as_private(writer):
-    res = writer.write_item(subject="self", key="mom contact", value="408-555-1234")
+def test_private_curated_write_is_saved_without_confirmation(writer):
+    home_id = _entity(writer, "Home", entity_type="place")
+    result = writer.write_item(
+        subject=home_id,
+        key="address.street",
+        value="1 Infinite Loop",
+    )
 
-    assert res.status == "written"
-    assert res.item.sensitivity == "private"
+    assert result.status == "written"
+    assert result.item.sensitivity == "private"
 
 
-def test_learned_key_with_ssn_value_needs_confirmation_as_secret(writer):
-    res = writer.write_item(subject="self", key="ssn", value="123-45-6789")
+def test_registered_secret_predicate_requires_confirmation(writer):
+    writer.store.upsert_predicate(
+        PredicateRecord(
+            predicate="identity.ssn",
+            tier="learned",
+            value_type="string",
+            cardinality="single_property",
+            default_sensitivity="secret",
+            description="A government social security number.",
+        )
+    )
+    result = writer.write_item(
+        subject="self",
+        key="identity.ssn",
+        value="123-45-6789",
+    )
 
-    assert res.status == "needs_confirmation"
-    assert res.pending_id
-    confirmed = writer.confirm_pending_item(res.pending_id)
+    assert result.status == "needs_confirmation"
+    confirmed = writer.confirm_pending_item(result.pending_id)
     assert confirmed.status == "written"
     assert confirmed.item.sensitivity == "secret"
 
 
-def test_learned_key_with_credit_card_value_needs_confirmation_as_secret(writer):
-    res = writer.write_item(
-        subject="self",
-        key="credit card",
-        value="4111 1111 1111 1111",
-    )
+@pytest.mark.parametrize(
+    ("key", "value", "predicate", "normalized"),
+    [
+        ("电话", "408-555-1234", "contact.phone", "408-555-1234"),
+        ("email", "ALEX@EXAMPLE.COM", "contact.email", "alex@example.com"),
+        (
+            "website",
+            "exampleclinic.test",
+            "contact.website",
+            "https://exampleclinic.test",
+        ),
+    ],
+)
+def test_contact_aliases_and_values_normalize(
+    writer,
+    key,
+    value,
+    predicate,
+    normalized,
+):
+    entity_id = _entity(writer, "Example Contact")
+    result = writer.write_item(subject=entity_id, key=key, value=value)
 
-    assert res.status == "needs_confirmation"
-    assert res.pending_id
-
-
-def test_contact_phone_alias_writes_directly_as_private(writer):
-    res = writer.write_item(
-        subject="Example Person",
-        key="电话",
-        value="408-555-1234",
-    )
-
-    assert res.status == "written"
-    assert res.item.predicate == "contact.phone"
-    assert res.item.value == "408-555-1234"
-    assert res.item.sensitivity == "private"
-
-
-def test_contact_email_alias_normalizes_and_writes_directly_as_private(writer):
-    res = writer.write_item(
-        subject="Example Person",
-        key="email",
-        value="ALEX@EXAMPLE.COM",
-    )
-
-    assert res.status == "written"
-    assert res.item.predicate == "contact.email"
-    assert res.item.value == "alex@example.com"
-    assert res.item.sensitivity == "private"
-
-
-def test_contact_website_normalizes_url(writer):
-    res = writer.write_item(
-        subject="Example Clinic",
-        key="website",
-        value="exampleclinic.test",
-    )
-
-    assert res.status == "written"
-    assert res.item.predicate == "contact.website"
-    assert res.item.value == "https://exampleclinic.test"
-    assert res.item.sensitivity == "normal"
+    assert result.status == "written"
+    assert result.item.predicate == predicate
+    assert result.item.value == normalized
 
 
 def test_invalid_email_needs_clarification(writer):
-    res = writer.write_item(
-        subject="Example Person",
+    person_id = _entity(writer, "Example Person")
+    result = writer.write_item(
+        subject=person_id,
         key="email",
         value="not-an-email",
     )
 
-    assert res.status == "needs_clarification"
-    assert res.predicate == "contact.email"
+    assert result.status == "needs_clarification"
+    assert result.predicate == "contact.email"
 
 
-def test_learned_low_sensitivity_writes_directly(writer):
-    res = writer.write_item(subject="self", key="favorite color", value="blue")
-    assert res.status == "written"
-    assert res.item.predicate == "favorite_color"
-    assert res.item.sensitivity == "normal"
-    learned = writer._store.get_predicate_record("favorite_color")
-    assert learned is not None
-    assert learned.tier == "learned"
-    assert learned.value_type == "string"
-
-
-def test_confirm_unknown_pending_is_noop(writer):
-    assert writer.confirm_pending_item("nope").status == "noop"
-
-
-# --- relation items ---------------------------------------------------------
-
-
-def test_relation_item_resolves_object_entity(writer):
-    writer.write_item(subject="home", key="address.city", value="Example City")
-    res = writer.write_item(subject="dad", key="residence.place", value="home")
-    assert res.status == "written"
-    assert res.item.value is None  # edge: payload is the object, not a literal
-    assert res.item.object_entity_id.startswith("place:")
-    assert res.item.is_edge
-
-
-def test_pediatrician_edge_resolves_doctor_person(writer):
-    writer.write_item(subject="Baby Example", key="profile.name", value="Baby Example")
-
-    res = writer.write_item(
-        subject="Baby Example",
-        key="healthcare.pediatrician",
-        value="Dr. Jordan Example",
+def test_relation_write_requires_existing_object_entity_id(writer):
+    person_id = _entity(writer, "Example Person")
+    result = writer.write_item(
+        subject=person_id,
+        key="relationship.friend",
+        value="Unknown Friend",
     )
 
-    assert res.status == "written"
-    assert res.item.predicate == "healthcare.pediatrician"
-    assert res.item.value is None
-    assert res.item.object_entity_id.startswith("person:")
-    assert res.item.sensitivity == "private"
-    doctor = writer._store.get_entity(res.item.object_entity_id)
-    assert doctor and doctor.canonical_name == "Dr. Jordan Example"
+    assert result.status == "needs_clarification"
+    assert "write object" in result.message
 
 
-def test_pediatrician_alias_resolves_to_curated_edge(writer):
-    writer.write_item(subject="Baby Example", key="profile.name", value="Baby Example")
-
-    res = writer.write_item(
-        subject="Baby Example",
+def test_relation_alias_resolves_with_explicit_endpoints(writer):
+    person_id = _entity(writer, "Example Person")
+    doctor_id = _entity(writer, "Dr. Jordan Example")
+    result = writer.write_item(
+        subject=person_id,
         key="儿医",
-        value="Dr. Jordan Example",
+        value=doctor_id,
     )
 
-    assert res.status == "written"
-    assert res.item.predicate == "healthcare.pediatrician"
-    assert res.item.object_entity_id.startswith("person:")
+    assert result.status == "written"
+    assert result.item.predicate == "healthcare.pediatrician"
+    assert result.item.object_entity_id == doctor_id
+    assert result.item.sensitivity == "private"
 
 
-def test_dentist_alias_resolves_to_curated_edge(writer):
-    writer.write_item(subject="Example Person", key="profile.name", value="Example Person")
-
-    res = writer.write_item(
-        subject="Example Person",
-        key="牙医",
-        value="Dr. Dental Example",
+def test_family_edge_auto_writes_inverse(writer):
+    child_id = _entity(writer, "Baby Example")
+    result = writer.write_item(
+        subject="self",
+        key="family.child",
+        value=child_id,
     )
 
-    assert res.status == "written"
-    assert res.item.predicate == "healthcare.dentist"
-    assert res.item.object_entity_id.startswith("person:")
-
-
-def test_relationship_aliases_resolve_to_specific_edges(writer):
-    cases = [
-        ("朋友", "relationship.friend", "Example Friend"),
-        ("colleague", "relationship.coworker", "Example Coworker"),
-        ("邻居", "relationship.neighbor", "Example Neighbor"),
-    ]
-
-    for key, predicate, target in cases:
-        res = writer.write_item(subject="self", key=key, value=target)
-        assert res.status == "written"
-        assert res.item.predicate == predicate
-        assert res.item.value is None
-        assert res.item.object_entity_id.startswith("person:")
-
-
-def test_family_child_auto_writes_parent_inverse(writer):
-    res = writer.write_item(subject="self", key="family.child", value="Baby Example")
-
-    assert res.status == "written"
-    inverse = writer._store.search_items(
-        subject_entity_id=res.item.object_entity_id,
+    inverse = writer.store.search_items(
+        subject_entity_id=child_id,
         predicates=["family.parent"],
         include_sensitive=True,
     )
+    assert result.status == "written"
     assert len(inverse) == 1
-    assert inverse[0].object_entity_id == res.item.subject_entity_id
-    assert inverse[0].metadata["auto_inverse_of"] == res.item.id
-
-
-def test_family_parent_auto_writes_child_inverse(writer):
-    res = writer.write_item(
-        subject="Baby Example",
-        key="family.parent",
-        value="Example Parent",
-    )
-
-    assert res.status == "written"
-    inverse = writer._store.search_items(
-        subject_entity_id=res.item.object_entity_id,
-        predicates=["family.child"],
-        include_sensitive=True,
-    )
-    assert len(inverse) == 1
-    assert inverse[0].object_entity_id == res.item.subject_entity_id
-
-
-def test_family_spouse_auto_writes_symmetric_inverse(writer):
-    res = writer.write_item(subject="self", key="family.spouse", value="Taylor Example")
-
-    assert res.status == "written"
-    inverse = writer._store.get_item(
-        subject_entity_id=res.item.object_entity_id,
-        predicate="family.spouse",
-    )
-    assert inverse is not None
-    assert inverse.object_entity_id == res.item.subject_entity_id
+    assert inverse[0].object_entity_id == result.item.subject_entity_id
+    assert inverse[0].metadata["auto_inverse_of"] == result.item.id
 
 
 def test_non_family_relationship_does_not_auto_write_inverse(writer):
-    res = writer.write_item(subject="self", key="relationship.friend", value="Example Friend")
+    friend_id = _entity(writer, "Example Friend")
+    result = writer.write_item(
+        subject="self",
+        key="relationship.friend",
+        value=friend_id,
+    )
 
-    assert res.status == "written"
-    inverse = writer._store.search_items(
-        subject_entity_id=res.item.object_entity_id,
+    inverse = writer.store.search_items(
+        subject_entity_id=friend_id,
         predicates=["relationship.friend"],
         include_sensitive=True,
     )
-    assert not any(fact.object_entity_id == res.item.subject_entity_id for fact in inverse)
-
-
-def test_emergency_contact_alias_resolves_private_edge(writer):
-    res = writer.write_item(
-        subject="self",
-        key="emergency contact",
-        value="Example Contact",
+    assert result.status == "written"
+    assert not any(
+        item.object_entity_id == result.item.subject_entity_id for item in inverse
     )
 
-    assert res.status == "written"
-    assert res.item.predicate == "contact.emergency_contact"
-    assert res.item.object_entity_id.startswith("person:")
-    assert res.item.sensitivity == "private"
 
-
-def test_primary_care_doctor_alias_resolves_private_edge(writer):
-    res = writer.write_item(
+def test_predicates_do_not_enforce_nominal_entity_types(writer):
+    result = writer.write_item(
         subject="self",
-        key="pcp",
-        value="Dr. Primary Example",
+        key="address.city",
+        value="Example City",
     )
 
-    assert res.status == "written"
-    assert res.item.predicate == "healthcare.primary_care_doctor"
-    assert res.item.object_entity_id.startswith("person:")
-    assert res.item.sensitivity == "private"
+    assert result.status == "written"
+    assert result.item.subject_entity_id.startswith("person:")
 
 
-def test_pharmacy_alias_resolves_private_place_edge(writer):
-    res = writer.write_item(
-        subject="self",
-        key="pharmacy",
-        value="Example Pharmacy",
+def test_update_supersedes_prior_property(writer):
+    vehicle_id = _entity(writer, "Family Car", entity_type="vehicle")
+    writer.write_item(
+        subject=vehicle_id,
+        key="address.city",
+        value="Old City",
+    )
+    result = writer.write_item(
+        subject=vehicle_id,
+        key="address.city",
+        value="New City",
     )
 
-    assert res.status == "written"
-    assert res.item.predicate == "healthcare.pharmacy"
-    assert res.item.object_entity_id.startswith("place:")
-    assert res.item.sensitivity == "private"
+    assert result.status == "written"
+    assert result.item.value == "New City"
+    assert result.item.supersedes_item_id is not None
 
 
 def test_work_title_and_unit_preferences_normalize(writer):
@@ -384,52 +326,11 @@ def test_work_title_and_unit_preferences_normalize(writer):
     distance = writer.write_item(subject="self", key="distance unit", value="km")
     weight = writer.write_item(subject="self", key="weight unit", value="lbs")
 
-    assert title.status == "written"
     assert title.item.predicate == "work.title"
-    assert language.status == "written"
     assert language.item.value == "mandarin"
-    assert distance.status == "written"
     assert distance.item.value == "kilometers"
-    assert weight.status == "written"
     assert weight.item.value == "pounds"
 
 
-def test_subject_type_mismatch_asks_for_clarification(writer):
-    res = writer.write_item(subject="self", key="address.city", value="Example City")
-    assert res.status == "needs_clarification"
-    assert "expects subject type" in res.message
-
-
-def test_home_is_not_created_as_person_for_person_predicate(writer):
-    res = writer.write_item(subject="home", key="preferences.temperature_unit", value="f")
-    assert res.status == "needs_clarification"
-
-
-def test_object_type_mismatch_asks_for_clarification(writer):
-    res = writer.write_item(subject="dad", key="residence.place", value="self")
-    assert res.status == "needs_clarification"
-    assert "expects object type" in res.message
-
-
-def test_update_supersedes_via_writer(writer):
-    writer.write_item(subject="home", key="address.city", value="Example City")
-    res = writer.write_item(subject="home", key="address.city", value="Previous Example City")
-    assert res.status == "written"
-    assert res.item.value == "Previous Example City"
-    assert res.item.supersedes_item_id is not None
-
-
-def test_misrouted_existing_subject_clarifies_without_duplicate(writer):
-    # "dad" already exists as a person...
-    writer.write_item(subject="dad", key="profile.name", value="Example Parent")
-    # ...routing a place-only predicate to it must clarify, not create a junk place.
-    res = writer.write_item(subject="dad", key="address.city", value="Example City")
-    assert res.status == "needs_clarification"
-    assert "expects subject type" in res.message
-
-    named_dad = [
-        e
-        for e in writer._store.search_entities(limit=100)
-        if "dad" in [a.lower() for a in e.aliases]
-    ]
-    assert len(named_dad) == 1 and named_dad[0].entity_type == "person"
+def test_confirm_unknown_pending_is_noop(writer):
+    assert writer.confirm_pending_item("nope").status == "noop"

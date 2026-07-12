@@ -4,6 +4,9 @@
 日期：2026-07-01  
 长版 RFC：`docs/memory/personal-knowledge-store-design.md`
 
+> 更新说明（2026-07-11）：Entity type registry、declaration-first 写入和 predicate/type
+> 解耦以 `docs/memory/flexible-entity-types-design.md` 为准。
+
 ---
 
 ## 1. 定位
@@ -58,10 +61,10 @@ V1 中，家庭共享事实写 `household:default`；个人偏好和私有信息
 
 ### Entity
 
-V1 支持这些 entity types：
+V1 预置这些 curated entity types，并允许 Agent 按需注册 learned type：
 
 ```text
-person | place | organization | custom
+person | animal | place | organization | vehicle
 ```
 
 `household:default` 是 namespace，不是 entity。真实实体使用生成的稳定 ID；`dad`、`mom`、

@@ -10,12 +10,14 @@ from nanobot.knowledge.store import KnowledgeStore
 def _remember_graph(
     backend: KnowledgeBackend,
     *,
+    entity_types: list[dict] | None = None,
     entities: list[dict] | None = None,
     properties: list[dict] | None = None,
     relations: list[dict] | None = None,
     request_user_id: str = "default",
 ):
     return backend.remember_graph(
+        entity_types=entity_types or [],
         entities=entities or [],
         properties=properties or [],
         relations=relations or [],
@@ -48,7 +50,9 @@ def test_backend_searches_entities_and_lists_facts(tmp_path):
             ("address.city", "Example City"),
             ("address.state", "EX"),
         }
-        assert all(f.subject and f.subject.entity_id == entities[0].entity_id for f in facts)
+        assert all(
+            f.subject and f.subject.entity_id == entities[0].entity_id for f in facts
+        )
     finally:
         store.close()
 
@@ -108,7 +112,11 @@ def test_backend_writes_multiple_graph_items(tmp_path):
             ],
         )
 
-        assert [write.status for write in result.writes] == ["written", "written", "written"]
+        assert [write.status for write in result.writes] == [
+            "written",
+            "written",
+            "written",
+        ]
         assert [write.predicate for write in result.writes] == [
             "profile.name",
             "profile.gender",
@@ -138,12 +146,16 @@ def test_backend_hard_delete_entity_cascades_attached_items(tmp_path):
                 }
             ],
         )
-        child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
+        child = backend.search_entities(query="Baby Example", entity_types=["person"])[
+            0
+        ]
 
         counts = backend.hard_delete_entity(entity_id=child.entity_id)
 
         assert counts == {"entities": 1, "properties": 2, "relations": 2}
-        assert backend.search_entities(query="Baby Example", entity_types=["person"]) == []
+        assert (
+            backend.search_entities(query="Baby Example", entity_types=["person"]) == []
+        )
         facts = backend.list_items(include_sensitive=True)
         assert {fact.predicate for fact in facts} == {"account.user_id"}
     finally:
@@ -170,9 +182,17 @@ def test_backend_writes_child_graph_profile(tmp_path):
                     "key": "profile.name",
                     "value": "Example Child Fullname",
                 },
-                {"entity_ref": "child", "key": "profile.nickname", "value": "Baby Example"},
+                {
+                    "entity_ref": "child",
+                    "key": "profile.nickname",
+                    "value": "Baby Example",
+                },
                 {"entity_ref": "child", "key": "profile.nickname", "value": "Baby Ex"},
-                {"entity_ref": "child", "key": "profile.birth_date", "value": "--07-14"},
+                {
+                    "entity_ref": "child",
+                    "key": "profile.birth_date",
+                    "value": "--07-14",
+                },
                 {"entity_ref": "child", "key": "profile.gender", "value": "男宝宝"},
             ],
             relations=[
@@ -201,13 +221,20 @@ def test_backend_writes_child_graph_profile(tmp_path):
             "written",
         ]
 
-        child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
+        child = backend.search_entities(query="Baby Example", entity_types=["person"])[
+            0
+        ]
         assert child.canonical_name == "Example Child Fullname"
         assert {"Baby Example", "Baby Ex"}.issubset(set(child.aliases))
 
         facts = backend.list_items(
             subject_entity_id=child.entity_id,
-            predicates=["profile.name", "profile.nickname", "profile.birth_date", "profile.gender"],
+            predicates=[
+                "profile.name",
+                "profile.nickname",
+                "profile.birth_date",
+                "profile.gender",
+            ],
             include_sensitive=True,
         )
         assert {(fact.predicate, fact.value) for fact in facts} == {
@@ -235,7 +262,11 @@ def test_backend_writes_spouse_graph_profile(tmp_path):
                 }
             ],
             properties=[
-                {"entity_ref": "spouse", "key": "profile.name", "value": "Example Friend"},
+                {
+                    "entity_ref": "spouse",
+                    "key": "profile.name",
+                    "value": "Example Friend",
+                },
                 {"entity_ref": "spouse", "key": "profile.nickname", "value": "Ali"},
             ],
             relations=[
@@ -252,7 +283,11 @@ def test_backend_writes_spouse_graph_profile(tmp_path):
             "profile.nickname",
             "family.spouse",
         ]
-        assert [write.status for write in result.writes] == ["written", "written", "written"]
+        assert [write.status for write in result.writes] == [
+            "written",
+            "written",
+            "written",
+        ]
 
         spouse = backend.search_entities(query="Ali", entity_types=["person"])[0]
         assert spouse.canonical_name == "Example Friend"
@@ -336,9 +371,15 @@ def test_backend_records_pediatrician_edge_and_clinic_place(tmp_path):
             "written",
         ]
 
-        child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
-        doctor = backend.search_entities(query="Dr. Jordan Example", entity_types=["person"])[0]
-        clinic = backend.search_entities(query="Example Medical Plaza", entity_types=["place"])[0]
+        child = backend.search_entities(query="Baby Example", entity_types=["person"])[
+            0
+        ]
+        doctor = backend.search_entities(
+            query="Dr. Jordan Example", entity_types=["person"]
+        )[0]
+        clinic = backend.search_entities(
+            query="Example Medical Plaza", entity_types=["place"]
+        )[0]
         child_facts = backend.list_items(
             subject_entity_id=child.entity_id,
             predicates=["healthcare.pediatrician"],
@@ -433,8 +474,12 @@ def test_backend_remembers_explicit_graph_entities_and_edges(tmp_path):
         ]
 
         child = backend.search_entities(query="Baby", entity_types=["person"])[0]
-        doctor = backend.search_entities(query="Dr. Jordan Example", entity_types=["person"])[0]
-        clinic = backend.search_entities(query="Example Medical Plaza", entity_types=["place"])[0]
+        doctor = backend.search_entities(
+            query="Dr. Jordan Example", entity_types=["person"]
+        )[0]
+        clinic = backend.search_entities(
+            query="Example Medical Plaza", entity_types=["place"]
+        )[0]
         child_provider = backend.list_items(
             subject_entity_id=child.entity_id,
             predicates=["healthcare.pediatrician"],
@@ -519,10 +564,13 @@ def test_backend_graph_uses_entity_id_when_provided(tmp_path):
             predicates=["profile.nickname"],
         )
         assert [fact.value for fact in facts] == ["Al"]
-        assert backend.list_items(
-            subject_entity_id=first.id,
-            predicates=["profile.nickname"],
-        ) == []
+        assert (
+            backend.list_items(
+                subject_entity_id=first.id,
+                predicates=["profile.nickname"],
+            )
+            == []
+        )
     finally:
         store.close()
 
@@ -627,10 +675,13 @@ def test_backend_graph_rejects_relation_predicate_in_properties(tmp_path):
 
         assert result.writes[0].status == "needs_clarification"
         assert "set.relations/delete.relations" in result.writes[0].message
-        assert backend.list_items(
-            predicates=["healthcare.pediatrician"],
-            include_sensitive=True,
-        ) == []
+        assert (
+            backend.list_items(
+                predicates=["healthcare.pediatrician"],
+                include_sensitive=True,
+            )
+            == []
+        )
     finally:
         store.close()
 
@@ -698,8 +749,6 @@ def test_backend_graph_rejects_declared_predicate_marked_existing(tmp_path):
                     "value_type": "entity_ref",
                     "cardinality": "single_edge",
                     "sensitivity": "private",
-                    "subject_types": ["person"],
-                    "object_type": "person",
                     "description": "A person's house cleaner or cleaning service contact.",
                 }
             ],
@@ -721,12 +770,17 @@ def test_backend_graph_rejects_declared_predicate_marked_existing(tmp_path):
         assert result.writes[0].status == "needs_clarification"
         assert "was declared in this graph" in result.writes[0].message
         assert store.get_predicate_record("service.cleaner") is None
-        assert backend.list_items(predicates=["service.cleaner"], include_sensitive=True) == []
+        assert (
+            backend.list_items(predicates=["service.cleaner"], include_sensitive=True)
+            == []
+        )
     finally:
         store.close()
 
 
-def test_backend_graph_does_not_persist_declared_predicate_when_entity_ref_fails(tmp_path):
+def test_backend_graph_does_not_persist_declared_predicate_when_entity_ref_fails(
+    tmp_path,
+):
     store = KnowledgeStore(tmp_path / "knowledge.db")
     try:
         backend = KnowledgeBackend(store)
@@ -738,8 +792,6 @@ def test_backend_graph_does_not_persist_declared_predicate_when_entity_ref_fails
                     "value_type": "entity_ref",
                     "cardinality": "single_edge",
                     "sensitivity": "private",
-                    "subject_types": ["person"],
-                    "object_type": "person",
                     "description": "A person's house cleaner or cleaning service contact.",
                 }
             ],
@@ -777,8 +829,6 @@ def test_backend_graph_declares_and_uses_new_edge_predicate(tmp_path):
                     "value_type": "entity_ref",
                     "cardinality": "single_edge",
                     "sensitivity": "private",
-                    "subject_types": ["person"],
-                    "object_type": "person",
                     "description": "A person's house cleaner or cleaning service contact.",
                 }
             ],
@@ -799,8 +849,12 @@ def test_backend_graph_declares_and_uses_new_edge_predicate(tmp_path):
         assert result.predicates[0].status == "created"
         assert result.writes[0].status == "written"
 
-        person = backend.search_entities(query="Example Person", entity_types=["person"])[0]
-        cleaner = backend.search_entities(query="Jordan Cleaner", entity_types=["person"])[0]
+        person = backend.search_entities(
+            query="Example Person", entity_types=["person"]
+        )[0]
+        cleaner = backend.search_entities(
+            query="Jordan Cleaner", entity_types=["person"]
+        )[0]
         facts = backend.list_items(
             subject_entity_id=person.entity_id,
             predicates=["service.cleaner"],
@@ -852,7 +906,9 @@ def test_backend_projects_current_entity_cards(tmp_path):
 
         public_cards = backend.list_entity_cards()
         child_public = next(
-            card for card in public_cards if card.entity.canonical_name == "Baby Example"
+            card
+            for card in public_cards
+            if card.entity.canonical_name == "Baby Example"
         )
         assert [(item.key, item.value) for item in child_public.properties] == [
             ("profile.gender", "male")
@@ -863,7 +919,9 @@ def test_backend_projects_current_entity_cards(tmp_path):
 
         sensitive_cards = backend.list_entity_cards(include_sensitive=True)
         child_sensitive = next(
-            card for card in sensitive_cards if card.entity.canonical_name == "Baby Example"
+            card
+            for card in sensitive_cards
+            if card.entity.canonical_name == "Baby Example"
         )
         assert {
             relation.relation_type for relation in child_sensitive.outgoing_relations
@@ -971,7 +1029,9 @@ def test_backend_get_entity_card_by_id_respects_sensitivity(tmp_path):
             ],
         )
         backend.confirm_write(confirmation_id=result.writes[1].pending_id or "")
-        child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
+        child = backend.search_entities(query="Baby Example", entity_types=["person"])[
+            0
+        ]
 
         public_card = backend.get_entity_card(entity_id=child.entity_id)
         sensitive_card = backend.get_entity_card(
@@ -1031,16 +1091,259 @@ def test_backend_graph_deletes_properties_and_inverse_relations(tmp_path):
 
         assert [item.status for item in result.deletes] == ["deleted", "deleted"]
         assert result.deletes[1].value == {"deleted": 2}
-        child = backend.search_entities(query="Baby Example", entity_types=["person"])[0]
-        assert backend.list_items(
-            subject_entity_id=child.entity_id,
-            predicates=["profile.nickname", "family.parent"],
-            include_sensitive=True,
-        ) == []
-        assert backend.list_items(
-            subject="self",
-            predicates=["family.child"],
-            include_sensitive=True,
-        ) == []
+        child = backend.search_entities(query="Baby Example", entity_types=["person"])[
+            0
+        ]
+        assert (
+            backend.list_items(
+                subject_entity_id=child.entity_id,
+                predicates=["profile.nickname", "family.parent"],
+                include_sensitive=True,
+            )
+            == []
+        )
+        assert (
+            backend.list_items(
+                subject="self",
+                predicates=["family.child"],
+                include_sensitive=True,
+            )
+            == []
+        )
+    finally:
+        store.close()
+
+
+def test_backend_declares_learned_entity_type_before_first_entity(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        result = _remember_graph(
+            backend,
+            entity_types=[
+                {
+                    "type": "appliance",
+                    "description": "A household appliance.",
+                    "aliases": ["device"],
+                }
+            ],
+            entities=[{"ref": "washer", "type": "device", "name": "Washer"}],
+            properties=[
+                {"entity_ref": "washer", "key": "profile.name", "value": "Washer"}
+            ],
+        )
+
+        assert result.entity_types[0].status == "created"
+        assert result.entities[0].entity.entity_type == "appliance"
+        assert result.writes[0].status == "written"
+        assert backend.resolve_entity_type("device").entity_type == "appliance"
+    finally:
+        store.close()
+
+
+def test_backend_does_not_persist_unused_entity_type(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        result = _remember_graph(
+            backend,
+            entity_types=[
+                {"type": "appliance", "description": "A household appliance."}
+            ],
+        )
+
+        assert result.entity_types[0].status == "unused"
+        assert backend.resolve_entity_type("appliance") is None
+    finally:
+        store.close()
+
+
+def test_backend_rejects_custom_and_unknown_entity_types(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        result = _remember_graph(
+            backend,
+            entity_types=[{"type": "custom", "description": "Fallback."}],
+            entities=[
+                {"ref": "one", "type": "custom", "name": "One"},
+                {"ref": "two", "type": "unregistered", "name": "Two"},
+            ],
+        )
+
+        assert result.entity_types[0].status == "needs_clarification"
+        assert [entity.status for entity in result.entities] == [
+            "needs_clarification",
+            "needs_clarification",
+        ]
+        assert backend.search_entities(query="One") == []
+    finally:
+        store.close()
+
+
+def test_backend_write_endpoints_are_declaration_first(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        declared = _remember_graph(
+            backend,
+            entities=[{"ref": "car", "type": "vehicle", "name": "Family Car"}],
+            properties=[
+                {"entity_ref": "car", "key": "profile.name", "value": "Family Car"}
+            ],
+        )
+        entity_id = declared.entities[0].entity.entity_id
+
+        raw_name = _remember_graph(
+            backend,
+            properties=[
+                {
+                    "entity_ref": "Family Car",
+                    "key": "profile.nickname",
+                    "value": "Road Trip Car",
+                }
+            ],
+        )
+        by_id = _remember_graph(
+            backend,
+            properties=[
+                {
+                    "entity_ref": entity_id,
+                    "key": "profile.nickname",
+                    "value": "Road Trip Car",
+                }
+            ],
+        )
+
+        assert raw_name.writes[0].status == "needs_clarification"
+        assert "entity ids or declared graph refs" in raw_name.writes[0].message
+        assert by_id.writes[0].status == "written"
+    finally:
+        store.close()
+
+
+def test_backend_predicates_do_not_reject_nominal_entity_types(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        result = _remember_graph(
+            backend,
+            entities=[{"ref": "person", "type": "person", "name": "Example Person"}],
+            properties=[
+                {"entity_ref": "person", "key": "address.city", "value": "Example City"}
+            ],
+        )
+
+        assert result.writes[0].status == "written"
+        assert result.writes[0].item.subject_entity_id.startswith("person:")
+
+        store._conn.execute(
+            "UPDATE knowledge_predicates SET subject_types = ?, object_type = ? "
+            "WHERE predicate = ?",
+            ('["place"]', "place", "address.city"),
+        )
+        store._conn.commit()
+        ignored_legacy_columns = _remember_graph(
+            backend,
+            entities=[{"ref": "other", "type": "person", "name": "Other Person"}],
+            properties=[
+                {"entity_ref": "other", "key": "address.city", "value": "Other City"}
+            ],
+        )
+        assert ignored_legacy_columns.writes[0].status == "written"
+    finally:
+        store.close()
+
+
+def test_backend_updates_legacy_custom_entity_by_id(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        legacy = store.upsert_entity(
+            Entity(id="custom:legacy", entity_type="custom", canonical_name="Legacy")
+        )
+        backend = KnowledgeBackend(store)
+
+        result = _remember_graph(
+            backend,
+            properties=[
+                {
+                    "entity_ref": legacy.id,
+                    "key": "profile.nickname",
+                    "value": "Old Thing",
+                }
+            ],
+        )
+
+        assert result.writes[0].status == "written"
+        assert result.writes[0].item.subject_entity_id == "custom:legacy"
+    finally:
+        store.close()
+
+
+def test_backend_animal_can_use_residence_relation(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        result = _remember_graph(
+            backend,
+            entities=[
+                {"ref": "pet", "type": "animal", "name": "Mochi"},
+                {"ref": "home", "type": "place", "name": "Home"},
+            ],
+            relations=[
+                {
+                    "subject_ref": "pet",
+                    "relation_type": "residence.place",
+                    "object_ref": "home",
+                }
+            ],
+        )
+
+        assert result.writes[0].status == "written"
+        assert result.writes[0].item.subject_entity_id.startswith("animal:")
+        assert result.writes[0].item.object_entity_id.startswith("place:")
+    finally:
+        store.close()
+
+
+def test_backend_same_name_wrong_type_still_requires_clarification(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        _remember_graph(
+            backend,
+            entities=[{"ref": "child", "type": "person", "name": "Mochi"}],
+        )
+        result = _remember_graph(
+            backend,
+            entities=[{"ref": "pet", "type": "animal", "name": "Mochi"}],
+        )
+
+        assert result.entities[0].status == "needs_clarification"
+        assert result.entities[0].candidates[0].entity_type == "person"
+        assert backend.search_entities(query="Mochi", entity_types=["animal"]) == []
+    finally:
+        store.close()
+
+
+def test_backend_rejects_same_batch_entity_type_alias_conflict(tmp_path):
+    store = KnowledgeStore(tmp_path / "knowledge.db")
+    try:
+        backend = KnowledgeBackend(store)
+        result = _remember_graph(
+            backend,
+            entity_types=[
+                {
+                    "type": "appliance",
+                    "description": "A household appliance.",
+                    "aliases": ["device"],
+                },
+                {"type": "device", "description": "A generic device."},
+            ],
+        )
+
+        assert result.entity_types[0].status == "unused"
+        assert result.entity_types[1].status == "needs_clarification"
+        assert "conflicts" in result.entity_types[1].message
     finally:
         store.close()

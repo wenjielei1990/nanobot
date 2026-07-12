@@ -7,6 +7,7 @@
 - `docs/memory/personal-knowledge-store-v1-brief.md`
 - `docs/memory/knowledge-store-next-work-plan.md`
 - `docs/memory/knowledge-vs-memory-boundary.md`
+- `docs/memory/flexible-entity-types-design.md`
 
 ## 1. 背景
 
@@ -34,7 +35,7 @@ Knowledge Store 面向真实生活助理后，一次写入很难保证完全正�
 第一次系统可能只能创建一个模糊 entity：
 
 ```text
-place/custom: "Baby Example's pediatrician"
+place: "Baby Example's pediatrician location"
   address.street = ...
 ```
 
@@ -270,42 +271,51 @@ V1 静态规则：
 
 ```text
 entity_type=place, canonical_name="Jordan Example, M.D."
-entity_type=person, has address.street directly
 entity_type=person, name contains "Clinic" / "Office"
 ```
 
 规则：
 
 - person indicators：M.D.、Dr、医生、儿医、人名结构。
-- place indicators：address facts、office、clinic、hospital。
+- place indicators：office、clinic、hospital，以及明显表示物理地点的 description。
 - organization indicators：Inc、LLC、Health、Medical Group、公司。
+
+`address.*` 不再单独作为 place indicator；person/organization 也可能合理拥有 location
+capability。
 
 建议：
 
-- `change_entity_type(entity_id, new_type)`。
+- 建议未来执行用户确认式 `migrate_entity_type(entity_id, new_type)`，创建新 ID 并迁移图。
 - 或建议拆分 person + place。
 
 V1 只报 warning，不自动修改。
 
-### 6.6 Fact On Wrong Subject Type
+### 6.6 Predicate Semantic Anomaly
 
-检测形态：
+检测形态示例：
 
 ```text
-person address.street = ...
-place profile.birth_date = ...
+person animal.species = ...
+organization profile.birth_date = ...
 ```
 
-现在 writer 对 curated predicates 已有 subject type 校验，但历史数据或 learned predicate 仍可能出错。
+Predicate Registry 不再保存或读取 `subject_types/object_type`，Backend 也不维护
+predicate/entity type compatibility matrix。Doctor 因此不能把 nominal type mismatch 当作
+确定性 schema error。
 
 规则：
 
-- 根据 `CURATED_PREDICATES[predicate].subject_types` 检查 subject entity type。
+- 根据 predicate description/examples、entity card 和实际 properties/relations 做
+  LLM/heuristic anomaly detection。
+- 只报告高概率语义误用，并展示完整 evidence。
+- severity 默认为 info/advisory，不阻断后续写入。
+- address/location 等可被多个 nominal types 合理使用的 capability predicates 不应仅因
+  entity type 不同而报告问题。
 
 建议：
 
-- 如果是 address on person，建议创建/选择 place，然后迁移 address facts。
-- 如果是 profile on place，建议改 entity type 或迁移 fact。
+- 建议用户确认 predicate 是否选错、entity 是否错型，或是否确实是合理的开放语义用法。
+- 确认错型后，未来通过用户确认式 entity migration 修复；V1 不自动 retype 或移动知识。
 
 ### 6.7 Sensitive Value In Unsafe Place
 
@@ -502,7 +512,7 @@ Doctor V1 只负责检测，不负责修复。
 DoctorSuggestion(action="merge_entities", payload={...})
 DoctorSuggestion(action="create_edge", payload={...})
 DoctorSuggestion(action="move_facts", payload={...})
-DoctorSuggestion(action="change_entity_type", payload={...})
+DoctorSuggestion(action="migrate_entity_type", payload={...})
 ```
 
 执行路径：
@@ -576,7 +586,7 @@ tests/test_knowledge_doctor.py
 1. compound role entity
 2. orphan place / organization
 3. duplicate entity candidates
-4. fact on wrong subject type
+4. predicate semantic anomaly（advisory，不读取 type matrix）
 5. sensitivity mismatch
 6. missing reciprocal / inverse edge
 

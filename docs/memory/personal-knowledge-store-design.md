@@ -4,6 +4,11 @@
 日期：2026-07-01  
 主题：在 nanobot 中引入个人知识库，并与现有 memstore / transcript 分工协作
 
+> 更新说明（2026-07-11）：本文中的固定 `ENTITY_TYPES`、predicate
+> `subject_types/object_types` 和基于 type hint 的隐式写入解析，已被
+> `docs/memory/flexible-entity-types-design.md` 取代。相关段落保留为早期设计背景，不代表
+> 当前实现方向。
+
 ---
 
 ## 0. V1 Scope 与关键决策（2026-07-01）

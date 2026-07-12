@@ -3347,6 +3347,7 @@ function createKnowledgeRuntimeSection(payload) {
     ["relations", counts.relations ?? 0],
     ["cards", counts.entity_cards ?? 0],
     ["temporal", counts.temporal_overrides ?? 0],
+    ["types", counts.entity_types ?? 0],
     ["predicates", counts.predicates ?? 0],
     ["changes", counts.changes ?? 0],
   ]) {
@@ -3815,18 +3816,36 @@ function renderKnowledgeView() {
     ),
   );
 
+  const entityTypeColumns = [
+    { key: "entity_type", label: "Entity Type" },
+    { key: "tier", label: "Tier" },
+    { key: "status", label: "Status" },
+    {
+      key: "aliases",
+      label: "Aliases",
+      render: (row) => (Array.isArray(row.aliases) ? row.aliases.join(", ") : ""),
+    },
+    { key: "description", label: "Description" },
+  ];
+  const entityTypes = Array.isArray(payload.entity_types) ? payload.entity_types : [];
+  elements.knowledgeContent.appendChild(
+    createFoldableSettingsSection(
+      "Entity Types",
+      entityTypes,
+      createKnowledgeTable(
+        entityTypeColumns,
+        entityTypes,
+        "No entity types found.",
+      ),
+    ),
+  );
+
   const predicateColumns = [
     { key: "predicate", label: "Predicate" },
     { key: "tier", label: "Tier" },
     { key: "value_type", label: "Value Type" },
     { key: "cardinality", label: "Cardinality" },
     { key: "default_sensitivity", label: "Sensitivity" },
-    {
-      key: "subject_types",
-      label: "Subject Types",
-      render: (row) => (Array.isArray(row.subject_types) ? row.subject_types.join(", ") : ""),
-    },
-    { key: "object_type", label: "Object Type" },
     { key: "inverse_predicate", label: "Inverse" },
     {
       key: "auto_inverse",
@@ -3839,6 +3858,11 @@ function renderKnowledgeView() {
       render: (row) => (Array.isArray(row.aliases) ? row.aliases.join(", ") : ""),
     },
     { key: "description", label: "Description" },
+    {
+      key: "examples",
+      label: "Examples",
+      render: (row) => (Array.isArray(row.examples) ? row.examples.join("; ") : ""),
+    },
   ];
   const predicatesBadge = document.createElement("div");
   predicatesBadge.className = "knowledge-runtime-badges";

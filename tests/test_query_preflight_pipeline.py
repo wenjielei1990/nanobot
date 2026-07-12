@@ -524,12 +524,18 @@ async def test_agent_loop_uses_injected_query_preflight_pipeline(
 
 def _weather_request(content: str) -> RuntimeRequest:
     return RuntimeRequest(
-        session_key="cli:direct", channel="cli", sender_id="user", chat_id="direct",
-        message_id="", content=content, timestamp=datetime.now(timezone.utc),
+        session_key="cli:direct",
+        channel="cli",
+        sender_id="user",
+        chat_id="direct",
+        message_id="",
+        content=content,
+        timestamp=datetime.now(timezone.utc),
     )
 
 
 def test_preflight_injects_knowledge_for_weather_turn(tmp_path: Path) -> None:
+    from nanobot.knowledge.models import Entity
     from nanobot.knowledge.provider import KnowledgeContextProvider
     from nanobot.knowledge.store import KnowledgeStore
     from nanobot.knowledge.writer import KnowledgeWriter
@@ -538,11 +544,19 @@ def test_preflight_injects_knowledge_for_weather_turn(tmp_path: Path) -> None:
     store = KnowledgeStore(tmp_path / "knowledge.db")
     writer = KnowledgeWriter(store)
     # A cli/user request resolves to request_user_id "cli:user".
-    writer.write_item(
-        subject="home", key="address.city", value="Example City", request_user_id="cli:user"
+    home = store.upsert_entity(
+        Entity(id="", entity_type="place", canonical_name="Home", aliases=["home"])
     )
     writer.write_item(
-        subject="self", key="preferences.temperature_unit", value="fahrenheit",
+        subject=home.id,
+        key="address.city",
+        value="Example City",
+        request_user_id="cli:user",
+    )
+    writer.write_item(
+        subject="self",
+        key="preferences.temperature_unit",
+        value="fahrenheit",
         request_user_id="cli:user",
     )
 
@@ -558,10 +572,18 @@ def test_preflight_injects_knowledge_for_weather_turn(tmp_path: Path) -> None:
         knowledge_provider=KnowledgeContextProvider(store),
     )
 
-    system = pipeline.prepare(request=_weather_request("今天天气怎么样?")).runtime_messages[0].content
+    system = (
+        pipeline.prepare(request=_weather_request("今天天气怎么样?"))
+        .runtime_messages[0]
+        .content
+    )
     assert "Home city: Example City" in system
     assert "Preferred temperature unit: fahrenheit" in system
 
     # A non-weather turn injects nothing.
-    other = pipeline.prepare(request=_weather_request("帮我写封邮件")).runtime_messages[0].content
+    other = (
+        pipeline.prepare(request=_weather_request("帮我写封邮件"))
+        .runtime_messages[0]
+        .content
+    )
     assert "Home city" not in other

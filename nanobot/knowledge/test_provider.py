@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import pytest
 
+from nanobot.knowledge.models import Entity
 from nanobot.knowledge.provider import KnowledgeContextProvider
 from nanobot.knowledge.store import KnowledgeStore
 from nanobot.knowledge.writer import KnowledgeWriter
@@ -20,8 +21,11 @@ def env(tmp_path):
 
 
 def _seed_home_and_units(writer):
-    writer.write_item(subject="home", key="address.city", value="Example City")
-    writer.write_item(subject="home", key="address.state", value="EX")
+    home = writer.store.upsert_entity(
+        Entity(id="", entity_type="place", canonical_name="Home", aliases=["home"])
+    )
+    writer.write_item(subject=home.id, key="address.city", value="Example City")
+    writer.write_item(subject=home.id, key="address.state", value="EX")
     writer.write_item(subject="self", key="preferences.temperature_unit", value="华氏")
 
 
@@ -77,9 +81,14 @@ def test_missing_facts_are_skipped(env):
 
 def test_fetch_filters_sensitive_by_default(env):
     writer, provider = env
-    # address.street is private → goes through confirmation
-    res = writer.write_item(subject="home", key="address.street", value="1 Infinite Loop")
-    writer.confirm_pending_item(res.pending_id)
+    home = writer.store.upsert_entity(
+        Entity(id="", entity_type="place", canonical_name="Home", aliases=["home"])
+    )
+    writer.write_item(
+        subject=home.id,
+        key="address.street",
+        value="1 Infinite Loop",
+    )
 
     # A private fact is withheld by default, surfaced only when explicitly allowed.
     assert provider._fetch("home", "address.street", "default", False) is None
@@ -90,11 +99,15 @@ def test_fetch_filters_sensitive_by_default(env):
 def test_per_user_units_are_isolated(env):
     writer, provider = env
     writer.write_item(
-        subject="self", key="preferences.temperature_unit", value="c",
+        subject="self",
+        key="preferences.temperature_unit",
+        value="c",
         request_user_id="telegram:dad",
     )
     writer.write_item(
-        subject="self", key="preferences.temperature_unit", value="f",
+        subject="self",
+        key="preferences.temperature_unit",
+        value="f",
         request_user_id="telegram:mom",
     )
 

@@ -13,7 +13,13 @@ from dataclasses import asdict, dataclass, field
 from typing import Any, Literal
 
 from nanobot.knowledge.current_view import KnowledgeCurrentViewResolver
-from nanobot.knowledge.models import Entity, KnowledgeItem, PredicateRecord
+from nanobot.knowledge.models import (
+    DEFAULT_NAMESPACE,
+    Entity,
+    EntityTypeRecord,
+    KnowledgeItem,
+    PredicateRecord,
+)
 from nanobot.knowledge.store import KnowledgeStore
 
 Severity = Literal["info", "warning", "error"]
@@ -51,9 +57,7 @@ class DoctorIssue:
 
     def to_dict(self) -> dict[str, Any]:
         data = asdict(self)
-        data["suggestions"] = [
-            suggestion.to_dict() for suggestion in self.suggestions
-        ]
+        data["suggestions"] = [suggestion.to_dict() for suggestion in self.suggestions]
         return data
 
 
@@ -110,6 +114,11 @@ class KnowledgeDoctor:
             include_learned=True,
             limit=self._predicate_limit,
         )
+        entity_types = self._store.list_entity_types(
+            include_learned=True,
+            include_deprecated=True,
+            limit=self._predicate_limit,
+        )
 
         entity_by_id = {entity.id: entity for entity in entities}
         predicate_by_key = {predicate.predicate: predicate for predicate in predicates}
@@ -117,20 +126,17 @@ class KnowledgeDoctor:
         issues: list[DoctorIssue] = []
         issues.extend(self._duplicate_entity_issues(entities))
         issues.extend(self._missing_card_text_issues(entities))
+        issues.extend(self._entity_type_registry_issues(entities, entity_types))
         issues.extend(self._orphan_relation_issues(items, entity_by_id))
         issues.extend(self._predicate_registry_issues(items, predicate_by_key))
-        issues.extend(
-            self._subject_type_issues(items, entity_by_id, predicate_by_key)
-        )
-        issues.extend(
-            self._sensitivity_issues(items, entity_by_id, predicate_by_key)
-        )
+        issues.extend(self._sensitivity_issues(items, entity_by_id, predicate_by_key))
         issues.extend(
             self._missing_inverse_issues(items, entity_by_id, predicate_by_key)
         )
 
         filtered = [
-            issue for issue in issues
+            issue
+            for issue in issues
             if (include_info or issue.severity != "info")
             and (not kinds or issue.kind in kinds)
         ]
@@ -172,8 +178,7 @@ class KnowledgeDoctor:
                     severity="warning",
                     title="Possible duplicate entities",
                     summary=(
-                        f"{len(unique)} {entity_type} entities share label "
-                        f"{label!r}."
+                        f"{len(unique)} {entity_type} entities share label {label!r}."
                     ),
                     entity_ids=entity_ids,
                     evidence={
@@ -308,47 +313,54 @@ class KnowledgeDoctor:
             )
         return issues
 
-    def _subject_type_issues(
+    def _entity_type_registry_issues(
         self,
-        items: list[KnowledgeItem],
-        entity_by_id: dict[str, Entity],
-        predicate_by_key: dict[str, PredicateRecord],
+        entities: list[Entity],
+        entity_types: list[EntityTypeRecord],
     ) -> list[DoctorIssue]:
+        by_key = {
+            (record.namespace_id, record.entity_type): record for record in entity_types
+        }
         issues: list[DoctorIssue] = []
-        for item in items:
-            predicate = predicate_by_key.get(item.predicate)
-            subject = entity_by_id.get(item.subject_entity_id)
-            if (
-                predicate is None
-                or subject is None
-                or not predicate.subject_types
-                or subject.entity_type in predicate.subject_types
-            ):
+        for entity in entities:
+            record = by_key.get(
+                (entity.namespace_id, entity.entity_type)
+            ) or by_key.get((DEFAULT_NAMESPACE, entity.entity_type))
+            if record is not None and record.status == "active":
                 continue
+            legacy_custom = entity.entity_type == "custom"
             issues.append(
                 _issue(
-                    kind="subject_type_mismatch",
-                    severity="warning",
-                    title="Predicate is attached to an unexpected entity type",
-                    summary=(
-                        f"{item.predicate} expects "
-                        f"{', '.join(predicate.subject_types)}, but subject is "
-                        f"{subject.entity_type}."
+                    kind=(
+                        "legacy_custom_entity_type"
+                        if legacy_custom
+                        else "entity_type_not_registered"
                     ),
-                    entity_ids=[subject.id],
-                    fact_ids=[item.id],
+                    severity="warning",
+                    title=(
+                        "Entity uses deprecated custom type"
+                        if legacy_custom
+                        else "Entity type is not registered"
+                    ),
+                    summary=(
+                        f"{entity.canonical_name or entity.id} uses "
+                        f"{entity.entity_type!r}, which is not an active entity type."
+                    ),
+                    entity_ids=[entity.id],
                     evidence={
-                        "predicate": item.predicate,
-                        "subject_entity_id": subject.id,
-                        "subject_entity_type": subject.entity_type,
-                        "expected_subject_types": predicate.subject_types,
+                        "entity_id": entity.id,
+                        "entity_type": entity.entity_type,
+                        "registry_status": record.status if record else "missing",
                     },
                     suggestions=[
                         DoctorSuggestion(
-                            action="move_item_or_change_entity_type",
-                            confidence=0.65,
-                            summary="Review whether this item belongs on another entity or the entity type is wrong.",
-                            payload={"item_id": item.id, "entity_id": subject.id},
+                            action="review_entity_type_migration",
+                            confidence=0.8 if legacy_custom else 0.7,
+                            summary=(
+                                "Choose a meaningful registered type and migrate this "
+                                "entity through a future confirmed retype flow."
+                            ),
+                            payload={"entity_id": entity.id},
                         )
                     ],
                 )
@@ -507,12 +519,14 @@ def _issue(
     entity_ids = entity_ids or []
     fact_ids = fact_ids or []
     evidence = evidence or {}
-    raw = "|".join([
-        kind,
-        ",".join(sorted(entity_ids)),
-        ",".join(sorted(fact_ids)),
-        str(sorted(evidence.items())),
-    ])
+    raw = "|".join(
+        [
+            kind,
+            ",".join(sorted(entity_ids)),
+            ",".join(sorted(fact_ids)),
+            str(sorted(evidence.items())),
+        ]
+    )
     digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:12]
     return DoctorIssue(
         issue_id=f"kd_{digest}",

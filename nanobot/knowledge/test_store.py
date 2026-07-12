@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import pytest
 
-from nanobot.knowledge.models import Entity, KnowledgeItem
+from nanobot.knowledge.models import Entity, EntityTypeRecord, KnowledgeItem
 from nanobot.knowledge.predicates import derive_slot_key, resolve_predicate
 from nanobot.knowledge.store import KnowledgeStore
 
@@ -18,18 +18,34 @@ def store(tmp_path):
 
 
 def _item(subject, predicate, value=None, **kw):
-    return KnowledgeItem(subject_entity_id=subject, predicate=predicate, value=value, **kw)
+    return KnowledgeItem(
+        subject_entity_id=subject, predicate=predicate, value=value, **kw
+    )
 
 
 def _entity_type_for_id(entity_id: str) -> str:
     entity_type = entity_id.split(":", 1)[0]
-    return entity_type if entity_type in {"person", "place", "organization", "custom"} else "custom"
+    return (
+        entity_type
+        if entity_type
+        in {
+            "person",
+            "animal",
+            "place",
+            "organization",
+            "vehicle",
+            "custom",
+        }
+        else "custom"
+    )
 
 
 def _ensure_entities(store: KnowledgeStore, *entity_ids: str | None) -> None:
     for entity_id in entity_ids:
         if entity_id and store.get_entity(entity_id) is None:
-            store.upsert_entity(Entity(id=entity_id, entity_type=_entity_type_for_id(entity_id)))
+            store.upsert_entity(
+                Entity(id=entity_id, entity_type=_entity_type_for_id(entity_id))
+            )
 
 
 def _upsert_item(store: KnowledgeStore, subject, predicate, value=None, **kw):
@@ -55,7 +71,9 @@ def _table_columns(store: KnowledgeStore, table: str) -> set[str]:
 
 def test_upsert_generates_id_and_get_roundtrips(store):
     e = store.upsert_entity(
-        Entity(id="", entity_type="place", canonical_name="Home", aliases=["home", "家"])
+        Entity(
+            id="", entity_type="place", canonical_name="Home", aliases=["home", "家"]
+        )
     )
     assert e.id.startswith("place:")
     got = store.get_entity(e.id)
@@ -112,8 +130,12 @@ def test_provided_description_is_preserved(store):
 
 
 def test_search_entities_by_type_and_alias(store):
-    store.upsert_entity(Entity(id="", entity_type="place", canonical_name="Home", aliases=["家"]))
-    store.upsert_entity(Entity(id="", entity_type="person", canonical_name="Example Friend"))
+    store.upsert_entity(
+        Entity(id="", entity_type="place", canonical_name="Home", aliases=["家"])
+    )
+    store.upsert_entity(
+        Entity(id="", entity_type="person", canonical_name="Example Friend")
+    )
 
     assert len(store.search_entities(entity_type="place")) == 1
     by_alias = store.search_entities(text="家")
@@ -162,7 +184,9 @@ def test_store_uses_entity_properties_and_relations_tables(store):
 
 
 def test_upsert_item_and_get(store):
-    f = _upsert_item(store, "place:home", "address.city", "Example City", value_type="address")
+    f = _upsert_item(
+        store, "place:home", "address.city", "Example City", value_type="address"
+    )
     assert f.id and f.slot_key == "address.city" and f.status == "active"
     got = store.get_item(subject_entity_id="place:home", predicate="address.city")
     assert got.value == "Example City"
@@ -177,7 +201,12 @@ def test_upsert_item_requires_existing_object_entity(store):
     _ensure_entities(store, "person:p1")
     with pytest.raises(ValueError, match="object_entity_id"):
         store.upsert_item(
-            _item("person:p1", "family.child", value_type="entity_ref", object_entity_id="Baby Example")
+            _item(
+                "person:p1",
+                "family.child",
+                value_type="entity_ref",
+                object_entity_id="Baby Example",
+            )
         )
 
 
@@ -186,7 +215,10 @@ def test_update_supersedes_prior_active(store):
     f2 = _upsert_item(store, "place:home", "address.city", "Previous Example City")
 
     assert f2.supersedes_item_id == f1.id
-    assert store.get_item(subject_entity_id="place:home", predicate="address.city").value == "Previous Example City"
+    assert (
+        store.get_item(subject_entity_id="place:home", predicate="address.city").value
+        == "Previous Example City"
+    )
 
     hist = store.history(subject_entity_id="place:home", predicate="address.city")
     assert [h.value for h in hist] == ["Previous Example City", "Example City"]
@@ -206,7 +238,10 @@ def test_idempotent_write_is_noop(store):
     f1 = _upsert_item(store, "place:home", "address.city", "Example City")
     f2 = _upsert_item(store, "place:home", "address.city", "Example City")
     assert f2.id == f1.id
-    assert len(store.history(subject_entity_id="place:home", predicate="address.city")) == 1
+    assert (
+        len(store.history(subject_entity_id="place:home", predicate="address.city"))
+        == 1
+    )
 
 
 # --- facts: cardinality -----------------------------------------------------
@@ -214,15 +249,25 @@ def test_idempotent_write_is_noop(store):
 
 def test_multi_edge_facts_coexist(store):
     c1 = _upsert_item(
-        store, "person:p1", "family.child", value_type="entity_ref", object_entity_id="person:c1"
+        store,
+        "person:p1",
+        "family.child",
+        value_type="entity_ref",
+        object_entity_id="person:c1",
     )
     c2 = _upsert_item(
-        store, "person:p1", "family.child", value_type="entity_ref", object_entity_id="person:c2"
+        store,
+        "person:p1",
+        "family.child",
+        value_type="entity_ref",
+        object_entity_id="person:c2",
     )
     assert c1.slot_key == "family.child:person:c1"
     assert c2.slot_key == "family.child:person:c2"
 
-    facts = store.search_items(subject_entity_id="person:p1", predicates=["family.child"])
+    facts = store.search_items(
+        subject_entity_id="person:p1", predicates=["family.child"]
+    )
     assert {f.object_entity_id for f in facts} == {"person:c1", "person:c2"}
 
 
@@ -233,19 +278,31 @@ def test_multi_literal_facts_coexist(store):
     assert n1.slot_key == "profile.nickname:baby example"
     assert n2.slot_key == "profile.nickname:baby ex"
 
-    facts = store.search_items(subject_entity_id="person:p1", predicates=["profile.nickname"])
+    facts = store.search_items(
+        subject_entity_id="person:p1", predicates=["profile.nickname"]
+    )
     assert {f.value for f in facts} == {"Baby Example", "Baby Ex"}
 
 
 def test_single_edge_supersedes(store):
     a = _upsert_item(
-        store, "person:mom", "work.place", value_type="entity_ref", object_entity_id="place:w1"
+        store,
+        "person:mom",
+        "work.place",
+        value_type="entity_ref",
+        object_entity_id="place:w1",
     )
     b = _upsert_item(
-        store, "person:mom", "work.place", value_type="entity_ref", object_entity_id="place:w2"
+        store,
+        "person:mom",
+        "work.place",
+        value_type="entity_ref",
+        object_entity_id="place:w2",
     )
     assert b.supersedes_item_id == a.id
-    facts = store.search_items(subject_entity_id="person:mom", predicates=["work.place"])
+    facts = store.search_items(
+        subject_entity_id="person:mom", predicates=["work.place"]
+    )
     assert len(facts) == 1 and facts[0].object_entity_id == "place:w2"
 
 
@@ -255,7 +312,9 @@ def test_single_edge_supersedes(store):
 def test_delete_frees_slot(store):
     f = _upsert_item(store, "place:home", "address.city", "Example City")
     store.delete_item(f.id)
-    assert store.get_item(subject_entity_id="place:home", predicate="address.city") is None
+    assert (
+        store.get_item(subject_entity_id="place:home", predicate="address.city") is None
+    )
     changes = store.list_changes(
         target_type="entity_property",
         target_id=f.subject_entity_id,
@@ -273,15 +332,23 @@ def test_hard_delete_item_removes_history_row(store):
 
     assert store.hard_delete_item(f.id) is True
 
-    assert store.get_item(subject_entity_id="place:home", predicate="address.city") is None
+    assert (
+        store.get_item(subject_entity_id="place:home", predicate="address.city") is None
+    )
     assert store.history(subject_entity_id="place:home", predicate="address.city") == []
     assert store.hard_delete_item(f.id) is False
 
 
 def test_hard_delete_entity_removes_attached_items(store):
-    home = store.upsert_entity(Entity(id="", entity_type="place", canonical_name="Home"))
-    child = store.upsert_entity(Entity(id="", entity_type="person", canonical_name="Baby Example"))
-    other = store.upsert_entity(Entity(id="", entity_type="person", canonical_name="Example Friend"))
+    home = store.upsert_entity(
+        Entity(id="", entity_type="place", canonical_name="Home")
+    )
+    child = store.upsert_entity(
+        Entity(id="", entity_type="person", canonical_name="Baby Example")
+    )
+    other = store.upsert_entity(
+        Entity(id="", entity_type="person", canonical_name="Example Friend")
+    )
     outgoing = store.upsert_item(_item(home.id, "address.city", "Example City"))
     incoming = store.upsert_item(
         _item(
@@ -308,8 +375,12 @@ def test_hard_delete_entity_removes_attached_items(store):
 
 
 def test_search_excludes_sensitive_by_default(store):
-    _upsert_item(store, "place:home", "address.city", "Example City", sensitivity="normal")
-    _upsert_item(store, "place:home", "address.street", "1 Main St", sensitivity="private")
+    _upsert_item(
+        store, "place:home", "address.city", "Example City", sensitivity="normal"
+    )
+    _upsert_item(
+        store, "place:home", "address.street", "1 Main St", sensitivity="private"
+    )
 
     public = store.search_items(subject_entity_id="place:home")
     assert {f.predicate for f in public} == {"address.city"}
@@ -351,7 +422,9 @@ def test_list_value_roundtrips(store):
         ["Trader Joe's", "Costco"],
         value_type="json",
     )
-    got = store.get_item(subject_entity_id="person:p1", predicate="favorite_grocery_stores")
+    got = store.get_item(
+        subject_entity_id="person:p1", predicate="favorite_grocery_stores"
+    )
     assert got.value == ["Trader Joe's", "Costco"]
 
 
@@ -375,13 +448,11 @@ def test_store_seeds_curated_predicates_and_resolves_alias(store):
     assert "address.city" in by_predicate
     pediatrician = by_predicate["healthcare.pediatrician"]
     assert pediatrician.value_type == "entity_ref"
-    assert pediatrician.object_type == "person"
     assert pediatrician.default_sensitivity == "private"
     assert "pediatrician" in pediatrician.description
     assert "儿医" in pediatrician.aliases
     dentist = by_predicate["healthcare.dentist"]
     assert dentist.value_type == "entity_ref"
-    assert dentist.object_type == "person"
     assert dentist.default_sensitivity == "private"
     assert "牙医" in dentist.aliases
     assert "relationship.person" not in by_predicate
@@ -409,7 +480,7 @@ def test_store_seeds_curated_predicates_and_resolves_alias(store):
     assert by_predicate["contact.emergency_contact"].value_type == "entity_ref"
     assert by_predicate["work.title"].value_type == "string"
     assert by_predicate["healthcare.primary_care_doctor"].value_type == "entity_ref"
-    assert by_predicate["healthcare.pharmacy"].object_type == "place"
+    assert "pharmacy" in by_predicate["healthcare.pharmacy"].description
     assert by_predicate["preferences.language"].value_type == "string"
     assert by_predicate["preferences.distance_unit"].values == ["miles", "kilometers"]
     assert by_predicate["preferences.weight_unit"].values == ["pounds", "kilograms"]
@@ -472,12 +543,111 @@ def test_store_seeds_curated_predicates_and_resolves_alias(store):
     predicate, spec = store.resolve_predicate("药店")
     assert predicate == "healthcare.pharmacy"
     assert spec is not None
-    assert spec.object_type == "place"
+    assert spec.value_type == "entity_ref"
 
     predicate, spec = store.resolve_predicate("距离单位")
     assert predicate == "preferences.distance_unit"
     assert spec is not None
     assert spec.values == ("miles", "kilometers")
+
+
+def test_store_seeds_curated_entity_types_and_resolves_aliases(store):
+    records = store.list_entity_types(include_learned=False)
+
+    assert {record.entity_type for record in records} == {
+        "person",
+        "animal",
+        "place",
+        "organization",
+        "vehicle",
+    }
+    assert store.resolve_entity_type("pet").entity_type == "animal"
+    assert store.resolve_entity_type("car").entity_type == "vehicle"
+    assert store.resolve_entity_type("custom") is None
+
+
+def test_store_reuses_learned_entity_type_definition_without_overwrite(store):
+    original = store.register_entity_type(
+        EntityTypeRecord(
+            entity_type="appliance",
+            namespace_id="household:default",
+            tier="learned",
+            owner_user_id="user_a",
+            description="A household appliance.",
+            aliases=["device"],
+        )
+    )
+    reused = store.register_entity_type(
+        EntityTypeRecord(
+            entity_type="appliance",
+            namespace_id="household:default",
+            tier="learned",
+            owner_user_id="user_b",
+            description="A conflicting replacement.",
+            aliases=["machine"],
+        )
+    )
+
+    assert reused == original
+    assert reused.description == "A household appliance."
+    assert reused.aliases == ["device"]
+    assert store.resolve_entity_type("device").entity_type == "appliance"
+    assert store.resolve_entity_type("machine") is None
+
+
+def test_store_rejects_entity_type_alias_collisions(store):
+    store.register_entity_type(
+        EntityTypeRecord(
+            entity_type="appliance",
+            tier="learned",
+            description="A household appliance.",
+            aliases=["device"],
+        )
+    )
+
+    with pytest.raises(ValueError, match="conflicts"):
+        store.register_entity_type(
+            EntityTypeRecord(
+                entity_type="device",
+                tier="learned",
+                description="A generic device.",
+            )
+        )
+
+
+def test_store_archives_learned_but_not_curated_entity_types(store):
+    store.register_entity_type(
+        EntityTypeRecord(
+            entity_type="appliance",
+            tier="learned",
+            description="A household appliance.",
+        )
+    )
+
+    assert store.archive_entity_type("appliance") is True
+    assert store.resolve_entity_type("appliance") is None
+    assert store.get_entity_type_record("appliance").status == "archived"
+    with pytest.raises(ValueError, match="curated"):
+        store.archive_entity_type("vehicle")
+
+
+def test_store_registers_legacy_custom_as_deprecated_on_reopen(tmp_path):
+    db_path = tmp_path / "legacy-custom.db"
+    store = KnowledgeStore(db_path)
+    store.upsert_entity(
+        Entity(id="custom:legacy", entity_type="custom", canonical_name="Legacy")
+    )
+    store.close()
+
+    reopened = KnowledgeStore(db_path)
+    try:
+        legacy = reopened.get_entity_type_record("custom")
+        assert legacy is not None
+        assert legacy.status == "deprecated"
+        assert reopened.resolve_entity_type("custom") is None
+        assert reopened.get_entity("custom:legacy") is not None
+    finally:
+        reopened.close()
 
 
 def test_curated_alias_wins_over_legacy_learned_predicate(store):
@@ -515,5 +685,10 @@ def test_store_registers_learned_predicate(store):
 def test_derive_slot_key_by_cardinality():
     assert derive_slot_key("address.city", None) == "address.city"  # single_property
     assert derive_slot_key("work.place", "place:w1") == "work.place"  # single_edge
-    assert derive_slot_key("family.child", "person:c1") == "family.child:person:c1"  # multi_edge
-    assert derive_slot_key("profile.nickname", None, "Baby Example") == "profile.nickname:baby example"
+    assert (
+        derive_slot_key("family.child", "person:c1") == "family.child:person:c1"
+    )  # multi_edge
+    assert (
+        derive_slot_key("profile.nickname", None, "Baby Example")
+        == "profile.nickname:baby example"
+    )

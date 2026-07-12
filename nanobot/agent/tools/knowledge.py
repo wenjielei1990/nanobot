@@ -1,7 +1,7 @@
 """Agent tools for reading/writing the personal knowledge backend.
 
-``remember_graph`` records explicit entity declarations plus property/relation
-patches. Secret writes come back needing confirmation, which
+``remember_graph`` records explicit type/entity declarations plus
+property/relation patches. Secret writes come back needing confirmation, which
 ``confirm_knowledge_write`` finalizes.
 The server resolves/creates entities, validates predicates, and enforces storage
 policy.
@@ -20,18 +20,24 @@ from nanobot.knowledge.writer import WriteResult
 
 _REMEMBER_GRAPH_DESC = (
     "Record an explicit knowledge graph chosen from the user's current message. "
-    "Use this when the user introduces people, places, organizations, providers, "
+    "Use this when the user introduces people, animals, places, organizations, "
+    "vehicles, or another durable entity kind, "
     "family members, addresses, or relationships among multiple entities. You "
     "decide the entity nodes plus relationship/property writes; the backend only "
-    "resolves/creates entities, validates predicates/types, writes private "
+    "resolves/creates declared entities, validates predicate shape, writes private "
     "knowledge directly, and asks for confirmation only on secret writes. Pass "
     "graph_json as one JSON object string "
-    'with optional "predicates", plus "entities", "set", and "delete" patches. Entities use '
+    'with optional "entity_types" and "predicates", plus "entities", "set", and '
+    '"delete" patches. Declare a new type before using it, for example '
+    '{"entity_types":[{"type":"appliance","description":"A household appliance"}]}. '
+    "Entities use "
     '{"ref":"child","type":"person","name":"Baby Example","aliases":["Baby"]}. '
     "If search_knowledge returned an entity_id for an existing entity, include it "
-    "in the entity declaration. If a predicate is not in the catalog, explicitly "
-    "declare it in predicates[] with value_type/cardinality/sensitivity and type "
-    "metadata before using it. Prefer set.properties and set.relations: "
+    "in the entity declaration. Set/delete endpoints accept only an entity_id, a "
+    "ref declared in the same graph, or the reserved self ref; never put a raw "
+    "entity name directly in a write. If a predicate is not in the catalog, explicitly "
+    "declare it in predicates[] with description, value_type, cardinality, and "
+    "sensitivity before using it. Prefer set.properties and set.relations: "
     '{"entity_ref":"child","key":"profile.name","value":"Baby Example"} '
     "for properties, or "
     '{"subject_ref":"child","relation_type":"healthcare.pediatrician",'
@@ -58,7 +64,20 @@ def _json(data: dict[str, Any]) -> str:
     return json.dumps(data, ensure_ascii=False)
 
 
-def _write_result_payload(result: WriteResult) -> dict[str, Any]:
+def _entity_endpoint_payload(
+    backend: KnowledgeBackend,
+    entity_id: str | None,
+) -> dict[str, Any] | None:
+    if not entity_id:
+        return None
+    entity = backend.get_entity_result(entity_id)
+    return entity.to_dict() if entity is not None else {"entity_id": entity_id}
+
+
+def _write_result_payload(
+    backend: KnowledgeBackend,
+    result: WriteResult,
+) -> dict[str, Any]:
     if result.status == "written":
         payload = {
             "status": "written",
@@ -67,21 +86,44 @@ def _write_result_payload(result: WriteResult) -> dict[str, Any]:
             "item_id": result.item.id if result.item else None,
             "subject_entity_id": result.item.subject_entity_id if result.item else None,
             "object_entity_id": result.item.object_entity_id if result.item else None,
+            "subject": _entity_endpoint_payload(
+                backend,
+                result.item.subject_entity_id if result.item else None,
+            ),
+            "object_entity": _entity_endpoint_payload(
+                backend,
+                result.item.object_entity_id if result.item else None,
+            ),
             "sensitivity": result.item.sensitivity if result.item else None,
         }
         if result.item and result.item.metadata.get("source") == "temporal_override":
-            payload.update({
-                "source": "temporal_override",
-                "override_id": result.item.metadata.get("override_id"),
-                "effective_from": result.item.metadata.get("effective_from"),
-                "effective_to": result.item.metadata.get("effective_to"),
-            })
+            payload.update(
+                {
+                    "source": "temporal_override",
+                    "override_id": result.item.metadata.get("override_id"),
+                    "effective_from": result.item.metadata.get("effective_from"),
+                    "effective_to": result.item.metadata.get("effective_to"),
+                }
+            )
         return payload
     if result.status == "needs_confirmation":
         return {
             "status": "needs_confirmation",
             "predicate": result.predicate,
             "value": result.value,
+            "subject_entity_id": (
+                result.item.subject_entity_id if result.item else None
+            ),
+            "object_entity_id": (result.item.object_entity_id if result.item else None),
+            "subject": _entity_endpoint_payload(
+                backend,
+                result.item.subject_entity_id if result.item else None,
+            ),
+            "object_entity": _entity_endpoint_payload(
+                backend,
+                result.item.object_entity_id if result.item else None,
+            ),
+            "sensitivity": result.item.sensitivity if result.item else None,
             "confirmation_id": result.pending_id,
             "message": "Ask the user to confirm this secret write before saving.",
         }
@@ -100,6 +142,14 @@ def _write_result_payload(result: WriteResult) -> dict[str, Any]:
             "item_id": result.item.id if result.item else None,
             "subject_entity_id": result.item.subject_entity_id if result.item else None,
             "object_entity_id": result.item.object_entity_id if result.item else None,
+            "subject": _entity_endpoint_payload(
+                backend,
+                result.item.subject_entity_id if result.item else None,
+            ),
+            "object_entity": _entity_endpoint_payload(
+                backend,
+                result.item.object_entity_id if result.item else None,
+            ),
             "message": result.message,
         }
     return {"status": result.status, "message": result.message or "Nothing to do."}
@@ -135,11 +185,13 @@ def _filter_card_items(
         return [], []
     predicate_set = set(predicates)
     properties = [
-        item for item in card.properties
+        item
+        for item in card.properties
         if not predicate_set or item.key in predicate_set
     ]
     relations = [
-        item for item in card.outgoing_relations
+        item
+        for item in card.outgoing_relations
         if not predicate_set or item.relation_type in predicate_set
     ]
     return properties, relations
@@ -153,23 +205,48 @@ def _predicate_catalog(backend: KnowledgeBackend, *, limit: int = 80) -> str:
     lines = ["Available predicate keys:"]
     for record in records:
         if record.value_type == "entity_ref":
-            shape = f"{','.join(record.subject_types) or '*'} -> {record.object_type or 'entity'}"
+            shape = "entity -> entity"
         else:
             shape = record.value_type
             if record.values:
                 shape = f"{shape}({', '.join(record.values)})"
         tier = "" if record.tier == "curated" else " learned"
-        aliases = f"; aliases: {', '.join(record.aliases[:4])}" if record.aliases else ""
+        aliases = (
+            f"; aliases: {', '.join(record.aliases[:4])}" if record.aliases else ""
+        )
         inverse = ""
         if record.inverse_predicate:
             inverse = f"; inverse: {record.inverse_predicate}"
             if record.auto_inverse:
                 inverse += " (repair fallback)"
         description = f"; {record.description}" if record.description else ""
+        examples = (
+            f"; examples: {', '.join(record.examples[:2])}" if record.examples else ""
+        )
         lines.append(
             f"- {record.predicate}: {shape}; {record.cardinality}; "
-            f"{record.default_sensitivity}{tier}{aliases}{inverse}{description}"
+            f"{record.default_sensitivity}{tier}{aliases}{inverse}{description}{examples}"
         )
+    return "\n".join(lines)
+
+
+def _entity_type_catalog(backend: KnowledgeBackend, *, limit: int = 80) -> str:
+    """Render active entity types for prompt-time semantic selection."""
+    records = backend.list_entity_types(include_learned=True, limit=limit)
+    if not records:
+        return ""
+    lines = ["Available entity types:"]
+    for record in records:
+        tier = "" if record.tier == "curated" else " learned"
+        aliases = (
+            f"; aliases: {', '.join(record.aliases[:4])}" if record.aliases else ""
+        )
+        description = f"; {record.description}" if record.description else ""
+        lines.append(f"- {record.entity_type}{tier}{aliases}{description}")
+    lines.append(
+        "For a durable kind not listed above, declare a meaningful lowercase "
+        "snake_case type in graph.entity_types before declaring its first entity."
+    )
     return "\n".join(lines)
 
 
@@ -185,8 +262,10 @@ class RememberGraphTool(Tool):
 
     @property
     def description(self) -> str:
+        entity_types = _entity_type_catalog(self._backend)
         catalog = _predicate_catalog(self._backend)
-        return f"{_REMEMBER_GRAPH_DESC}\n\n{catalog}" if catalog else _REMEMBER_GRAPH_DESC
+        sections = [_REMEMBER_GRAPH_DESC, entity_types, catalog]
+        return "\n\n".join(section for section in sections if section)
 
     @property
     def parameters(self) -> dict[str, Any]:
@@ -197,7 +276,7 @@ class RememberGraphTool(Tool):
                     "type": "string",
                     "description": (
                         "A JSON object string with entities plus set/delete patches. "
-                        'Optionally include predicates for new predicate declarations. '
+                        "Optionally include entity_types and predicates declarations. "
                         'Example: {"entities":[{"ref":"child","type":"person",'
                         '"name":"Baby Example"}],"set":{"relations":[{"subject_ref":'
                         '"self","relation_type":"family.child","object_ref":"child"}]}}'
@@ -259,16 +338,16 @@ class RememberGraphTool(Tool):
                 raise ValueError(
                     f"graph_json.set.properties[{index}] must be an object"
                 )
-            subject = item.get("entity_ref") or item.get("subject") or item.get("subject_ref")
+            subject = (
+                item.get("entity_ref") or item.get("subject") or item.get("subject_ref")
+            )
             predicate = str(item.get("key") or item.get("predicate") or "").strip()
             if not subject:
                 raise ValueError(
                     f"graph_json.set.properties[{index}] is missing 'entity_ref'"
                 )
             if not predicate:
-                raise ValueError(
-                    f"graph_json.set.properties[{index}] is missing 'key'"
-                )
+                raise ValueError(f"graph_json.set.properties[{index}] is missing 'key'")
             if "value" not in item:
                 raise ValueError(
                     f"graph_json.set.properties[{index}] is missing 'value'"
@@ -291,11 +370,11 @@ class RememberGraphTool(Tool):
 
         for index, item in enumerate(relations):
             if not isinstance(item, dict):
-                raise ValueError(
-                    f"graph_json.set.relations[{index}] must be an object"
-                )
+                raise ValueError(f"graph_json.set.relations[{index}] must be an object")
             subject = item.get("subject_ref") or item.get("subject")
-            predicate = str(item.get("relation_type") or item.get("predicate") or "").strip()
+            predicate = str(
+                item.get("relation_type") or item.get("predicate") or ""
+            ).strip()
             object_ref = item.get("object_ref") or item.get("object")
             if not subject:
                 raise ValueError(
@@ -351,7 +430,9 @@ class RememberGraphTool(Tool):
                 raise ValueError(
                     f"graph_json.delete.properties[{index}] must be an object"
                 )
-            subject = item.get("entity_ref") or item.get("subject") or item.get("subject_ref")
+            subject = (
+                item.get("entity_ref") or item.get("subject") or item.get("subject_ref")
+            )
             predicate = str(item.get("key") or item.get("predicate") or "").strip()
             if not subject:
                 raise ValueError(
@@ -394,7 +475,9 @@ class RememberGraphTool(Tool):
                     f"graph_json.delete.relations[{index}] must be an object"
                 )
             subject = item.get("subject_ref") or item.get("subject")
-            predicate = str(item.get("relation_type") or item.get("predicate") or "").strip()
+            predicate = str(
+                item.get("relation_type") or item.get("predicate") or ""
+            ).strip()
             object_ref = item.get("object_ref") or item.get("object")
             if not subject:
                 raise ValueError(
@@ -425,6 +508,7 @@ class RememberGraphTool(Tool):
         list[dict[str, Any]],
         list[dict[str, Any]],
         list[dict[str, Any]],
+        list[dict[str, Any]],
     ]:
         """Parse agent-facing JSON-string input while preserving internal dict calls."""
         parsed: Any
@@ -437,8 +521,11 @@ class RememberGraphTool(Tool):
 
         if not isinstance(parsed, dict):
             raise ValueError("graph_json must decode to an object")
+        entity_types = parsed.get("entity_types", [])
         predicates = parsed.get("predicates", [])
         entities = parsed.get("entities", [])
+        if not isinstance(entity_types, list):
+            raise ValueError("graph_json.entity_types must be an array")
         if not isinstance(predicates, list):
             raise ValueError("graph_json.predicates must be an array")
         if not isinstance(entities, list):
@@ -455,6 +542,11 @@ class RememberGraphTool(Tool):
                 RememberGraphTool._patch_writes(parsed, predicates=predicates)
             )
             deletes.extend(RememberGraphTool._patch_deletes(parsed))
+        for index, item in enumerate(entity_types):
+            if not isinstance(item, dict):
+                raise ValueError(f"graph_json.entity_types[{index}] must be an object")
+            if "type" not in item and "entity_type" not in item:
+                raise ValueError(f"graph_json.entity_types[{index}] is missing 'type'")
         for index, item in enumerate(predicates):
             if not isinstance(item, dict):
                 raise ValueError(f"graph_json.predicates[{index}] must be an object")
@@ -474,9 +566,7 @@ class RememberGraphTool(Tool):
             if "subject" not in item:
                 raise ValueError(f"graph_json set write {index} is missing 'subject'")
             if "predicate" not in item and "key" not in item:
-                raise ValueError(
-                    f"graph_json set write {index} is missing 'predicate'"
-                )
+                raise ValueError(f"graph_json set write {index} is missing 'predicate'")
             if "predicate_source" not in item and "predicateSource" not in item:
                 raise ValueError(
                     f"graph_json set write {index} is missing 'predicate_source'"
@@ -500,7 +590,7 @@ class RememberGraphTool(Tool):
                 raise ValueError(
                     f"graph_json.delete item {index} is missing 'predicate'"
                 )
-        return predicates, entities, writes, deletes
+        return entity_types, predicates, entities, writes, deletes
 
     async def execute(
         self,
@@ -510,7 +600,7 @@ class RememberGraphTool(Tool):
     ) -> str:
         del kwargs
         try:
-            predicates, entities, writes, deletes = self._parse_graph(
+            entity_types, predicates, entities, writes, deletes = self._parse_graph(
                 graph_json=graph_json,
                 graph=graph,
             )
@@ -520,6 +610,7 @@ class RememberGraphTool(Tool):
         request_user_id = ctx_request_user_id.get()
         source_item_id = ctx_message_id.get()
         result = self._backend.remember_graph(
+            entity_types=entity_types,
             predicates=predicates,
             entities=entities,
             properties=[item for item in writes if "value" in item],
@@ -531,45 +622,53 @@ class RememberGraphTool(Tool):
 
         counts: dict[str, int] = {}
         write_results = []
-        for index, (write, write_result) in enumerate(zip(writes, result.writes, strict=False)):
-            payload = _write_result_payload(write_result)
+        for index, (write, write_result) in enumerate(
+            zip(writes, result.writes, strict=False)
+        ):
+            payload = _write_result_payload(self._backend, write_result)
             counts[payload["status"]] = counts.get(payload["status"], 0) + 1
-            write_results.append({
-                "index": index,
-                "input": {
-                    "subject": write.get("subject", ""),
-                    "kind": write.get("kind", ""),
-                    "predicate": write.get("predicate") or write.get("key") or "",
-                    "predicate_source": (
-                        write.get("predicate_source") or write.get("predicateSource") or ""
-                    ),
-                    "value": write.get("value"),
-                    "object": write.get("object"),
-                    "override_id": write.get("override_id"),
-                    "effective_from": write.get("effective_from"),
-                    "effective_to": write.get("effective_to"),
-                },
-                **payload,
-            })
+            write_results.append(
+                {
+                    "index": index,
+                    "input": {
+                        "subject": write.get("subject", ""),
+                        "kind": write.get("kind", ""),
+                        "predicate": write.get("predicate") or write.get("key") or "",
+                        "predicate_source": (
+                            write.get("predicate_source")
+                            or write.get("predicateSource")
+                            or ""
+                        ),
+                        "value": write.get("value"),
+                        "object": write.get("object"),
+                        "override_id": write.get("override_id"),
+                        "effective_from": write.get("effective_from"),
+                        "effective_to": write.get("effective_to"),
+                    },
+                    **payload,
+                }
+            )
         delete_results = []
         for index, (delete, write_result) in enumerate(
             zip(deletes, result.deletes, strict=False)
         ):
-            payload = _write_result_payload(write_result)
+            payload = _write_result_payload(self._backend, write_result)
             counts[payload["status"]] = counts.get(payload["status"], 0) + 1
-            delete_results.append({
-                "index": index,
-                "input": {
-                    "subject": delete.get("subject", ""),
-                    "kind": delete.get("kind", ""),
-                    "predicate": delete.get("predicate") or delete.get("key") or "",
-                    "value": delete.get("value"),
-                    "object": delete.get("object"),
-                    "override_id": delete.get("override_id"),
-                    "effective_at": delete.get("effective_at"),
-                },
-                **payload,
-            })
+            delete_results.append(
+                {
+                    "index": index,
+                    "input": {
+                        "subject": delete.get("subject", ""),
+                        "kind": delete.get("kind", ""),
+                        "predicate": delete.get("predicate") or delete.get("key") or "",
+                        "value": delete.get("value"),
+                        "object": delete.get("object"),
+                        "override_id": delete.get("override_id"),
+                        "effective_at": delete.get("effective_at"),
+                    },
+                    **payload,
+                }
+            )
 
         if counts.get("needs_confirmation"):
             status = "needs_confirmation"
@@ -591,7 +690,15 @@ class RememberGraphTool(Tool):
             message = "No graph writes were saved."
 
         entity_payloads = [entity.to_dict() for entity in result.entities]
+        entity_type_payloads = [
+            entity_type.to_dict() for entity_type in result.entity_types
+        ]
         predicate_payloads = [predicate.to_dict() for predicate in result.predicates]
+        entity_type_errors = [
+            entity_type
+            for entity_type in entity_type_payloads
+            if entity_type.get("status") not in {"created", "existing", "unused"}
+        ]
         entity_errors = [
             entity for entity in entity_payloads if entity.get("status") != "resolved"
         ]
@@ -600,25 +707,28 @@ class RememberGraphTool(Tool):
             for predicate in predicate_payloads
             if predicate.get("status") not in {"created", "existing", "unused"}
         ]
-        if entity_errors or predicate_errors:
+        if entity_type_errors or entity_errors or predicate_errors:
             if status in {"written", "needs_confirmation"}:
                 status = "partial"
             elif status == "noop":
                 status = "needs_clarification"
             message = (
-                "Some predicates or entities need clarification before all graph "
+                "Some entity types, predicates, or entities need clarification before all graph "
                 "writes can be saved."
             )
 
-        return _json({
-            "status": status,
-            "summary": counts,
-            "message": message,
-            "predicates": predicate_payloads,
-            "entities": entity_payloads,
-            "results": write_results,
-            "delete_results": delete_results,
-        })
+        return _json(
+            {
+                "status": status,
+                "summary": counts,
+                "message": message,
+                "entity_types": entity_type_payloads,
+                "predicates": predicate_payloads,
+                "entities": entity_payloads,
+                "results": write_results,
+                "delete_results": delete_results,
+            }
+        )
 
 
 class ConfirmKnowledgeWriteTool(Tool):
@@ -656,7 +766,7 @@ class ConfirmKnowledgeWriteTool(Tool):
             confirmation_id=str(kwargs.get("confirmation_id", "")),
             request_user_id=ctx_request_user_id.get(),
         )
-        payload = _write_result_payload(result)
+        payload = _write_result_payload(self._backend, result)
         if result.status == "noop" and not payload.get("message"):
             payload["message"] = "No pending knowledge write with that id."
         return _json(payload)
@@ -717,10 +827,12 @@ class GetEntityCardTool(Tool):
         del kwargs
         entity_id = (entity_id or "").strip()
         if not entity_id:
-            return _json({
-                "status": "error",
-                "message": "entity_id is required.",
-            })
+            return _json(
+                {
+                    "status": "error",
+                    "message": "entity_id is required.",
+                }
+            )
         if as_of:
             try:
                 canonical_utc(as_of)
@@ -733,15 +845,19 @@ class GetEntityCardTool(Tool):
             as_of=as_of,
         )
         if card is None:
-            return _json({
-                "status": "not_found",
-                "entity_id": entity_id,
-                "message": "No active entity found for entity_id.",
-            })
-        return _json({
-            "status": "ok",
-            "entity_card": card.to_dict(),
-        })
+            return _json(
+                {
+                    "status": "not_found",
+                    "entity_id": entity_id,
+                    "message": "No active entity found for entity_id.",
+                }
+            )
+        return _json(
+            {
+                "status": "ok",
+                "entity_card": card.to_dict(),
+            }
+        )
 
 
 class SearchKnowledgeTool(Tool):
@@ -789,8 +905,10 @@ class SearchKnowledgeTool(Tool):
                 },
                 "entity_type": {
                     "type": "string",
-                    "enum": ["person", "place", "organization", "custom"],
-                    "description": "Optional entity type filter.",
+                    "description": (
+                        "Optional active entity type key or alias. The catalog is "
+                        "dynamic and is not limited to curated types."
+                    ),
                 },
                 "subject_entity_id": {
                     "type": "string",
@@ -846,7 +964,28 @@ class SearchKnowledgeTool(Tool):
         subject_entity_id = (subject_entity_id or "").strip() or None
         limit = max(1, min(int(limit or 10), 20))
         predicates = [p for p in (predicates or []) if p]
-        canonical_predicates = [self._backend.resolve_predicate(p)[0] for p in predicates]
+        canonical_predicates = [
+            self._backend.resolve_predicate(p)[0] for p in predicates
+        ]
+        canonical_entity_type = None
+        if entity_type:
+            type_record = self._backend.resolve_entity_type(entity_type)
+            if type_record is None:
+                return _json(
+                    {
+                        "status": "entity_type_not_found",
+                        "requested_entity_type": entity_type,
+                        "available_entity_types": [
+                            record.entity_type
+                            for record in self._backend.list_entity_types(
+                                include_learned=True,
+                                limit=100,
+                            )
+                        ],
+                        "message": "Unknown or inactive entity type filter.",
+                    }
+                )
+            canonical_entity_type = type_record.entity_type
 
         if as_of:
             try:
@@ -854,16 +993,25 @@ class SearchKnowledgeTool(Tool):
             except ValueError as exc:
                 return _json({"status": "error", "message": str(exc)})
 
-        if not query and subject_entity_id is None and not predicates and not include_scheduled:
-            return _json({
-                "status": "error",
-                "message": "Provide query, subject_entity_id, or predicates.",
-            })
+        if (
+            not query
+            and subject_entity_id is None
+            and not predicates
+            and not include_scheduled
+        ):
+            return _json(
+                {
+                    "status": "error",
+                    "message": "Provide query, subject_entity_id, or predicates.",
+                }
+            )
 
         if not include_sensitive and canonical_predicates:
             predicate_sensitivity = {
                 record.predicate: record.default_sensitivity
-                for record in self._backend.list_predicates(include_learned=True, limit=500)
+                for record in self._backend.list_predicates(
+                    include_learned=True, limit=500
+                )
             }
             include_sensitive = any(
                 predicate_sensitivity.get(predicate) in {"private", "secret"}
@@ -876,7 +1024,7 @@ class SearchKnowledgeTool(Tool):
         if query:
             search_results = self._backend.search_entity_cards(
                 query=query,
-                entity_types=[entity_type] if entity_type else None,
+                entity_types=[canonical_entity_type] if canonical_entity_type else None,
                 predicates=canonical_predicates,
                 request_user_id=request_user_id,
                 include_sensitive=include_sensitive,
@@ -935,8 +1083,10 @@ class SearchKnowledgeTool(Tool):
             status = "not_found"
         elif query and len(entities) > 1 and card_subject_id is None:
             status = "candidates"
-        elif canonical_predicates and card_subject_id is not None and not (
-            properties or relations
+        elif (
+            canonical_predicates
+            and card_subject_id is not None
+            and not (properties or relations)
         ):
             inventory_card = self._backend.get_entity_card(
                 entity_id=card_subject_id,
@@ -982,6 +1132,9 @@ class SearchKnowledgeTool(Tool):
         if canonical_predicates:
             payload["requested_predicates"] = predicates
             payload["resolved_predicates"] = canonical_predicates
+        if entity_type:
+            payload["requested_entity_type"] = entity_type
+            payload["resolved_entity_type"] = canonical_entity_type
         if available_predicates:
             payload["available_predicates"] = available_predicates
         if len(entities) == 1:
