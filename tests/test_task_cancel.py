@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import tempfile
 from pathlib import Path
-from unittest.mock import AsyncMock, MagicMock
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -92,6 +92,22 @@ class TestHandleStop:
         runner.stop()
 
         runner._loop.turn_persistence_pipeline.stop.assert_called_once_with()
+
+    @pytest.mark.asyncio
+    async def test_runner_stop_does_not_cancel_active_turn(self):
+        runner, bus = _make_runner()
+        del bus
+        release = asyncio.Event()
+
+        task = asyncio.create_task(release.wait())
+        runner._active_tasks["test:c1"] = [task]
+
+        runner.stop()
+        await asyncio.sleep(0)
+
+        assert task.done() is False
+        release.set()
+        await task
 
     @pytest.mark.asyncio
     async def test_stop_no_active_task(self):
@@ -203,6 +219,57 @@ class TestHandleStop:
         await runner.close()
 
         runner._loop.turn_persistence_pipeline.close.assert_awaited_once_with()
+
+    @pytest.mark.asyncio
+    async def test_close_waits_for_active_turn_before_closing_resources(self):
+        runner, bus = _make_runner()
+        del bus
+        release = asyncio.Event()
+        active_finished = asyncio.Event()
+
+        async def active_turn():
+            await release.wait()
+            active_finished.set()
+
+        task = asyncio.create_task(active_turn())
+        runner._track_task("test:c1", task)
+        runner._mcp_manager = MagicMock()
+
+        async def close_mcp():
+            assert active_finished.is_set()
+
+        runner._mcp_manager.close = AsyncMock(side_effect=close_mcp)
+        close_task = asyncio.create_task(runner.close())
+        await asyncio.sleep(0)
+
+        assert close_task.done() is False
+        release.set()
+        await close_task
+
+        runner._mcp_manager.close.assert_awaited_once()
+
+    @pytest.mark.asyncio
+    async def test_close_cancels_active_turn_after_grace_period(self):
+        runner, bus = _make_runner()
+        del bus
+        cancelled = asyncio.Event()
+
+        async def stalled_turn():
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+
+        task = asyncio.create_task(stalled_turn())
+        runner._track_task("test:c1", task)
+        await asyncio.sleep(0)
+
+        with patch("nanobot.agent.runner._ACTIVE_TURN_SHUTDOWN_GRACE_SECONDS", 0.01):
+            await runner.close()
+
+        assert cancelled.is_set()
+        assert task.cancelled()
 
 
 class TestDispatch:

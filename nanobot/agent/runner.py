@@ -8,8 +8,8 @@ Responsibilities
 * Set ``context_vars`` (channel, chat_id, message_id) inside each session lock
   so that stateless tool singletons read the correct routing context without
   any shared-state mutation.
-* Track every in-flight task and cancel them all (including subagents) on
-  ``stop()`` or on ``cancel_session()``.
+* Track every in-flight task so server shutdown can wait briefly for completion;
+  explicit session cancellation still goes through ``cancel_session()``.
 
 External callers (CLI, serve) should instantiate AgentRunner and call
 ``runner.run()`` / ``runner.process_direct()``.
@@ -55,6 +55,9 @@ if TYPE_CHECKING:
     from nanobot.agent.subagent import SubagentManager
     from nanobot.agent.tools.mcp import McpManager
     from nanobot.config.schema import ChannelsConfig
+
+
+_ACTIVE_TURN_SHUTDOWN_GRACE_SECONDS = 10.0
 
 
 class AgentRunner:
@@ -278,6 +281,9 @@ class AgentRunner:
                 logger.warning("Error consuming inbound message: {}, continuing…", exc)
                 continue
 
+            if not self._running:
+                break
+
             session_key = self._resolve_session(msg)
             task = asyncio.create_task(self._dispatch(msg, session_key))
             # Track under the same key the session lock and commands use so
@@ -285,7 +291,7 @@ class AgentRunner:
             self._track_task(session_key, task)
 
     def stop(self) -> None:
-        """Stop accepting new work and cancel all currently tracked tasks.
+        """Stop accepting new work while allowing active turns to finish.
 
         Idempotent — safe to call multiple times (e.g. from signal handler
         and then again from ``close()``).
@@ -294,23 +300,53 @@ class AgentRunner:
             return
         self._stopped = True
         self._running = False
-        logger.info("AgentRunner stopping — cancelling all active tasks")
+        logger.info("AgentRunner stopping — waiting for active turns")
         self._loop.turn_persistence_pipeline.stop()
 
-        for session_key, tasks in list(self._active_tasks.items()):
-            for task in tasks:
-                if not task.done():
-                    task.cancel()
+    async def _wait_for_active_tasks(self) -> None:
+        """Wait briefly for active turns, then cancel any that remain."""
+        current = asyncio.current_task()
+        tasks = list(
+            {
+                task
+                for bucket in self._active_tasks.values()
+                for task in bucket
+                if not task.done() and task is not current
+            }
+        )
+        if not tasks:
+            self._active_tasks.clear()
+            return
+
+        logger.info(
+            "Waiting up to {:.1f}s for {} active turn(s) to finish",
+            _ACTIVE_TURN_SHUTDOWN_GRACE_SECONDS,
+            len(tasks),
+        )
+        _, pending = await asyncio.wait(
+            tasks,
+            timeout=_ACTIVE_TURN_SHUTDOWN_GRACE_SECONDS,
+        )
+        if pending:
+            logger.warning(
+                "Cancelling {} active turn(s) after {:.1f}s shutdown grace period",
+                len(pending),
+                _ACTIVE_TURN_SHUTDOWN_GRACE_SECONDS,
+            )
+            for task in pending:
+                task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
         self._active_tasks.clear()
 
     async def close(self) -> None:
         """Shut down runner-owned background resources in a safe order.
 
-        The runner first stops and cancels active work, then closes MCP
-        connections, waits for memory maintenance tasks to settle, and
-        finally flushes any pending session checkpoints.
+        The runner stops accepting new work, gives active turns a bounded grace
+        period to persist and publish their final response, then closes MCP and
+        memory resources.
         """
         self.stop()
+        await self._wait_for_active_tasks()
         logger.info("Closing runner-owned MCP connections…")
         await self._close_mcp_if_needed()
         logger.info("Draining in-flight memory ingest tasks…")
