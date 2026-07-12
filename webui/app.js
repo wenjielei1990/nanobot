@@ -10,6 +10,7 @@ import {
 } from "./protocol.js";
 
 const STORAGE_KEY = "nanobot.localWebUi.v1";
+const DEFAULT_TRACE_ENABLED = true;
 const VOICE_MODE_KEY = "nanobot.localWebUi.voiceMode";
 const DEBUG_PANEL_WIDTH_KEY = "nanobot.localWebUi.debugPanelWidth";
 const DEBUG_PANEL_MIN_WIDTH = 280;
@@ -204,7 +205,10 @@ function loadState() {
       const sessions = Array.isArray(parsed.sessions)
         ? parsed.sessions.map((session) => ({
             ...session,
-            traceEnabled: Boolean(session?.traceEnabled),
+            traceEnabled:
+              typeof session?.traceEnabled === "boolean"
+                ? session.traceEnabled
+                : DEFAULT_TRACE_ENABLED,
           }))
         : [];
       const activeSessionId =
@@ -258,7 +262,7 @@ function loadState() {
         id: sessionId,
         title: "Chat 1",
         createdAt: new Date().toISOString(),
-        traceEnabled: false,
+        traceEnabled: DEFAULT_TRACE_ENABLED,
       },
     ],
     activeSessionId: sessionId,
@@ -317,7 +321,12 @@ function findSession(sessionId) {
 }
 
 function isSessionTraceEnabled(session) {
-  return Boolean(session?.traceEnabled);
+  if (!session) {
+    return false;
+  }
+  return typeof session.traceEnabled === "boolean"
+    ? session.traceEnabled
+    : DEFAULT_TRACE_ENABLED;
 }
 
 function upsertSession(nextSession) {
@@ -326,14 +335,16 @@ function upsertSession(nextSession) {
     state.sessions[existingIndex] = {
       ...state.sessions[existingIndex],
       ...nextSession,
-      traceEnabled: Boolean(
-        nextSession.traceEnabled ?? state.sessions[existingIndex]?.traceEnabled,
+      traceEnabled: isSessionTraceEnabled(
+        typeof nextSession.traceEnabled === "boolean"
+          ? nextSession
+          : state.sessions[existingIndex],
       ),
     };
   } else {
     state.sessions.push({
       ...nextSession,
-      traceEnabled: Boolean(nextSession.traceEnabled),
+      traceEnabled: isSessionTraceEnabled(nextSession),
     });
   }
   sortSessions();
@@ -407,7 +418,7 @@ function createChat() {
     updatedAt: new Date().toISOString(),
     source: "local",
     loadedFromBackend: false,
-    traceEnabled: false,
+    traceEnabled: DEFAULT_TRACE_ENABLED,
   });
   ensureSession(sessionId);
   state.activeSessionId = sessionId;
@@ -5231,7 +5242,6 @@ async function loadRecoverableSessions() {
           preview: session.preview || "",
           createdAt: session.created_at || new Date().toISOString(),
           updatedAt: session.updated_at || session.created_at || new Date().toISOString(),
-          traceEnabled: false,
         }))
       : [];
     mergeRecoveredSessions(remoteSessions);
