@@ -276,6 +276,60 @@ def _serialize_knowledge_relation(item, entity_by_id: dict[str, object]) -> dict
     }
 
 
+def _serialize_temporal_override(
+    override,
+    entity_by_id: dict[str, object],
+    *,
+    include_sensitive: bool,
+    as_of: str,
+) -> dict[str, object]:
+    """Render one retained temporal row with an Inspect-only lifecycle status."""
+    subject = entity_by_id.get(override.subject_entity_id)
+    object_entity = (
+        entity_by_id.get(override.object_entity_id)
+        if override.object_entity_id
+        else None
+    )
+    sensitive = override.sensitivity in {"private", "secret"}
+    redacted = sensitive and not include_sensitive
+    if as_of < override.effective_from:
+        temporal_status = "scheduled"
+    elif as_of < override.effective_to:
+        temporal_status = "active"
+    else:
+        temporal_status = "expired"
+    return {
+        "override_id": override.id,
+        "kind": override.kind,
+        "temporal_status": temporal_status,
+        "subject_entity_id": override.subject_entity_id,
+        "subject_label": getattr(subject, "canonical_name", "") if subject else "",
+        "predicate": override.predicate,
+        "slot_key": override.slot_key,
+        "value": "[redacted]" if redacted else override.value,
+        "object_entity_id": (
+            "[redacted]" if redacted and override.object_entity_id else override.object_entity_id
+        ),
+        "object_label": (
+            "[redacted]"
+            if redacted and override.object_entity_id
+            else getattr(object_entity, "canonical_name", "")
+            if object_entity
+            else ""
+        ),
+        "effective_from": override.effective_from,
+        "effective_to": override.effective_to,
+        "sensitivity": override.sensitivity,
+        "redacted": redacted,
+        "namespace_id": override.namespace_id,
+        "owner_user_id": override.owner_user_id,
+        "source_turn_id": override.source_turn_id,
+        "source_item_id": override.source_item_id,
+        "created_at": override.created_at,
+        "updated_at": override.updated_at,
+    }
+
+
 def _serialize_knowledge_predicate(predicate) -> dict[str, object]:
     """Render a predicate registry row for the local debug UI."""
     return {
@@ -510,6 +564,7 @@ def load_knowledge_payload(
             "properties": [],
             "relations": [],
             "entity_cards": [],
+            "temporal_overrides": [],
             "predicates": [],
             "changes": [],
             "counts": {
@@ -517,6 +572,10 @@ def load_knowledge_payload(
                 "properties": 0,
                 "relations": 0,
                 "entity_cards": 0,
+                "temporal_overrides": 0,
+                "temporal_active": 0,
+                "temporal_scheduled": 0,
+                "temporal_expired": 0,
                 "predicates": 0,
                 "changes": 0,
             },
@@ -537,6 +596,7 @@ def load_knowledge_payload(
             "properties": [],
             "relations": [],
             "entity_cards": [],
+            "temporal_overrides": [],
             "predicates": [],
             "changes": [],
             "counts": {
@@ -544,6 +604,10 @@ def load_knowledge_payload(
                 "properties": 0,
                 "relations": 0,
                 "entity_cards": 0,
+                "temporal_overrides": 0,
+                "temporal_active": 0,
+                "temporal_scheduled": 0,
+                "temporal_expired": 0,
                 "predicates": 0,
                 "changes": 0,
             },
@@ -580,6 +644,30 @@ def load_knowledge_payload(
             include_sensitive=include_sensitive,
             limit=max(limit, 1),
         )
+        from nanobot.knowledge.temporal import canonical_utc
+
+        temporal_as_of = canonical_utc()
+        temporal_overrides = store.search_temporal_overrides(
+            include_sensitive=True,
+            as_of=temporal_as_of,
+            mode="all",
+            limit=max(limit, 1),
+        )
+        for override in temporal_overrides:
+            for entity_id in (override.subject_entity_id, override.object_entity_id):
+                if entity_id and entity_id not in entity_by_id:
+                    entity = store.get_entity(entity_id)
+                    if entity is not None:
+                        entity_by_id[entity_id] = entity
+        temporal_rows = [
+            _serialize_temporal_override(
+                override,
+                entity_by_id,
+                include_sensitive=include_sensitive,
+                as_of=temporal_as_of,
+            )
+            for override in temporal_overrides
+        ]
         predicates = store.list_predicates(
             include_learned=True,
             limit=max(limit, 1),
@@ -601,6 +689,7 @@ def load_knowledge_payload(
                 for item in relations
             ],
             "entity_cards": [card.to_dict() for card in entity_cards],
+            "temporal_overrides": temporal_rows,
             "predicates": [
                 _serialize_knowledge_predicate(predicate)
                 for predicate in predicates
@@ -617,6 +706,16 @@ def load_knowledge_payload(
                 "properties": len(properties),
                 "relations": len(relations),
                 "entity_cards": len(entity_cards),
+                "temporal_overrides": len(temporal_rows),
+                "temporal_active": sum(
+                    row["temporal_status"] == "active" for row in temporal_rows
+                ),
+                "temporal_scheduled": sum(
+                    row["temporal_status"] == "scheduled" for row in temporal_rows
+                ),
+                "temporal_expired": sum(
+                    row["temporal_status"] == "expired" for row in temporal_rows
+                ),
                 "predicates": len(predicates),
                 "changes": len(changes),
             },

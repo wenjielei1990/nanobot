@@ -132,6 +132,7 @@ const debugSectionDescriptions = {
 const settingsSectionViewModes = {
   Runtime: "rendered",
   Doctor: "rendered",
+  "Temporal Overrides": "rendered",
   Config: "rendered",
   "Bootstrap Files": "rendered",
   "Memory Runtime": "rendered",
@@ -141,6 +142,7 @@ const settingsSectionViewModes = {
 };
 const settingsSectionOpenStates = {
   Doctor: false,
+  "Temporal Overrides": false,
   Predicates: false,
   Changes: false,
   "Memory Runtime": false,
@@ -239,6 +241,9 @@ function loadState() {
             entityId: null,
             propertyId: null,
             relationId: null,
+            overrideId: null,
+            cardId: null,
+            changeId: null,
           },
           memorySelection: {
             itemId: null,
@@ -283,6 +288,9 @@ function loadState() {
       entityId: null,
       propertyId: null,
       relationId: null,
+      overrideId: null,
+      cardId: null,
+      changeId: null,
     },
     memorySelection: {
       itemId: null,
@@ -2700,6 +2708,7 @@ function createKnowledgeTable(columns, rows, emptyText, options = {}) {
         entity: "entityId",
         property: "propertyId",
         relation: "relationId",
+        temporal: "overrideId",
         card: "cardId",
         change: "changeId",
       };
@@ -2737,6 +2746,7 @@ function findSelectedKnowledgeItem(type, rows) {
     entity: "entityId",
     property: "propertyId",
     relation: "relationId",
+    temporal: "overrideId",
     card: "cardId",
     change: "changeId",
   };
@@ -2748,6 +2758,7 @@ function findSelectedKnowledgeItem(type, rows) {
   const item = rows.find((row) => {
     if (type === "property") return row.item_id === selectionId;
     if (type === "relation") return row.item_id === selectionId;
+    if (type === "temporal") return row.override_id === selectionId;
     if (type === "card") return row.entity?.entity_id === selectionId;
     if (type === "change") return row.change_id === selectionId;
     return row.entity_id === selectionId;
@@ -2760,6 +2771,7 @@ function setKnowledgeSelection(type, id) {
     entity: "entityId",
     property: "propertyId",
     relation: "relationId",
+    temporal: "overrideId",
     card: "cardId",
     change: "changeId",
   };
@@ -2767,6 +2779,7 @@ function setKnowledgeSelection(type, id) {
     entityId: state.knowledgeSelection?.entityId || null,
     propertyId: state.knowledgeSelection?.propertyId || null,
     relationId: state.knowledgeSelection?.relationId || null,
+    overrideId: state.knowledgeSelection?.overrideId || null,
     cardId: state.knowledgeSelection?.cardId || null,
     changeId: state.knowledgeSelection?.changeId || null,
     [selectionKeys[type] || "entityId"]: id,
@@ -3012,6 +3025,7 @@ async function hardDeleteKnowledgeItem(type, item) {
       entityId: isKnowledgeItem ? state.knowledgeSelection?.entityId || null : null,
       propertyId: isProperty ? null : state.knowledgeSelection?.propertyId || null,
       relationId: isRelation ? null : state.knowledgeSelection?.relationId || null,
+      overrideId: state.knowledgeSelection?.overrideId || null,
       cardId: state.knowledgeSelection?.cardId || null,
       changeId: state.knowledgeSelection?.changeId || null,
     };
@@ -3036,11 +3050,15 @@ function renderKnowledgeDetailCard(selected) {
   const isKnowledgeItem = isProperty || isRelation;
   const isCard = type === "card";
   const isChange = type === "change";
+  const isTemporal = type === "temporal";
+  const isDetailItem = isKnowledgeItem || isTemporal;
   const cardEntity = isCard ? item.entity || {} : null;
   const title = isCard
     ? cardEntity.canonical_name || cardEntity.entity_id || "Entity Card"
     : isChange
     ? `${item.operation || "change"} · ${item.key || item.target_id || ""}`
+    : isTemporal
+    ? `${item.subject_label || item.subject_entity_id || "Temporal"} · ${item.predicate || ""}`
     : isProperty
     ? `${item.entity_label || item.entity_name || item.entity_id || "Property"} · ${item.key || ""}`
     : isRelation
@@ -3050,6 +3068,8 @@ function renderKnowledgeDetailCard(selected) {
     ? `${cardEntity.entity_type || "entity"} card · ${cardEntity.namespace_id || "default namespace"}`
     : isChange
     ? `${item.target_type || "target"} · ${item.target_id || ""}`
+    : isTemporal
+    ? `${item.temporal_status || "temporal"} ${item.kind || "override"} · ${item.namespace_id || "default namespace"}`
     : isProperty
     ? `${item.sensitivity || "normal"} property · ${item.namespace_id || "default namespace"}`
     : isRelation
@@ -3078,6 +3098,27 @@ function renderKnowledgeDetailCard(selected) {
         ["Created", item.created_at],
         ["Before", item.before],
         ["After", item.after],
+      ]
+    : isTemporal
+    ? [
+        ["Override ID", item.override_id],
+        ["Status", item.temporal_status],
+        ["Kind", item.kind],
+        ["Subject Name", item.subject_label],
+        ["Subject Entity ID", item.subject_entity_id],
+        ["Predicate", item.predicate],
+        ["Slot Key", item.slot_key],
+        ["Value", item.value],
+        ["Object Name", item.object_label],
+        ["Object Entity ID", item.object_entity_id],
+        ["Effective From", item.effective_from],
+        ["Effective To", item.effective_to],
+        ["Sensitivity", item.sensitivity],
+        ["Owner", item.owner_user_id],
+        ["Source Turn", item.source_turn_id],
+        ["Source Item", item.source_item_id],
+        ["Created", item.created_at],
+        ["Updated", item.updated_at],
       ]
     : isProperty
     ? [
@@ -3125,7 +3166,7 @@ function renderKnowledgeDetailCard(selected) {
 
   const card = document.createElement("article");
   card.id = `knowledge-detail-card-${type}`;
-  card.className = `knowledge-detail-card ${isKnowledgeItem ? "item" : "entity"}`;
+  card.className = `knowledge-detail-card ${isDetailItem ? "item" : "entity"}`;
 
   const header = document.createElement("div");
   header.className = "knowledge-detail-header";
@@ -3136,6 +3177,8 @@ function renderKnowledgeDetailCard(selected) {
     ? "Selected Entity Card"
     : isChange
     ? "Selected Change"
+    : isTemporal
+    ? "Selected Temporal Override"
     : isProperty
     ? "Selected Property"
     : isRelation
@@ -3154,7 +3197,7 @@ function renderKnowledgeDetailCard(selected) {
   const actions = document.createElement("div");
   actions.className = "knowledge-detail-actions";
 
-  if (!isCard && !isChange) {
+  if (!isCard && !isChange && !isTemporal) {
     const deleteBtn = document.createElement("button");
     deleteBtn.type = "button";
     deleteBtn.className = "button button-danger";
@@ -3179,12 +3222,15 @@ function renderKnowledgeDetailCard(selected) {
       entityId: state.knowledgeSelection?.entityId || null,
       propertyId: state.knowledgeSelection?.propertyId || null,
       relationId: state.knowledgeSelection?.relationId || null,
+      overrideId: state.knowledgeSelection?.overrideId || null,
       cardId: state.knowledgeSelection?.cardId || null,
       changeId: state.knowledgeSelection?.changeId || null,
       [type === "property"
         ? "propertyId"
         : type === "relation"
         ? "relationId"
+        : type === "temporal"
+        ? "overrideId"
         : type === "card"
         ? "cardId"
         : type === "change"
@@ -3204,7 +3250,11 @@ function renderKnowledgeDetailCard(selected) {
   }
   card.appendChild(grid);
 
-  const longTextSource = isCard ? cardEntity : (!isKnowledgeItem && !isChange ? item : null);
+  const longTextSource = isCard
+    ? cardEntity
+    : !isKnowledgeItem && !isChange && !isTemporal
+    ? item
+    : null;
   if (longTextSource) {
     const longTextWrap = document.createElement("div");
     longTextWrap.className = "knowledge-long-text-grid";
@@ -3296,6 +3346,7 @@ function createKnowledgeRuntimeSection(payload) {
     ["properties", counts.properties ?? 0],
     ["relations", counts.relations ?? 0],
     ["cards", counts.entity_cards ?? 0],
+    ["temporal", counts.temporal_overrides ?? 0],
     ["predicates", counts.predicates ?? 0],
     ["changes", counts.changes ?? 0],
   ]) {
@@ -3555,16 +3606,20 @@ function renderKnowledgeView() {
   const note = document.createElement("p");
   note.className = "settings-note";
   note.textContent = payload.include_sensitive
-    ? "Showing entity cards with private/secret card details, plus relations and changes. Hard delete is for local debug cleanup only."
-    : "Showing entity cards with public/normal card details, plus relations and changes. Click any row to inspect details inside its section.";
+    ? "Showing entity cards with private/secret details, plus relations, temporal overrides, and changes. Hard delete is for local debug cleanup only."
+    : "Showing entity cards with public/normal details. Temporal override rows remain visible, but private/secret values are redacted.";
   elements.knowledgeContent.appendChild(note);
 
   const relations = Array.isArray(payload.relations) ? payload.relations : [];
   const entityCards = Array.isArray(payload.entity_cards) ? payload.entity_cards : [];
+  const temporalOverrides = Array.isArray(payload.temporal_overrides)
+    ? payload.temporal_overrides
+    : [];
   const predicates = Array.isArray(payload.predicates) ? payload.predicates : [];
   const changes = Array.isArray(payload.changes) ? payload.changes : [];
   let selectedRelation = findSelectedKnowledgeItem("relation", relations);
   let selectedCard = findSelectedKnowledgeItem("card", entityCards);
+  let selectedTemporal = findSelectedKnowledgeItem("temporal", temporalOverrides);
   let selectedChange = findSelectedKnowledgeItem("change", changes);
   if (state.knowledgeSelection?.relationId && !selectedRelation) {
     state.knowledgeSelection.relationId = null;
@@ -3573,6 +3628,10 @@ function renderKnowledgeView() {
   if (state.knowledgeSelection?.cardId && !selectedCard) {
     state.knowledgeSelection.cardId = null;
     selectedCard = null;
+  }
+  if (state.knowledgeSelection?.overrideId && !selectedTemporal) {
+    state.knowledgeSelection.overrideId = null;
+    selectedTemporal = null;
   }
   if (state.knowledgeSelection?.changeId && !selectedChange) {
     state.knowledgeSelection.changeId = null;
@@ -3695,6 +3754,64 @@ function renderKnowledgeView() {
         ),
       ),
       { summaryNode: relationsBadge },
+    ),
+  );
+
+  const temporalColumns = [
+    { key: "temporal_status", label: "Status" },
+    {
+      key: "subject_label",
+      label: "Subject",
+      render: (row) => row.subject_label || row.subject_entity_id,
+    },
+    { key: "predicate", label: "Predicate" },
+    {
+      key: "value",
+      label: "Value / Object",
+      render: (row) =>
+        row.kind === "relation"
+          ? row.object_label || row.object_entity_id
+          : row.value,
+    },
+    { key: "effective_from", label: "Effective From" },
+    { key: "effective_to", label: "Effective To" },
+    { key: "sensitivity", label: "Sensitivity" },
+    { key: "override_id", label: "Override ID" },
+    { key: "source_item_id", label: "Source Item" },
+    { key: "updated_at", label: "Updated" },
+  ];
+  const temporalBadges = document.createElement("div");
+  temporalBadges.className = "knowledge-runtime-badges";
+  temporalBadges.appendChild(
+    createKnowledgeBadge("total", temporalOverrides.length, "total"),
+  );
+  temporalBadges.appendChild(
+    createKnowledgeBadge("active", payload.counts?.temporal_active, "total"),
+  );
+  temporalBadges.appendChild(
+    createKnowledgeBadge("scheduled", payload.counts?.temporal_scheduled, "total"),
+  );
+  temporalBadges.appendChild(
+    createKnowledgeBadge("expired", payload.counts?.temporal_expired, "total"),
+  );
+  elements.knowledgeContent.appendChild(
+    createFoldableSettingsSection(
+      "Temporal Overrides",
+      temporalOverrides,
+      createKnowledgeSectionBody(
+        renderKnowledgeDetailCard(selectedTemporal),
+        createKnowledgeTable(
+          temporalColumns,
+          temporalOverrides,
+          "No retained temporal overrides found.",
+          {
+            itemType: "temporal",
+            getRowId: (row) => row.override_id,
+            onSelect: (row) => setKnowledgeSelection("temporal", row.override_id),
+          },
+        ),
+      ),
+      { summaryNode: temporalBadges },
     ),
   );
 

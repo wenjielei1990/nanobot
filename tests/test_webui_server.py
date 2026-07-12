@@ -14,6 +14,7 @@ from nanobot.core.turn_trace import TurnTrace
 from nanobot.knowledge.backend import KnowledgeBackend
 from nanobot.knowledge.models import Entity
 from nanobot.knowledge.store import KnowledgeStore
+from nanobot.knowledge.temporal import TemporalOverride
 from nanobot.webui_server import (
     MAX_UPLOAD_BYTES,
     delete_session_payload,
@@ -256,6 +257,68 @@ def test_load_knowledge_payload_returns_entities_and_public_properties(tmp_path:
     assert sensitive["changes"][0]["after"]["value"] == "1 Infinite Loop"
 
 
+def test_load_knowledge_payload_lists_and_redacts_temporal_overrides(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "config.json"
+    workspace = tmp_path / "workspace"
+    workspace.mkdir()
+    db_path = tmp_path / "knowledge.db"
+    config_path.write_text(
+        json.dumps(
+            {
+                "agents": {"defaults": {"workspace": str(workspace)}},
+                "knowledge": {"enabled": True, "dbPath": str(db_path)},
+            }
+        ),
+        encoding="utf-8",
+    )
+    store = KnowledgeStore(db_path)
+    try:
+        store.upsert_entity(
+            Entity(
+                id="person:example",
+                entity_type="person",
+                canonical_name="Example Person",
+            )
+        )
+        store.upsert_temporal_override(
+            TemporalOverride(
+                id="override:example",
+                subject_entity_id="person:example",
+                predicate="work.status",
+                kind="property",
+                value="parental_leave",
+                sensitivity="private",
+                effective_from="2099-07-10T00:00:00Z",
+                effective_to="2099-08-04T00:00:00Z",
+            )
+        )
+    finally:
+        store.close()
+
+    redacted = load_knowledge_payload(config_path=config_path)
+
+    assert redacted["counts"]["temporal_overrides"] == 1
+    assert redacted["counts"]["temporal_active"] == 0
+    assert redacted["counts"]["temporal_scheduled"] == 1
+    assert redacted["counts"]["temporal_expired"] == 0
+    row = redacted["temporal_overrides"][0]
+    assert row["override_id"] == "override:example"
+    assert row["subject_label"] == "Example Person"
+    assert row["predicate"] == "work.status"
+    assert row["temporal_status"] == "scheduled"
+    assert row["value"] == "[redacted]"
+    assert row["redacted"] is True
+
+    sensitive = load_knowledge_payload(
+        config_path=config_path,
+        include_sensitive=True,
+    )
+    assert sensitive["temporal_overrides"][0]["value"] == "parental_leave"
+    assert sensitive["temporal_overrides"][0]["redacted"] is False
+
+
 def test_load_knowledge_payload_separates_edge_labels_from_entity_ids(
     tmp_path: Path,
 ) -> None:
@@ -398,6 +461,10 @@ def test_load_knowledge_payload_does_not_create_missing_database(
         "properties": 0,
         "relations": 0,
         "entity_cards": 0,
+        "temporal_overrides": 0,
+        "temporal_active": 0,
+        "temporal_scheduled": 0,
+        "temporal_expired": 0,
         "predicates": 0,
         "changes": 0,
     }
